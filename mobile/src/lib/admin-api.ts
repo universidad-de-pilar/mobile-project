@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 import { authRequest, resolveImageUrl } from '@/lib/api';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
-import type { NewEmployeeInput } from '@/lib/employee-rules';
+import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
 
 export type Category = { category_id: string; name: string; sort_order: number };
@@ -364,6 +364,9 @@ export const updateEmployee = (id: string, input: { first_name?: string; last_na
 
 export const setEmployeeStores = (id: string, storeIds: string[]) =>
   authRequest<Employee>(`/employees/${id}/stores`, json('PUT', { store_ids: storeIds }));
+
+export const setEmployeeRole = (id: string, role: EmployeeRole, storeIds?: string[]) =>
+  authRequest<Employee>(`/employees/${id}/role`, json('PUT', storeIds ? { role, store_ids: storeIds } : { role }));
 
 export const setEmployeeMetrics = (id: string, enabled: boolean) =>
   authRequest<Employee>(`/employees/${id}/metrics`, json('PUT', { enabled }));

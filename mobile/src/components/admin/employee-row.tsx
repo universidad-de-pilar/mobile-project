@@ -6,6 +6,7 @@ import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import type { Employee } from '@/lib/admin-api';
+import { memberRoleLabel } from '@/lib/employee-rules';
 
 type EmployeeRowProps = {
   employee: Employee;
@@ -30,7 +31,6 @@ export const EMPLOYEE_COLUMNS = {
 export function EmployeeRow({ employee: e, stores, layout, onPress, onToggleActive, toggleDisabled }: EmployeeRowProps) {
   const { focusProps, ringStyle } = useFocusRing();
   const table = layout === 'table';
-  const isOwner = e.role === 'owner';
   const name = `${e.first_name} ${e.last_name}`;
   const status = e.is_active ? 'Activo' : 'Inactivo';
 
@@ -49,11 +49,9 @@ export function EmployeeRow({ employee: e, stores, layout, onPress, onToggleActi
       <View style={[styles.nameCell, EMPLOYEE_COLUMNS.name]}>
         <View style={styles.nameLine}>
           <Text numberOfLines={1} style={[styles.name, !e.is_active && styles.inactive]}>{name}</Text>
-          {isOwner ? (
-            <View style={styles.role}>
-              <Text style={styles.roleText}>Dueño</Text>
-            </View>
-          ) : null}
+          <View style={styles.role}>
+            <Text style={styles.roleText}>{memberRoleLabel(e.role)}</Text>
+          </View>
         </View>
         {table ? null : <Text numberOfLines={1} style={styles.muted}>{`${e.email} · ${stores}`}</Text>}
       </View>

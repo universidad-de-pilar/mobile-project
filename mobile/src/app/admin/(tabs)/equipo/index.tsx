@@ -12,7 +12,7 @@ import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { listEmployees, updateEmployee, type Employee } from '@/lib/admin-api';
-import { employeeErrorMessage, storesSummary } from '@/lib/employee-rules';
+import { canChangeRole, employeeErrorMessage, storesSummary } from '@/lib/employee-rules';
 import { adminHref } from '@/lib/tenant';
 
 export default function TeamTab() {
@@ -74,13 +74,15 @@ export default function TeamTab() {
     const rows = ready.employees.map((e) => {
       const isOwner = e.role === 'owner';
       const editable = !isOwner && canUpdate;
+      // A un admin no se le editan datos ni estado, pero se le puede quitar el rol.
+      const openable = editable || (isOwner && canChangeRole(e, me?.user.user_id, !!canUpdate));
       return (
         <EmployeeRow
           key={e.user_id}
           employee={e}
           stores={isOwner ? 'Todos los locales' : storesSummary(e.store_ids, stores)}
           layout={wide ? 'table' : 'card'}
-          onPress={editable ? () => router.push(adminHref(`/equipo/${e.user_id}`)) : undefined}
+          onPress={openable ? () => router.push(adminHref(`/equipo/${e.user_id}`)) : undefined}
           onToggleActive={editable ? (active) => void toggle(e, active) : undefined}
           toggleDisabled={e.user_id === me?.user.user_id || busyId === e.user_id}
         />

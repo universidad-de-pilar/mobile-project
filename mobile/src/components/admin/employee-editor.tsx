@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { Checkbox } from '@/components/admin/checkbox';
+import { SegmentButton } from '@/components/admin/choice';
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
 import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
 import { Button } from '@/components/ui/mostrador/button';
@@ -13,12 +14,13 @@ import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
-import { createEmployee, listEmployees, setEmployeeMetrics, setEmployeeStores, updateEmployee, type Employee } from '@/lib/admin-api';
-import { employeeErrorMessage, nameError, toggleStore, validateEmployee, type EmployeeForm } from '@/lib/employee-rules';
+import { createEmployee, listEmployees, setEmployeeMetrics, setEmployeeRole, setEmployeeStores, updateEmployee, type Employee } from '@/lib/admin-api';
+import { employeeErrorMessage, nameError, storesError, toggleStore, validateEmployee, type EmployeeForm } from '@/lib/employee-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 
-const EMPTY: EmployeeForm = { email: '', firstName: '', lastName: '', password: '', storeIds: [] };
+const EMPTY: EmployeeForm = { email: '', firstName: '', lastName: '', password: '', storeIds: [], role: 'employee' };
+const ADMIN_HINT = 'Administra todo el comercio y ve todos los locales.';
 
 type Loaded = { employee?: Employee; failed?: boolean };
 
@@ -29,6 +31,7 @@ export function EmployeeEditor({ id }: { id?: string }) {
   // Al entrar por URL directa (web) no hay historial: vuelve al equipo.
   const back = () => (router.canGoBack() ? router.back() : router.replace(adminHref('/equipo')));
   const allowed = me?.permissions.includes(id ? 'employees:update' : 'employees:create');
+  const myId = me?.user.user_id;
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(id ? null : {});
 
@@ -38,14 +41,15 @@ export function EmployeeEditor({ id }: { id?: string }) {
     // La API no tiene GET /employees/:id: se busca en el listado.
     listEmployees()
       .then((list) => {
-        const employee = list.find((e) => e.user_id === id && e.role !== 'owner');
+        // Un admin solo se abre para quitarle el rol, y nunca el propio.
+        const employee = list.find((e) => e.user_id === id && (e.role !== 'owner' || e.user_id !== myId));
         if (active) setLoaded(employee ? { employee } : { failed: true });
       })
       .catch(() => active && setLoaded({ failed: true }));
     return () => {
       active = false;
     };
-  }, [id, allowed, attempt]);
+  }, [id, allowed, attempt, myId]);
 
   let body;
   if (!allowed) {
@@ -72,12 +76,25 @@ export function EmployeeEditor({ id }: { id?: string }) {
   return (
     <View style={styles.screen}>
       <TopBar title={title} onBack={back} />
-      {body ? <View style={formContent}>{body}</View> : <Form employee={loaded?.employee} onDone={back} />}
+      {body ? (
+        <View style={formContent}>{body}</View>
+      ) : loaded?.employee?.role === 'owner' ? (
+        <OwnerForm owner={loaded.employee} onChanged={(employee) => setLoaded({ employee })} onDone={back} />
+      ) : (
+        <Form
+          employee={loaded?.employee}
+          canChangeRole={!!loaded?.employee && loaded.employee.user_id !== myId}
+          onChanged={(employee) => setLoaded({ employee })}
+          onDone={back}
+        />
+      )}
     </View>
   );
 }
 
-function Form({ employee, onDone }: { employee?: Employee; onDone: () => void }) {
+type FormProps = { employee?: Employee; canChangeRole: boolean; onChanged: (employee: Employee) => void; onDone: () => void };
+
+function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
   const { me } = useSession();
   const wide = useWide();
   const stores = me?.stores ?? [];
@@ -91,6 +108,23 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
   const set = (patch: Partial<EmployeeForm>) => setForm((s) => ({ ...s, ...patch }));
   const [metricsEnabled, setMetricsEnabled] = useState((employee?.permissions ?? []).includes('metrics:read'));
   const [metricsSending, setMetricsSending] = useState(false);
+  const [confirmPromote, setConfirmPromote] = useState(false);
+  const isOwner = form.role === 'owner';
+
+  async function promote() {
+    if (!employee || !lock.acquire()) return;
+    setSending(true);
+    setError(null);
+    try {
+      onChanged(await setEmployeeRole(employee.user_id, 'owner'));
+    } catch (err) {
+      setError(employeeErrorMessage(err));
+      setConfirmPromote(false);
+    } finally {
+      lock.release();
+      setSending(false);
+    }
+  }
 
   async function save() {
     setError(null);
@@ -99,7 +133,7 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
       const errors = {
         firstName: nameError(form.firstName),
         lastName: nameError(form.lastName),
-        storeIds: form.storeIds.length ? undefined : 'Elegí al menos un local.',
+        storeIds: storesError(form.storeIds),
       };
       setFieldErrors(errors);
       if (!Object.values(errors).some(Boolean)) {
@@ -183,22 +217,31 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
                 <TextField label="Apellido" value={form.lastName} onChangeText={(v) => set({ lastName: v })} error={fieldErrors.lastName} editable={!sending} containerStyle={wide && fieldInRow} />
               </FieldRow>
             </FormSection>
+            <FormSection wide={wide} title="Rol" description={isOwner ? ADMIN_HINT : 'Trabaja en los locales que elijas.'}>
+              <View style={styles.segments}>
+                <SegmentButton label="Empleado" selected={!isOwner} disabled={sending} onPress={() => set({ role: 'employee' })} />
+                <SegmentButton label="Admin" selected={isOwner} disabled={sending} onPress={() => set({ role: 'owner' })} />
+              </View>
+            </FormSection>
           </>
         )}
-        <FormSection wide={wide} title="Locales" description="Locales donde trabaja.">
-          <View style={styles.checks}>
-            {stores.map((s) => (
-              <Checkbox
-                key={s.store_id}
-                label={s.name}
-                checked={form.storeIds.includes(s.store_id)}
-                disabled={sending}
-                onChange={() => set({ storeIds: toggleStore(form.storeIds, s.store_id) })}
-              />
-            ))}
-          </View>
-          {fieldErrors.storeIds ? <Text accessibilityRole="alert" style={styles.error}>{fieldErrors.storeIds}</Text> : null}
-        </FormSection>
+        {isOwner ? null : (
+          <StoresSection wide={wide} stores={stores} selected={form.storeIds} error={fieldErrors.storeIds} disabled={sending} onChange={(storeIds) => set({ storeIds })} />
+        )}
+        {employee && canChangeRole ? (
+          <FormSection wide={wide} title="Rol" description="Si lo hacés admin, va a administrar todo el comercio y ver todos los locales.">
+            <View style={styles.actions}>
+              {confirmPromote ? (
+                <>
+                  <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setConfirmPromote(false)} disabled={sending} />
+                  <Button title={`Confirmar: hacer admin a ${employee.first_name}`} size="compact" onPress={() => void promote()} loading={sending} />
+                </>
+              ) : (
+                <Button title="Hacer admin" variant="secondary" size="compact" onPress={() => setConfirmPromote(true)} disabled={sending} />
+              )}
+            </View>
+          </FormSection>
+        ) : null}
         {employee ? (
           <FormSection wide={wide} title="Permisos" description="Además de las órdenes, qué puede ver este empleado.">
             <SwitchRow label="Ver métricas" hint="Puede abrir la pantalla Ventas y ver los totales del local.">
@@ -214,7 +257,103 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
       </ScrollView>
       <SaveBar message={error}>
         <Button title="Cancelar" variant="secondary" size="compact" onPress={onDone} disabled={sending} />
-        <Button title={employee ? 'Guardar cambios' : 'Crear empleado'} size="compact" onPress={() => void save()} loading={sending} />
+        <Button title={employee ? 'Guardar cambios' : isOwner ? 'Crear admin' : 'Crear empleado'} size="compact" onPress={() => void save()} loading={sending} />
+      </SaveBar>
+    </>
+  );
+}
+
+type StoresSectionProps = {
+  wide: boolean;
+  stores: { store_id: string; name: string }[];
+  selected: string[];
+  error?: string;
+  disabled: boolean;
+  onChange: (ids: string[]) => void;
+  description?: string;
+};
+
+function StoresSection({ wide, stores, selected, error, disabled, onChange, description = 'Locales donde trabaja.' }: StoresSectionProps) {
+  return (
+    <FormSection wide={wide} title="Locales" description={description}>
+      <View style={styles.checks}>
+        {stores.map((s) => (
+          <Checkbox
+            key={s.store_id}
+            label={s.name}
+            checked={selected.includes(s.store_id)}
+            disabled={disabled}
+            onChange={() => onChange(toggleStore(selected, s.store_id))}
+          />
+        ))}
+      </View>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+    </FormSection>
+  );
+}
+
+type OwnerFormProps = { owner: Employee; onChanged: (employee: Employee) => void; onDone: () => void };
+
+/** Un admin no se edita: solo se le puede quitar el rol eligiendo sus locales. */
+function OwnerForm({ owner, onChanged, onDone }: OwnerFormProps) {
+  const { me } = useSession();
+  const wide = useWide();
+  const [demoting, setDemoting] = useState(false);
+  const [storeIds, setStoreIds] = useState<string[]>([]);
+  const [storeError, setStoreError] = useState<string | undefined>();
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const lock = useRef(createSubmitLock()).current;
+
+  async function demote() {
+    setError(null);
+    const invalid = storesError(storeIds);
+    setStoreError(invalid);
+    if (invalid || !lock.acquire()) return;
+    setSending(true);
+    try {
+      onChanged(await setEmployeeRole(owner.user_id, 'employee', storeIds));
+    } catch (err) {
+      setError(employeeErrorMessage(err));
+    } finally {
+      lock.release();
+      setSending(false);
+    }
+  }
+
+  return (
+    <>
+      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
+        <FormSection wide={wide} title="Rol" description={`Admin · ${owner.email}. ${ADMIN_HINT}`}>
+          {demoting ? (
+            <Text style={styles.hint}>Para quitarle el rol de admin, elegí en qué locales va a trabajar como empleado.</Text>
+          ) : (
+            <View style={styles.actions}>
+              <Button title="Quitar admin" variant="secondary" size="compact" onPress={() => setDemoting(true)} />
+            </View>
+          )}
+        </FormSection>
+        {demoting ? (
+          <StoresSection
+            wide={wide}
+            stores={me?.stores ?? []}
+            selected={storeIds}
+            error={storeError}
+            disabled={sending}
+            onChange={setStoreIds}
+            description="Locales donde va a trabajar como empleado."
+          />
+        ) : null}
+      </ScrollView>
+      <SaveBar message={error}>
+        {demoting ? (
+          <>
+            <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setDemoting(false)} disabled={sending} />
+            <Button title="Confirmar: quitar admin" size="compact" onPress={() => void demote()} loading={sending} />
+          </>
+        ) : (
+          <Button title="Volver" variant="secondary" size="compact" onPress={onDone} />
+        )}
       </SaveBar>
     </>
   );
@@ -223,5 +362,8 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   checks: { flexDirection: 'row', flexWrap: 'wrap', columnGap: Spacing.lg },
+  segments: { flexDirection: 'row', gap: Spacing.sm },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.caption },
 });
