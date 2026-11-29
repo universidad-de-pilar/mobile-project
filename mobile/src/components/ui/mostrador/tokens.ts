@@ -8,6 +8,8 @@ export const Colors = {
   surface: '#FFFFFF',
   muted: '#6B6560',
   border: '#E7E5E4',
+  // Fondo neutro del backoffice: encabezados de tabla, hover y menú activo.
+  subtle: '#F5F5F4',
   success: '#16A34A',
   successSoft: '#DCFCE7',
   whatsapp: '#25D366',

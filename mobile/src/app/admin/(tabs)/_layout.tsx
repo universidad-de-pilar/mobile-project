@@ -2,6 +2,7 @@ import { Redirect, useSegments } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { View } from 'react-native';
 
+import { SessionFooter } from '@/components/admin/session-footer';
 import { TabBar, type TabItem } from '@/components/ui/mostrador/tab-bar';
 import { Colors } from '@/components/ui/mostrador/tokens';
 import { useWide } from '@/components/ui/mostrador/use-wide';
@@ -19,7 +20,7 @@ const TABS: (TabItem & { permission?: string })[] = [
 ];
 
 export default function TabsLayout() {
-  const { status, me } = useSession();
+  const { status, me, signOut } = useSession();
   const wide = useWide();
   const segments = useSegments() as string[];
   if (status === 'loading') return null;
@@ -44,6 +45,11 @@ export default function TabsLayout() {
               vertical={wide}
               activeKey={state.routes[state.index].name}
               onSelect={(key) => navigation.navigate(key)}
+              footer={
+                me ? (
+                  <SessionFooter name={`${me.user.first_name} ${me.user.last_name}`} email={me.user.email} onSignOut={() => void signOut()} />
+                ) : null
+              }
             />
           )}
         >

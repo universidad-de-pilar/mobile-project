@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -10,7 +11,7 @@ import {
 } from 'react-native';
 
 import { useFocusRing } from './focus-ring';
-import { Colors, Fonts, Radius, Spacing, Typography } from './tokens';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from './tokens';
 
 type ButtonVariant = 'primary' | 'secondary' | 'whatsapp' | 'danger' | 'ghost' | 'ghostDanger';
 
@@ -18,7 +19,8 @@ type ButtonProps = {
   title: string;
   onPress: () => void;
   variant?: ButtonVariant;
-  size?: 'md' | 'sm';
+  /** `compact`: botón del backoffice (esquinas rectas, texto chico). */
+  size?: 'md' | 'sm' | 'compact';
   loading?: boolean;
   disabled?: boolean;
   fullWidth?: boolean;
@@ -68,6 +70,7 @@ export function Button({
         styles.button,
         { backgroundColor: background },
         size === 'sm' && styles.small,
+        size === 'compact' && styles.compact,
         variant === 'secondary' && styles.outlined,
         fullWidth && styles.fullWidth,
         ringStyle,
@@ -80,7 +83,7 @@ export function Button({
       ) : (
         <>
           {variant === 'whatsapp' ? <Ionicons name="logo-whatsapp" size={20} color={foreground} /> : null}
-          <Text style={[styles.text, { color: foreground }, textStyle]}>{title}</Text>
+          <Text style={[styles.text, size === 'compact' && styles.compactText, { color: foreground }, textStyle]}>{title}</Text>
         </>
       )}
     </Pressable>
@@ -100,6 +103,9 @@ const styles = StyleSheet.create({
   },
   outlined: { borderWidth: 1, borderColor: Colors.border },
   small: { minHeight: 44, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm },
+  // En nativo se mantiene el mínimo táctil de 44.
+  compact: { minHeight: Platform.OS === 'web' ? 40 : Layout.minTouchTarget, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, borderRadius: Radius.sm },
+  compactText: { fontSize: Typography.body },
   fullWidth: { width: '100%' },
   pressed: { opacity: 0.85 },
   text: {
