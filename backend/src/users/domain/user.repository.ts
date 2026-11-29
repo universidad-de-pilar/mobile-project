@@ -1,4 +1,5 @@
 import { User } from "./user.entity";
+import type { SqlExecutor } from "src/db/unit-of-work";
 
 export const USER_REPOSITORY = Symbol('USER_REPOSITORY')
 
@@ -32,4 +33,6 @@ export interface IUserRepository{
     getById(id:string):Promise<ResponseUserData | null>;
     getByEmail(email:string):Promise<ResponseUserData | null>;
     getByEmailWithPassword(email:string):Promise<ResponseUserDataWithPass | null>;
+    // Devuelve false si el usuario no existe; `tx` permite compartir transaccion con la auditoria.
+    updatePasswordHash(userId:string, passwordHash:string, tx?:SqlExecutor):Promise<boolean>;
 }

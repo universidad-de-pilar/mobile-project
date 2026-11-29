@@ -1,18 +1,13 @@
 import { IsEmail, IsString, Matches, MinLength } from "class-validator";
+import { PASSWORD_MESSAGE, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN } from "./password-rule";
 
 export class RegisterUserDto {
     @IsEmail()
     email:string;
 
     @IsString()
-    @MinLength(8)
-    @Matches(
-        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/,
-        {
-        message:
-            'La contraseña debe contener al menos una mayúscula, una minúscula, un número y un carácter especial',
-        },
-    )
+    @MinLength(PASSWORD_MIN_LENGTH)
+    @Matches(PASSWORD_PATTERN, { message: PASSWORD_MESSAGE })
     password:string;
 
     @IsString()

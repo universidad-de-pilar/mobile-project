@@ -4,8 +4,8 @@ import { TENANT_REPOSITORY, type ITenantRepository } from '../domain/tenant.repo
 import { tenantNotFound, tenantSuspended } from '../domain/tenant.errors';
 import { ADMIN_SLUG, isValidSlug } from '../domain/tenant-slug';
 
-// The platform admin context only reaches these routes; the rest is tenant-scoped.
-const ADMIN_ROUTES = /^\/(auth|me|tenants)(\/|\?|$)/;
+// The platform admin context only reaches these routes; /metrics/orders stays tenant-scoped.
+const ADMIN_ROUTES = /^\/(auth|me|tenants|users|audit)(\/|\?|$)|^\/metrics\/platform(\/|\?|$)/;
 const AUTH_ROUTES = /^\/auth(\/|\?|$)/;
 
 @Injectable()

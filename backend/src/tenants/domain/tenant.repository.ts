@@ -1,5 +1,6 @@
 import { Tenant } from "./tenant.entity";
 import type { StoreRow } from "src/stores/domain/store.repository";
+import type { SqlExecutor } from "src/db/unit-of-work";
 
 export const TENANT_REPOSITORY = Symbol('TENANT_REPOSITORY')
 
@@ -21,8 +22,10 @@ export interface TenantPatch {
 
 export interface ITenantRepository{
     list():Promise<TenantRow[]>;
-    update(tenantId: string, patch: TenantPatch):Promise<TenantRow | null>;
-    createWithOwner(data: CreateTenantData):Promise<{ tenant: TenantRow; store: StoreRow }>;
+    findById(tenantId: string):Promise<TenantRow | null>;
+    // `tx` permite que la escritura comparta transaccion con la auditoria.
+    update(tenantId: string, patch: TenantPatch, tx?: SqlExecutor):Promise<TenantRow | null>;
+    createWithOwner(data: CreateTenantData, tx?: SqlExecutor):Promise<{ tenant: TenantRow; store: StoreRow }>;
     findBySlug(slug:string):Promise<Tenant | null>;
     isActiveMember(tenantId:string, userId:string):Promise<boolean>;
     isStoreOfTenant(tenantId:string, storeId:string):Promise<boolean>;

@@ -13,6 +13,8 @@ import { StoresModule } from './stores/stores.module';
 import { ContentModule } from './content/content.module';
 import { EmployeesModule } from './employees/employees.module';
 import { MetricsModule } from './metrics/metrics.module';
+import { AuditModule } from './audit/audit.module';
+import { PlatformModule } from './platform/platform.module';
 import { TenantMiddleware } from './tenants/api/tenant.middleware';
 import { logger } from './logging/app-logger';
 import { TypeOrmLogger } from './logging/typeorm-logger';
@@ -56,6 +58,8 @@ import { dbSsl } from './db/db-ssl';
     ContentModule,
     EmployeesModule,
     MetricsModule,
+    AuditModule,
+    PlatformModule,
   ],
   controllers: [],
   providers: [],

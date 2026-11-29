@@ -4,6 +4,7 @@ import { User } from "../domain/user.entity";
 import { Repository } from "typeorm";
 import { UserOrmEntity } from "./user.orm-entity";
 import { InjectRepository } from "@nestjs/typeorm";
+import type { SqlExecutor } from "src/db/unit-of-work";
 
 @Injectable()
 export class PostgreUserRepository implements IUserRepository{
@@ -102,5 +103,15 @@ export class PostgreUserRepository implements IUserRepository{
             is_active: user.is_active
         }
     }
-    
+
+    async updatePasswordHash(userId: string, passwordHash: string, tx?: SqlExecutor): Promise<boolean> {
+        // pg devuelve [rows, affectedCount] en UPDATE: las filas estan en la primera posicion.
+        const [rows] = await (tx ?? this.userDb.manager).query(
+            `UPDATE users SET password_hash = $2, updated_at = CURRENT_TIMESTAMP
+             WHERE user_id = $1 RETURNING user_id`,
+            [userId, passwordHash],
+        );
+        return rows.length > 0;
+    }
+
 } 

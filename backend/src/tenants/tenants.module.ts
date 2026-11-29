@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuditModule } from 'src/audit/audit.module';
+import { DbModule } from 'src/db/db.module';
 import { UsersModule } from 'src/users/users.module';
 import { TenantsController } from './api/tenants.controller';
 import { CreateTenantUseCase } from './application/create.use-case';
@@ -11,7 +13,7 @@ import { PostgreTenantRepository } from './infraestructure/postgre-tenant.reposi
 import { TenantOrmEntity } from './infraestructure/tenant.orm-entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([TenantOrmEntity]), UsersModule],
+  imports: [TypeOrmModule.forFeature([TenantOrmEntity]), UsersModule, AuditModule, DbModule],
   controllers: [TenantsController],
   providers: [
     {

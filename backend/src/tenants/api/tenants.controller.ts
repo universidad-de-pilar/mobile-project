@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { CurrentUserId } from 'src/auth/api/current-user.decorator';
 import { RequirePermissions } from 'src/roles/api/require-permissions.decorator';
 import { CreateTenantUseCase } from '../application/create.use-case';
 import { GetAllTenantsUseCase } from '../application/get-all.use-case';
@@ -23,27 +24,27 @@ export class TenantsController {
 
   @Post()
   @RequirePermissions('tenants:create')
-  create(@Body() dto: CreateTenantDto) {
-    return this.createTenant.execute(dto);
+  create(@Body() dto: CreateTenantDto, @CurrentUserId() userId: string) {
+    return this.createTenant.execute(dto, userId);
   }
 
   @Patch(':tenantId')
   @RequirePermissions('tenants:update')
-  update(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Body() dto: UpdateTenantDto) {
-    return this.updateTenant.execute(tenantId, dto);
+  update(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Body() dto: UpdateTenantDto, @CurrentUserId() userId: string) {
+    return this.updateTenant.execute(tenantId, dto, userId);
   }
 
   @Post(':tenantId/suspend')
   @HttpCode(200)
   @RequirePermissions('tenants:update')
-  suspend(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
-    return this.setTenantActive.execute(tenantId, false);
+  suspend(@Param('tenantId', ParseUUIDPipe) tenantId: string, @CurrentUserId() userId: string) {
+    return this.setTenantActive.execute(tenantId, false, userId);
   }
 
   @Post(':tenantId/reactivate')
   @HttpCode(200)
   @RequirePermissions('tenants:update')
-  reactivate(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
-    return this.setTenantActive.execute(tenantId, true);
+  reactivate(@Param('tenantId', ParseUUIDPipe) tenantId: string, @CurrentUserId() userId: string) {
+    return this.setTenantActive.execute(tenantId, true, userId);
   }
 }

@@ -72,7 +72,19 @@ describe('TenantMiddleware', () => {
       expect(req.platformAdmin).toBe(true);
     });
 
-    it.each(['/stores', '/public/stores/x/catalog', '/orders', '/tenantsx', '/media/a.png'])(
+    it.each([
+      '/users',
+      '/users/6a1c1c1e-1f2a-4b3c-9d4e-5f60718293a4/reset-password',
+      '/audit?page=1&limit=20',
+      '/audit',
+      '/metrics/platform?from=2026-11-29T00:00:00Z&to=2026-11-30T00:00:00Z',
+    ])('allows the root panel route %s', async (path) => {
+      const { req, next } = await run({ 'x-tenant-slug': 'admin' }, path);
+      expect(req.platformAdmin).toBe(true);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it.each(['/stores', '/public/stores/x/catalog', '/orders', '/tenantsx', '/usersx', '/auditx', '/metrics', '/metrics/orders', '/metrics/platforms', '/media/a.png'])(
       '404 TENANT_NOT_FOUND on %s (no leak of tenant-scoped routes)',
       async (path) => {
         await expect(run({ 'x-tenant-slug': 'admin' }, path)).rejects.toMatchObject({

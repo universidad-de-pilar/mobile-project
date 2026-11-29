@@ -9,9 +9,16 @@ import { OrdersController } from 'src/orders/api/orders.controller';
 import { TenantsController } from 'src/tenants/api/tenants.controller';
 import { EmployeesController } from 'src/employees/api/employees.controller';
 import { MetricsController } from 'src/metrics/api/metrics.controller';
+import { TenantsAdminController } from 'src/platform/api/tenants-admin.controller';
+import { UsersAdminController } from 'src/platform/api/users-admin.controller';
+import { PlatformMetricsController } from 'src/platform/api/platform-metrics.controller';
+import { AuditController } from 'src/audit/api/audit.controller';
 
 // Mirrors the employee grants in database/scripts/001_schema.sql.
 const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update'];
+
+// Permisos que solo tiene root (database/scripts/008_root_audit.sql).
+const ROOT_ONLY = ['users:read', 'users:update', 'platform:read'];
 
 const requiredBy = (controller: any) =>
   Object.getOwnPropertyNames(controller.prototype)
@@ -21,6 +28,7 @@ const requiredBy = (controller: any) =>
 describe('Permisos requeridos por ruta', () => {
   it.each([
     ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
+    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
       expect({ name, codes: codes?.length }).toEqual({ name, codes: expect.any(Number) });
@@ -81,5 +89,28 @@ describe('Permisos requeridos por ruta', () => {
     for (const [, codes] of requiredBy(MetricsController)) {
       expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
     }
+  });
+
+  it('el panel de plataforma solo exige permisos de root (users:*, platform:read)', () => {
+    for (const controller of [UsersAdminController, PlatformMetricsController, AuditController]) {
+      for (const [, codes] of requiredBy(controller)) {
+        expect(codes!.every((c) => ROOT_ONLY.includes(c))).toBe(true);
+        expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
+      }
+    }
+  });
+
+  it('el detalle y el modo soporte se quedan en tenants:*', () => {
+    for (const [, codes] of requiredBy(TenantsAdminController)) {
+      expect(codes!.every((c) => c.startsWith('tenants:'))).toBe(true);
+      expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
+    }
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, TenantsAdminController.prototype.summary as any)).toEqual(['tenants:read']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, TenantsAdminController.prototype.support as any)).toEqual(['tenants:update']);
+  });
+
+  it('los permisos nuevos no se otorgan a owner ni employee: quedan fuera de los codigos de negocio', () => {
+    for (const code of ROOT_ONLY) expect(EMPLOYEE).not.toContain(code);
+    for (const [, codes] of requiredBy(UsersAdminController)) expect(codes).not.toContain('metrics:read');
   });
 });

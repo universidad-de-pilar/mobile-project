@@ -1,7 +1,7 @@
 import { IsISO8601, IsNotEmpty, IsString, IsUUID, Matches } from "class-validator";
 
 // Instante completo: exige hora y offset explicito (Z o +-hh:mm); una fecha suelta no alcanza.
-const ISO_INSTANT_OFFSET = /(?:Z|[+-]\d{2}:\d{2})$/;
+export const ISO_INSTANT_OFFSET = /(?:Z|[+-]\d{2}:\d{2})$/;
 
 export class SalesMetricsQueryDto {
     @IsUUID()

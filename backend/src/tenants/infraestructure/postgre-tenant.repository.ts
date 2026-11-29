@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import type { SqlExecutor } from "src/db/unit-of-work";
 import { Tenant } from "../domain/tenant.entity";
 import { invalidSlug, slugTaken } from "../domain/tenant.errors";
 import { CreateTenantData, ITenantRepository, TenantPatch, TenantRow } from "../domain/tenant.repository";
@@ -26,11 +27,19 @@ export class PostgreTenantRepository implements ITenantRepository{
         return this.tenantDb.manager.query(`SELECT ${TENANT_COLUMNS} FROM tenants ORDER BY created_at, tenant_id`);
     }
 
-    async update(tenantId: string, patch: TenantPatch): Promise<TenantRow | null> {
+    async findById(tenantId: string): Promise<TenantRow | null> {
+        const [row] = await this.tenantDb.manager.query(
+            `SELECT ${TENANT_COLUMNS} FROM tenants WHERE tenant_id = $1`,
+            [tenantId],
+        );
+        return row ?? null;
+    }
+
+    async update(tenantId: string, patch: TenantPatch, tx?: SqlExecutor): Promise<TenantRow | null> {
         const fields = UPDATABLE.filter((field) => patch[field] !== undefined);
         const sets = fields.map((field, i) => `${field} = $${i + 2}`).join(', ');
         // pg returns [rows, affectedCount] for UPDATE
-        const [rows] = await this.tenantDb.manager.query(
+        const [rows] = await (tx ?? this.tenantDb.manager).query(
             `UPDATE tenants SET ${sets} WHERE tenant_id = $1 RETURNING ${TENANT_COLUMNS}`,
             [tenantId, ...fields.map((field) => patch[field])],
         );
@@ -38,30 +47,32 @@ export class PostgreTenantRepository implements ITenantRepository{
     }
 
     // Mirrors database/seeds/dev_local1.sql: the owner needs the three links to operate the tenant.
-    async createWithOwner(data: CreateTenantData) {
+    async createWithOwner(data: CreateTenantData, tx?: SqlExecutor) {
+        const insert = async (executor: SqlExecutor) => {
+            const [tenant] = await executor.query(
+                `INSERT INTO tenants (name, slug) VALUES ($1, $2) RETURNING ${TENANT_COLUMNS}`,
+                [data.name, data.slug],
+            );
+            const [store] = await executor.query(
+                `INSERT INTO stores (tenant_id, name, slug, address) VALUES ($1, $2, $3, $4) RETURNING ${STORE_COLUMNS}`,
+                [tenant.tenant_id, data.store.name, data.store.slug, data.store.address],
+            );
+            const owner = await executor.query(
+                `INSERT INTO users_tenants (user_id, tenant_id, role_id)
+                 SELECT $1, $2, role_id FROM roles WHERE name = 'owner' RETURNING role_id`,
+                [data.ownerId, tenant.tenant_id],
+            );
+            if (owner.length === 0) throw new Error("Role 'owner' is missing; run db:apply");
+            await executor.query(`INSERT INTO users_stores (user_id, store_id) VALUES ($1, $2)`, [data.ownerId, store.store_id]);
+            await executor.query(
+                `INSERT INTO users_roles (user_id, role_id) SELECT $1, role_id FROM roles WHERE name = 'owner' ON CONFLICT DO NOTHING`,
+                [data.ownerId],
+            );
+            return { tenant, store };
+        };
+
         try {
-            return await this.tenantDb.manager.transaction(async (tx) => {
-                const [tenant] = await tx.query(
-                    `INSERT INTO tenants (name, slug) VALUES ($1, $2) RETURNING ${TENANT_COLUMNS}`,
-                    [data.name, data.slug],
-                );
-                const [store] = await tx.query(
-                    `INSERT INTO stores (tenant_id, name, slug, address) VALUES ($1, $2, $3, $4) RETURNING ${STORE_COLUMNS}`,
-                    [tenant.tenant_id, data.store.name, data.store.slug, data.store.address],
-                );
-                const owner = await tx.query(
-                    `INSERT INTO users_tenants (user_id, tenant_id, role_id)
-                     SELECT $1, $2, role_id FROM roles WHERE name = 'owner' RETURNING role_id`,
-                    [data.ownerId, tenant.tenant_id],
-                );
-                if (owner.length === 0) throw new Error("Role 'owner' is missing; run db:apply");
-                await tx.query(`INSERT INTO users_stores (user_id, store_id) VALUES ($1, $2)`, [data.ownerId, store.store_id]);
-                await tx.query(
-                    `INSERT INTO users_roles (user_id, role_id) SELECT $1, role_id FROM roles WHERE name = 'owner' ON CONFLICT DO NOTHING`,
-                    [data.ownerId],
-                );
-                return { tenant, store };
-            });
+            return tx ? await insert(tx) : await this.tenantDb.manager.transaction(insert);
         } catch (error) {
             if (pgCode(error) === UNIQUE_VIOLATION) throw slugTaken();
             if (pgCode(error) === CHECK_VIOLATION) throw invalidSlug();
