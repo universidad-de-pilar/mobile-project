@@ -8,13 +8,26 @@ export function ConfirmPanel({ message, confirmLabel, onConfirm, onCancel }: { m
   return (
     <View accessibilityRole="alert" style={styles.panel}>
       <Text style={styles.message}>{message}</Text>
-      <Button title={confirmLabel} variant="danger" onPress={onConfirm} fullWidth />
-      <Button title="No, volver" variant="secondary" onPress={onCancel} fullWidth />
+      <View style={styles.actions}>
+        <Button title="No, volver" variant="secondary" size="compact" onPress={onCancel} />
+        <Button title={confirmLabel} variant="danger" size="compact" onPress={onConfirm} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
-  message: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  panel: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.dangerSoft,
+    backgroundColor: Colors.surface,
+  },
+  message: { flex: 1, minWidth: 200, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  actions: { flexDirection: 'row', gap: Spacing.sm, marginLeft: 'auto' },
 });

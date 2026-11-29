@@ -5,8 +5,8 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { ListsTab } from '@/components/pantallas/lists-tab';
 import { MediaTab } from '@/components/pantallas/media-tab';
 import { ScreensTab } from '@/components/pantallas/screens-tab';
-import { Chip } from '@/components/ui/mostrador/chip';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
+import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
 import { Colors, Layout, Spacing } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 
@@ -26,11 +26,7 @@ export default function ScreensHome() {
       <TopBar title="Pantallas" store={store?.name} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {tabs.length > 1 ? (
-          <View style={styles.tabs}>
-            {tabs.map((t) => (
-              <Chip key={t} label={LABELS[t]} active={tab === t} onPress={() => setTab(t)} />
-            ))}
-          </View>
+          <UnderlineTabs items={tabs.map((t) => ({ key: t, label: LABELS[t] }))} activeKey={tab} onSelect={setTab} />
         ) : null}
         {tab === 'pantallas' || tabs.length === 1 ? <ScreensTab /> : tab === 'listas' ? <ListsTab /> : <MediaTab />}
       </ScrollView>
@@ -40,6 +36,5 @@ export default function ScreensHome() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md },
-  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  content: { padding: Layout.screenPadding, gap: Spacing.lg },
 });

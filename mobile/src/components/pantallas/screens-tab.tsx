@@ -1,10 +1,14 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { FormPanel } from '@/components/admin/form-panel';
+import { PageHeader } from '@/components/admin/page-header';
 import { Thumb } from '@/components/pantallas/thumb';
 import { Button } from '@/components/ui/mostrador/button';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
+import { AdminState } from '@/components/admin/admin-state';
+import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { narrowBlock, useWide, wideGrid } from '@/components/ui/mostrador/use-wide';
@@ -58,25 +62,35 @@ export function ScreensTab() {
     }
   }
 
-  if (!loaded) return <FeedbackState type="loading" title="Cargando pantallas..." message="Un momento." />;
+  if (!loaded) return <AdminState type="loading" title="Cargando pantallas..." message="Un momento." />;
   if (loaded === 'error') {
-    return <FeedbackState type="error" title="No pudimos cargar las pantallas" message="Revisá la conexión e intentá nuevamente." actionLabel="Reintentar" onAction={load} />;
+    return <AdminState type="error" title="No pudimos cargar las pantallas" message="Revisá la conexión e intentá nuevamente." actionLabel="Reintentar" onAction={load} />;
   }
   const { screens, playlists, stamp } = loaded;
 
   return (
     <>
+      <PageHeader summary={`${screens.length} ${screens.length === 1 ? 'pantalla' : 'pantallas'}`}>
+        {can('screens:create') && !adding ? <Button title="Nueva pantalla" size="compact" onPress={() => setAdding(true)} /> : null}
+      </PageHeader>
       {adding ? (
-        <View style={[styles.adding, wide && narrowBlock]}>
-          <TextField label="Nombre de la pantalla" value={newName} onChangeText={setNewName} editable={!sending} maxLength={80} onSubmitEditing={addScreen} />
-          {addError ? <Text accessibilityRole="alert" style={styles.error}>{addError}</Text> : null}
-          <Button title="Agregar pantalla" onPress={addScreen} loading={sending} fullWidth />
-        </View>
-      ) : can('screens:create') ? (
-        <Button title="+ Nueva pantalla" onPress={() => setAdding(true)} fullWidth style={wide && narrowBlock} />
+        <FormPanel
+          title="Nueva pantalla"
+          description="Después de crearla podés elegir qué muestra y vincular el televisor."
+          error={addError}
+          style={wide && narrowBlock}
+          actions={
+            <>
+              <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setAdding(false)} disabled={sending} />
+              <Button title="Crear pantalla" size="compact" onPress={addScreen} loading={sending} />
+            </>
+          }
+        >
+          <TextField label="Nombre" placeholder="Por ejemplo, Entrada" value={newName} onChangeText={setNewName} editable={!sending} maxLength={80} onSubmitEditing={addScreen} />
+        </FormPanel>
       ) : null}
       {screens.length === 0 ? (
-        <FeedbackState type="empty" title="Aún no hay pantallas" message={can('screens:create') ? 'Agregá la primera con "+ Nueva pantalla".' : 'Todavía no hay pantallas en este local.'} />
+        <AdminState type="empty" title="Aún no hay pantallas" message={can('screens:create') ? 'Agregá la primera con "Nueva pantalla".' : 'Todavía no hay pantallas en este local.'} />
       ) : (
         <View style={[styles.list, wide && wideGrid(320)]}>
           {screens.map((s) => (
@@ -119,9 +133,17 @@ function ScreenCard({ screen, playlists, stamp, canSeeItems, onPress }: { screen
     };
   }, [screen.screen_id, playlists, stamp, canSeeItems]);
 
+  const { focusProps, ringStyle } = useFocusRing();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${screen.name}, ${screen.is_active ? 'activa' : 'inactiva'}`} onPress={onPress} style={styles.card}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${screen.name}, ${screen.is_active ? 'activa' : 'inactiva'}`}
+      onPress={onPress}
+      {...focusProps}
+      style={({ hovered }) => [styles.card, hovered && styles.hovered, ringStyle]}
+    >
       <View style={styles.head}>
+        <Ionicons name="tv-outline" size={18} color={Colors.muted} />
         <Text numberOfLines={1} style={styles.name}>{screen.name}</Text>
         <View style={styles.state}>
           <View style={[styles.dot, screen.is_active && styles.dotOn]} />
@@ -129,26 +151,34 @@ function ScreenCard({ screen, playlists, stamp, canSeeItems, onPress }: { screen
         </View>
       </View>
       <View style={styles.thumbs}>
-        {now?.items.slice(0, THUMBS).map((it, i) => <Thumb key={`${it.media_id}:${i}`} item={it} size={48} />)}
+        {now?.items.slice(0, THUMBS).map((it, i) => <Thumb key={`${it.media_id}:${i}`} item={it} size={44} />)}
         {now && now.items.length > THUMBS ? <Text style={styles.more}>+{now.items.length - THUMBS}</Text> : null}
+        {now && now.items.length === 0 ? <View style={styles.emptyThumb} /> : null}
       </View>
-      <Text numberOfLines={1} style={styles.now}>{!now ? 'Ahora: ...' : now.name ? `Ahora: ${now.name}` : 'Sin contenido'}</Text>
+      <View style={styles.footer}>
+        <Text numberOfLines={1} style={styles.now}>
+          {!now ? 'Ahora: ...' : now.name ? <><Text style={styles.nowLabel}>Ahora: </Text>{now.name}</> : 'Sin contenido'}
+        </Text>
+        <Ionicons name="chevron-forward" size={16} color={Colors.muted} />
+      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  list: { gap: Spacing.md },
-  card: { gap: Spacing.sm, padding: Spacing.lg, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  name: { flexShrink: 1, color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.large },
+  list: { gap: Spacing.sm },
+  card: { gap: Spacing.md, padding: Spacing.lg, borderRadius: Radius.sm, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
+  hovered: { borderColor: Colors.muted },
+  head: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  name: { flex: 1, color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.regular },
   state: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   stateText: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.small },
-  dot: { width: 10, height: 10, borderRadius: Radius.pill, borderWidth: 1.5, borderColor: Colors.muted },
+  dot: { width: 8, height: 8, borderRadius: Radius.pill, borderWidth: 1.5, borderColor: Colors.muted },
   dotOn: { backgroundColor: Colors.success, borderColor: Colors.success },
-  thumbs: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, minHeight: 48 },
-  more: { color: Colors.muted, fontFamily: Fonts.bold, fontSize: Typography.body, marginLeft: Spacing.xs },
-  now: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
-  adding: { gap: Spacing.sm },
-  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
+  thumbs: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, minHeight: 44 },
+  emptyThumb: { width: 44, height: 44, borderRadius: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: Colors.border },
+  more: { color: Colors.muted, fontFamily: Fonts.bold, fontSize: Typography.caption, marginLeft: Spacing.xs },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingTop: Spacing.sm, borderTopWidth: 1, borderTopColor: Colors.border },
+  now: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  nowLabel: { color: Colors.muted, fontFamily: Fonts.body },
 });

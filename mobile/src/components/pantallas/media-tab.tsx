@@ -3,22 +3,21 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { Thumb } from '@/components/pantallas/thumb';
 import { Button } from '@/components/ui/mostrador/button';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
-import { narrowBlock, useWide } from '@/components/ui/mostrador/use-wide';
+import { AdminState } from '@/components/admin/admin-state';
+import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { deleteMedia, listMedia, type Media } from '@/lib/admin-api';
 import { contentErrorMessage } from '@/lib/content-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { pickAndUpload, uploadErrorMessage } from '@/lib/upload-media';
 
-const TILE = 104;
+const TILE = 128;
 
 export function MediaTab() {
-  const wide = useWide();
   const { me } = useSession();
   const can = (code: string) => Boolean(me?.permissions.includes(code));
   const [items, setItems] = useState<Media[] | null>(null);
@@ -69,41 +68,48 @@ export function MediaTab() {
   }
 
   if (failed && !items) {
-    return <FeedbackState type="error" title="No pudimos cargar las imágenes y videos" message="Revisá la conexión e intentá nuevamente." actionLabel="Reintentar" onAction={() => void load()} />;
+    return <AdminState type="error" title="No pudimos cargar las imágenes y videos" message="Revisá la conexión e intentá nuevamente." actionLabel="Reintentar" onAction={() => void load()} />;
   }
-  if (!items) return <FeedbackState type="loading" title="Cargando..." message="Un momento." />;
+  if (!items) return <AdminState type="loading" title="Cargando..." message="Un momento." />;
 
   return (
     <>
-      {can('content:create') ? <Button title="Subir imagen o video" onPress={() => void upload()} loading={uploading} fullWidth style={wide && narrowBlock} /> : null}
-      {items.length === 0 ? (
-        <FeedbackState type="empty" title="Aún no hay imágenes ni videos" message="Subí uno para usarlo en tus listas." />
-      ) : (
-        <View style={styles.grid}>
-          {items.map((m) => (
-            <View key={m.media_id}>
-              <Thumb item={m} size={TILE} />
-              {can('content:delete') ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={`Eliminar ${m.original_name}`} onPress={() => setConfirming(m)} style={styles.remove}>
-                  <Ionicons name="trash-outline" size={18} color={Colors.danger} />
-                </Pressable>
-              ) : null}
-            </View>
-          ))}
-        </View>
-      )}
+      <PageHeader summary={`${items.length} ${items.length === 1 ? 'archivo' : 'archivos'} · imagen hasta 5 MB, video MP4 hasta 50 MB y 60 s`}>
+        {can('content:create') ? <Button title="Subir imagen o video" size="compact" onPress={() => void upload()} loading={uploading} /> : null}
+      </PageHeader>
       {confirming ? (
         <ConfirmPanel message={`¿Eliminar "${confirming.original_name}"?`} confirmLabel="Sí, eliminar" onConfirm={() => void remove(confirming)} onCancel={() => setConfirming(null)} />
       ) : null}
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-      <Text style={styles.hint}>Imagen hasta 5 MB · video MP4 hasta 50 MB y 60 s</Text>
+      {items.length === 0 ? (
+        <AdminState type="empty" title="Aún no hay imágenes ni videos" message="Subí uno para usarlo en tus listas." />
+      ) : (
+        <View style={styles.grid}>
+          {items.map((m) => (
+            <View key={m.media_id} style={styles.tile}>
+              <Thumb item={m} size={TILE} />
+              <View style={styles.caption}>
+                <Text numberOfLines={1} style={styles.name}>{m.original_name}</Text>
+                {can('content:delete') ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Eliminar ${m.original_name}`} onPress={() => setConfirming(m)} hitSlop={6} style={({ hovered }) => [styles.remove, hovered && styles.removeHover]}>
+                    <Ionicons name="trash-outline" size={16} color={Colors.muted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
     </>
   );
 }
 
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md },
-  remove: { position: 'absolute', right: 0, bottom: 0, width: Layout.minTouchTarget, height: Layout.minTouchTarget, borderTopLeftRadius: Radius.md, backgroundColor: Colors.surface, alignItems: 'center', justifyContent: 'center' },
-  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
+  tile: { width: TILE, gap: Spacing.xs },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, minHeight: 32 },
+  name: { flex: 1, color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.small },
+  remove: { width: 32, height: 32, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  removeHover: { backgroundColor: Colors.dangerSoft },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
 });

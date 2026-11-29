@@ -1,17 +1,23 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { HeaderCell, TABLE_ROW_PADDING, TableFrame, TableHeader } from '@/components/admin/data-table';
+import { FormPanel } from '@/components/admin/form-panel';
+import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { ListRow } from '@/components/ui/mostrador/list-row';
+import { AdminState } from '@/components/admin/admin-state';
+import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Spacing, Typography } from '@/components/ui/mostrador/tokens';
-import { narrowBlock, useWide, wideGrid } from '@/components/ui/mostrador/use-wide';
+import { narrowBlock, useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import { createPlaylist, listPlaylists, type Playlist } from '@/lib/admin-api';
 import { contentErrorMessage, validateScreenName } from '@/lib/content-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+
+const COUNT_WIDTH = 120;
 
 export function ListsTab() {
   const router = useRouter();
@@ -55,43 +61,84 @@ export function ListsTab() {
   }
 
   if (failed && !items) {
-    return <FeedbackState type="error" title="No pudimos cargar las listas" message="Revisá la conexión e intentá nuevamente." actionLabel="Reintentar" onAction={load} />;
+    return <AdminState type="error" title="No pudimos cargar las listas" message="Revisá la conexión e intentá nuevamente." actionLabel="Reintentar" onAction={load} />;
   }
-  if (!items) return <FeedbackState type="loading" title="Cargando listas..." message="Un momento." />;
+  if (!items) return <AdminState type="loading" title="Cargando listas..." message="Un momento." />;
 
   return (
     <>
+      <PageHeader summary={`${items.length} ${items.length === 1 ? 'lista' : 'listas'} · imágenes y videos que se reproducen en orden`}>
+        {me?.permissions.includes('content:create') && !adding ? <Button title="Nueva lista" size="compact" onPress={() => setAdding(true)} /> : null}
+      </PageHeader>
       {adding ? (
-        <View style={[styles.adding, wide && narrowBlock]}>
-          <TextField label="Nombre de la lista" value={name} onChangeText={setName} editable={!sending} maxLength={80} onSubmitEditing={create} />
-          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          <Button title="Crear lista" onPress={create} loading={sending} fullWidth />
-        </View>
-      ) : me?.permissions.includes('content:create') ? (
-        <Button title="+ Nueva lista" onPress={() => setAdding(true)} fullWidth style={wide && narrowBlock} />
+        <FormPanel
+          title="Nueva lista"
+          error={error}
+          style={wide && narrowBlock}
+          actions={
+            <>
+              <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setAdding(false)} disabled={sending} />
+              <Button title="Crear lista" size="compact" onPress={create} loading={sending} />
+            </>
+          }
+        >
+          <TextField label="Nombre" placeholder="Por ejemplo, Desayunos" value={name} onChangeText={setName} editable={!sending} maxLength={80} onSubmitEditing={create} />
+        </FormPanel>
       ) : null}
-      <Text style={styles.hint}>Una lista es lo que se reproduce en una pantalla: imágenes y videos en orden.</Text>
       {items.length === 0 ? (
-        <FeedbackState type="empty" title="Aún no hay listas" message="Creá la primera con su nombre." />
+        <AdminState type="empty" title="Aún no hay listas" message="Creá la primera con su nombre." />
       ) : (
-        <View style={[styles.list, wide && wideGrid(320)]}>
+        <TableFrame>
+          <TableHeader>
+            <View style={styles.icon} />
+            <HeaderCell style={styles.name}>Nombre</HeaderCell>
+            <HeaderCell style={styles.count} align="right">Elementos</HeaderCell>
+            <View style={styles.chevron} />
+          </TableHeader>
           {items.map((p) => (
-            <ListRow
-              key={p.playlist_id}
-              title={p.name}
-              detail={`${p.item_count} ${p.item_count === 1 ? 'elemento' : 'elementos'}`}
-              onPress={() => router.push({ pathname: '/admin/pantallas/lista/[id]', params: { id: p.playlist_id } })}
-            />
+            <ListLine key={p.playlist_id} playlist={p} onPress={() => router.push({ pathname: '/admin/pantallas/lista/[id]', params: { id: p.playlist_id } })} />
           ))}
-        </View>
+        </TableFrame>
       )}
     </>
   );
 }
 
+function ListLine({ playlist: p, onPress }: { playlist: Playlist; onPress: () => void }) {
+  const { focusProps, ringStyle } = useFocusRing();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Abrir lista ${p.name}`}
+      onPress={onPress}
+      {...focusProps}
+      style={({ hovered }) => [styles.row, hovered && styles.hovered, ringStyle]}
+    >
+      <Ionicons name="albums-outline" size={18} color={Colors.muted} />
+      <Text numberOfLines={1} style={[styles.title, styles.name]}>{p.name}</Text>
+      <Text style={[styles.muted, styles.count]}>{p.item_count}</Text>
+      <Ionicons name="chevron-forward" size={16} color={Colors.muted} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  list: { gap: Spacing.md },
-  adding: { gap: Spacing.sm },
-  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
-  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    minHeight: 52,
+    ...TABLE_ROW_PADDING,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  hovered: { backgroundColor: Colors.subtle },
+  // Mismo ancho que el ícono de la fila para alinear las columnas.
+  icon: { width: 18 },
+  name: { flex: 1, minWidth: 0 },
+  count: { width: COUNT_WIDTH, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  chevron: { width: 16 },
+  title: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  muted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
 });

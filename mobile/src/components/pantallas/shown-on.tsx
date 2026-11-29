@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Toggle } from '@/components/ui/mostrador/toggle';
-import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { getSchedule, listPlaylistScreens, listScreens, saveSchedule, type PlaylistScreen, type Screen } from '@/lib/admin-api';
 import { removeAssignment, scheduleErrorMessage, setDefault, slotLabel, toInput, type ScheduleInput } from '@/lib/schedule-rules';
@@ -51,13 +51,13 @@ export function ShownOn({ playlistId, canAssign }: { playlistId: string; canAssi
 
   return (
     <View style={styles.box}>
-      <Text style={styles.title}>Se muestra en</Text>
+      {rows === null && !error ? <Text style={styles.hint}>Cargando pantallas...</Text> : null}
       {rows?.length === 0 ? <Text style={styles.hint}>Todavía no hay pantallas.</Text> : null}
-      {rows?.map((r) => {
+      {rows?.map((r, i) => {
         const special = assignments.filter((a) => a.screen_id === r.screen_id && a.days !== null);
         const checked = assignments.some((a) => a.screen_id === r.screen_id && a.days === null);
         return (
-          <View key={r.screen_id} style={styles.row}>
+          <View key={r.screen_id} style={[styles.row, i > 0 && styles.divider]}>
             <View style={styles.text}>
               <Text numberOfLines={1} style={styles.name}>{stores.length > 1 ? `${r.storeName} · ${r.name}` : r.name}</Text>
               {special.length ? (
@@ -75,10 +75,10 @@ export function ShownOn({ playlistId, canAssign }: { playlistId: string; canAssi
 
 const styles = StyleSheet.create({
   box: { gap: Spacing.sm },
-  title: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.large },
-  row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
+  row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, paddingVertical: Spacing.sm },
+  divider: { borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: Spacing.md },
   text: { flex: 1, gap: 2 },
-  name: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.bodyLarge },
+  name: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
 });

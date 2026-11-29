@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -34,17 +35,34 @@ export function FirstUpload({ screenName, onCreated }: { screenName: string; onC
 
   return (
     <View style={styles.box}>
-      <Text style={styles.title}>Subí tu primera imagen o video</Text>
-      <Text style={styles.hint}>Se va a mostrar en esta pantalla apenas termine de subir.</Text>
-      <Button title="Subir imagen o video" onPress={() => void start()} loading={busy} fullWidth />
-      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      <View style={styles.icon}>
+        <Ionicons name="cloud-upload-outline" size={20} color={Colors.ink} />
+      </View>
+      <View style={styles.text}>
+        <Text style={styles.title}>Subí tu primera imagen o video</Text>
+        <Text style={styles.hint}>Se va a mostrar en esta pantalla apenas termine de subir.</Text>
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      </View>
+      <Button title="Subir imagen o video" size="compact" onPress={() => void start()} loading={busy} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  box: { gap: Spacing.sm, padding: Spacing.lg, borderRadius: Radius.xl, borderWidth: 1, borderColor: Colors.primary, backgroundColor: Colors.primarySoft },
-  title: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.large },
+  box: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.lg,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  icon: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.subtle, alignItems: 'center', justifyContent: 'center' },
+  text: { flex: 1, minWidth: 200, gap: 2 },
+  title: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
 });

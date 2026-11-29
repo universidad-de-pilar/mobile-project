@@ -4,16 +4,18 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { SearchSelect } from '@/components/admin/search-select';
+import { FormSection, formContent } from '@/components/admin/form-section';
+import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { FirstUpload } from '@/components/pantallas/first-upload';
 import { SlotSheet } from '@/components/pantallas/slot-sheet';
 import { Button } from '@/components/ui/mostrador/button';
-import { Chip } from '@/components/ui/mostrador/chip';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
+import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { narrowBlock, useWide } from '@/components/ui/mostrador/use-wide';
+import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import { getSchedule, listPlaylists, listScreens, pairScreen, saveSchedule, type Playlist, type Screen } from '@/lib/admin-api';
 import { normalizePairingInput, pairErrorMessage } from '@/lib/pairing-rules';
@@ -109,11 +111,13 @@ export default function ScreenDetail() {
     return (
       <View style={styles.screen}>
         <TopBar title="Pantalla" onBack={() => router.back()} />
-        {failed ? (
-          <FeedbackState type="error" title="No pudimos cargar la pantalla" message="Revisá la conexión e intentá nuevamente." actionLabel="Volver" onAction={() => router.back()} />
-        ) : (
-          <FeedbackState type="loading" title="Cargando pantalla..." message="Un momento." />
-        )}
+        <View style={formContent}>
+          {failed ? (
+            <AdminState type="error" title="No pudimos cargar la pantalla" message="Revisá la conexión e intentá nuevamente." actionLabel="Volver" onAction={() => router.back()} />
+          ) : (
+            <AdminState type="loading" title="Cargando pantalla..." message="Un momento." />
+          )}
+        </View>
       </View>
     );
   }
@@ -121,15 +125,16 @@ export default function ScreenDetail() {
   const saving = status === 'saving';
   const empty = schedule.default_playlist_id === null && schedule.slots.length === 0;
   const canPick = canEdit && playlists.length > 0;
+  const playlistOptions = playlists.map((p) => ({ id: p.playlist_id, label: p.name }));
+
+  const statusText =
+    status === 'saving' ? 'Guardando...' : status === 'saved' ? 'Guardado' : canEdit ? 'Los cambios se guardan solos.' : undefined;
 
   return (
     <View style={styles.screen}>
       <TopBar title={screen.name} onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={[styles.content, wide && narrowBlock]} keyboardShouldPersistTaps="handled">
-        <View style={styles.statusRow}>
-          {status === 'saving' ? <Text style={styles.hint}>Guardando...</Text> : null}
-          {status === 'saved' ? <Text accessibilityRole="alert" style={styles.ok}>Guardado</Text> : null}
-        </View>
+      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
+        <PageHeader summary={statusText} />
         {typeof status === 'object' ? <Text accessibilityRole="alert" style={styles.error}>{status.error}</Text> : null}
 
         {empty && canEdit && can('content:create') ? (
@@ -142,84 +147,115 @@ export default function ScreenDetail() {
           />
         ) : null}
 
-        <Text style={styles.title}>Siempre muestra</Text>
-        <Text style={styles.hint}>Es lo que se ve cuando no hay un horario especial.</Text>
-        {canPick ? (
-          <View style={styles.chips}>
-            <Chip label="Nada" active={schedule.default_playlist_id === null} onPress={() => !saving && void commit(setDefault(schedule, null))} />
-            {playlists.map((p) => (
-              <Chip key={p.playlist_id} label={p.name} active={schedule.default_playlist_id === p.playlist_id} onPress={() => !saving && void commit(setDefault(schedule, p.playlist_id))} />
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.value}>{schedule.default_playlist_id ? nameOf(schedule.default_playlist_id) : 'Nada'}</Text>
-        )}
+        <FormSection wide={wide} title="Siempre muestra" description="Es lo que se ve cuando no hay un horario especial.">
+          {canPick ? (
+            <SearchSelect
+              label="Lista"
+              value={schedule.default_playlist_id}
+              options={playlistOptions}
+              noneLabel="Nada"
+              disabled={saving}
+              onChange={(playlistId) => void commit(setDefault(schedule, playlistId))}
+            />
+          ) : (
+            <Text style={styles.value}>{schedule.default_playlist_id ? nameOf(schedule.default_playlist_id) : 'Nada'}</Text>
+          )}
+          {canEdit && playlists.length === 0 ? <Text style={styles.hint}>Primero creá una lista en la pestaña Listas.</Text> : null}
+        </FormSection>
 
-        <Text style={styles.title}>Horarios especiales</Text>
-        {schedule.slots.length === 0 ? <Text style={styles.hint}>Por ejemplo, desayunos de lunes a viernes por la mañana.</Text> : null}
-        {schedule.slots.map((s, i) => (
-          <View key={`${s.playlist_id}:${s.days}:${s.start}:${i}`} style={styles.slot}>
-            <View style={styles.line}>
-              <Pressable accessibilityRole={canEdit ? 'button' : undefined} disabled={!canEdit || saving} onPress={() => setSheet({ index: i })} style={styles.slotText}>
-                <Text style={styles.value}>{slotLabel(s.days, s.start, s.end)}</Text>
-                <Text numberOfLines={1} style={styles.hint}>{`→ ${nameOf(s.playlist_id)}`}</Text>
-              </Pressable>
-              {canEdit ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={`Quitar horario ${slotLabel(s.days, s.start, s.end)}`} disabled={saving} onPress={() => setConfirmIndex(i)} style={styles.remove}>
-                  <Ionicons name="trash-outline" size={20} color={Colors.danger} />
+        <FormSection wide={wide} title="Horarios especiales" description="Por ejemplo, desayunos de lunes a viernes por la mañana.">
+          {schedule.slots.length === 0 ? <Text style={styles.hint}>No hay horarios especiales.</Text> : null}
+          {schedule.slots.map((s, i) => (
+            <View key={`${s.playlist_id}:${s.days}:${s.start}:${i}`} style={styles.slot}>
+              <View style={styles.line}>
+                <Ionicons name="time-outline" size={18} color={Colors.muted} />
+                <Pressable
+                  accessibilityRole={canEdit ? 'button' : undefined}
+                  accessibilityLabel={canEdit ? `Editar horario ${slotLabel(s.days, s.start, s.end)}` : undefined}
+                  disabled={!canEdit || saving}
+                  onPress={() => setSheet({ index: i })}
+                  style={styles.slotText}
+                >
+                  <Text style={styles.value}>{slotLabel(s.days, s.start, s.end)}</Text>
+                  <Text numberOfLines={1} style={styles.hint}>{nameOf(s.playlist_id)}</Text>
                 </Pressable>
+                {canEdit ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quitar horario ${slotLabel(s.days, s.start, s.end)}`}
+                    disabled={saving}
+                    onPress={() => setConfirmIndex(i)}
+                    style={({ hovered }) => [styles.remove, hovered && styles.removeHover]}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={Colors.muted} />
+                  </Pressable>
+                ) : null}
+              </View>
+              {confirmIndex === i ? (
+                <ConfirmPanel
+                  message="¿Quitar este horario?"
+                  confirmLabel="Sí, quitar"
+                  onConfirm={() => {
+                    setConfirmIndex(null);
+                    void commit(removeSlotAt(schedule, i));
+                  }}
+                  onCancel={() => setConfirmIndex(null)}
+                />
               ) : null}
             </View>
-            {confirmIndex === i ? (
-              <ConfirmPanel
-                message="¿Quitar este horario?"
-                confirmLabel="Sí, quitar"
-                onConfirm={() => {
-                  setConfirmIndex(null);
-                  void commit(removeSlotAt(schedule, i));
-                }}
-                onCancel={() => setConfirmIndex(null)}
-              />
-            ) : null}
-          </View>
-        ))}
-        {canPick ? <Button title="+ Agregar horario" variant="ghost" disabled={saving} onPress={() => setSheet({ index: null })} fullWidth /> : null}
-        {canEdit && playlists.length === 0 ? <Text style={styles.hint}>Primero creá una lista en la pestaña Listas.</Text> : null}
+          ))}
+          {canPick ? (
+            <Button title="Agregar horario" variant="secondary" size="compact" disabled={saving} onPress={() => setSheet({ index: null })} style={styles.start} />
+          ) : null}
+        </FormSection>
 
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: tvOpen }} onPress={() => setTvOpen(!tvOpen)} style={styles.tvHead}>
-          <Text style={styles.title}>Conectar al televisor</Text>
-          <Ionicons name={tvOpen ? 'chevron-up' : 'chevron-down'} size={20} color={Colors.ink} />
-        </Pressable>
-        {tvOpen ? (
-          <>
-            {canEdit ? (
+        <FormSection wide={wide} title="Televisor" description="Vinculá el televisor con su código o abrí el enlace en su navegador.">
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: tvOpen }} onPress={() => setTvOpen(!tvOpen)} style={styles.tvHead}>
+            <Text style={styles.value}>Conectar al televisor</Text>
+            <Ionicons name={tvOpen ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.muted} />
+          </Pressable>
+          {tvOpen ? (
+            <>
+              {canEdit ? (
+                <View style={styles.pair}>
+                  <Text style={styles.hint}>Abrí /screen en el televisor e ingresá el código que muestra.</Text>
+                  <View style={styles.pairRow}>
+                    <TextField
+                      label="Código del televisor"
+                      value={pairCode}
+                      onChangeText={(t) => {
+                        setPairCode(normalizePairingInput(t));
+                        setPairStatus('idle');
+                      }}
+                      placeholder="ABC-D23"
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      maxLength={7}
+                      containerStyle={styles.code}
+                    />
+                    <Button
+                      title={pairStatus === 'saving' ? 'Vinculando...' : 'Vincular'}
+                      size="compact"
+                      disabled={pairCode.length < 6 || pairStatus === 'saving'}
+                      onPress={() => void pair()}
+                      style={styles.pairButton}
+                    />
+                  </View>
+                  {pairStatus === 'ok' ? <Text accessibilityRole="alert" style={styles.ok}>TV vinculada</Text> : null}
+                  {typeof pairStatus === 'object' ? <Text accessibilityRole="alert" style={styles.error}>{pairStatus.error}</Text> : null}
+                </View>
+              ) : null}
               <View style={styles.pair}>
-                <Text style={styles.hint}>Abrí /screen en el televisor e ingresá el código que muestra.</Text>
-                <TextField
-                  label="Código del televisor"
-                  value={pairCode}
-                  onChangeText={(t) => {
-                    setPairCode(normalizePairingInput(t));
-                    setPairStatus('idle');
-                  }}
-                  placeholder="ABC-D23"
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  maxLength={7}
-                />
-                <Button title={pairStatus === 'saving' ? 'Vinculando...' : 'Vincular'} disabled={pairCode.length < 6 || pairStatus === 'saving'} onPress={() => void pair()} fullWidth />
-                {pairStatus === 'ok' ? <Text accessibilityRole="alert" style={styles.ok}>TV vinculada</Text> : null}
-                {typeof pairStatus === 'object' ? <Text accessibilityRole="alert" style={styles.error}>{pairStatus.error}</Text> : null}
+                <Text style={styles.hint}>{canEdit ? 'O abrí' : 'Abrí'} este enlace en el navegador del televisor.</Text>
+                <View style={styles.pairRow}>
+                  <Text selectable numberOfLines={1} style={styles.url}>{screen.player_url}</Text>
+                  <Button title="Copiar enlace" variant="secondary" size="compact" onPress={() => void copy(screen.player_url)} />
+                </View>
+                {copied ? <Text accessibilityRole="alert" style={styles.ok}>Enlace copiado</Text> : null}
               </View>
-            ) : null}
-            <View style={styles.tv}>
-              <Text style={styles.tvHint}>{canEdit ? 'O abrí' : 'Abrí'} este enlace en el navegador del televisor.</Text>
-              <Text selectable style={styles.tvUrl}>{screen.player_url}</Text>
-              <Button title="Copiar enlace" variant="secondary" onPress={() => void copy(screen.player_url)} fullWidth />
-              {copied ? <Text accessibilityRole="alert" style={styles.ok}>Enlace copiado</Text> : null}
-            </View>
-          </>
-        ) : null}
+            </>
+          ) : null}
+        </FormSection>
       </ScrollView>
       {sheet ? (
         <SlotSheet initial={sheet.index === null ? null : schedule.slots[sheet.index]} playlists={playlists} onSave={saveSlot} onClose={() => setSheet(null)} />
@@ -230,21 +266,41 @@ export default function ScreenDetail() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md },
-  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  title: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.large, marginTop: Spacing.section },
-  value: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.bodyLarge },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  value: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   slot: { gap: Spacing.sm },
-  line: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
-  slotText: { flex: 1, minHeight: Layout.minTouchTarget, justifyContent: 'center' },
-  remove: { width: Layout.minTouchTarget, height: Layout.minTouchTarget, alignItems: 'center', justifyContent: 'center' },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  slotText: { flex: 1, minHeight: 52, justifyContent: 'center', gap: 1 },
+  remove: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  removeHover: { backgroundColor: Colors.dangerSoft },
+  start: { alignSelf: 'flex-start' },
   tvHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: Layout.minTouchTarget },
-  tv: { gap: Spacing.sm, padding: Spacing.lg, borderRadius: Radius.lg, backgroundColor: Colors.ink },
-  tvHint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
   pair: { gap: Spacing.sm },
-  tvUrl: { color: Colors.surface, fontFamily: Fonts.bold, fontSize: Typography.body },
-  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
+  pairRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: Spacing.sm },
+  code: { flex: 1, width: 'auto', minWidth: 180 },
+  pairButton: { minHeight: 48 },
+  url: {
+    flex: 1,
+    minWidth: 200,
+    color: Colors.ink,
+    fontFamily: Fonts.medium,
+    fontSize: Typography.body,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.subtle,
+  },
+  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   ok: { color: Colors.success, fontFamily: Fonts.medium, fontSize: Typography.caption },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
 });

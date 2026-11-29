@@ -3,17 +3,18 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { FormSection, formContent } from '@/components/admin/form-section';
+import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { ShownOn } from '@/components/pantallas/shown-on';
 import { Thumb } from '@/components/pantallas/thumb';
 import { Button } from '@/components/ui/mostrador/button';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { ListRow } from '@/components/ui/mostrador/list-row';
+import { AdminState } from '@/components/admin/admin-state';
 import { Stepper } from '@/components/ui/mostrador/stepper';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { narrowBlock, useWide } from '@/components/ui/mostrador/use-wide';
+import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import { deletePlaylist, getPlaylist, listMedia, renamePlaylist, savePlaylistItems, type Media, type PlaylistItem } from '@/lib/admin-api';
 import { contentErrorMessage, contentSubtitle, DEFAULT_IMAGE_SECONDS, itemsPayload, moveItem, validateScreenName } from '@/lib/content-rules';
@@ -130,11 +131,13 @@ export default function ListEditor() {
     return (
       <View style={styles.screen}>
         <TopBar title="Lista" onBack={() => router.back()} />
-        {failed ? (
-          <FeedbackState type="error" title="No pudimos cargar la lista" message="Puede que ya no exista." actionLabel="Volver" onAction={() => router.back()} />
-        ) : (
-          <FeedbackState type="loading" title="Cargando lista..." message="Un momento." />
-        )}
+        <View style={formContent}>
+          {failed ? (
+            <AdminState type="error" title="No pudimos cargar la lista" message="Puede que ya no exista." actionLabel="Volver" onAction={() => router.back()} />
+          ) : (
+            <AdminState type="loading" title="Cargando lista..." message="Un momento." />
+          )}
+        </View>
       </View>
     );
   }
@@ -142,109 +145,146 @@ export default function ListEditor() {
   return (
     <View style={styles.screen}>
       <TopBar title="Lista" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={[styles.content, wide && narrowBlock]} keyboardShouldPersistTaps="handled">
-        <View style={styles.statusRow}>
-          {status === 'saving' ? <Text style={styles.hint}>Guardando...</Text> : null}
-          {status === 'saved' ? <Text accessibilityRole="alert" style={styles.ok}>Guardado</Text> : null}
-        </View>
+      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
+        <PageHeader
+          summary={status === 'saving' ? 'Guardando...' : status === 'saved' ? 'Guardado' : canEdit ? 'Los cambios se guardan solos.' : undefined}
+        />
         {typeof status === 'object' ? (
           <View style={styles.errorBox}>
             <Text accessibilityRole="alert" style={styles.error}>{status.error}</Text>
-            {rows.length > 0 && canEdit ? <Button title="Reintentar" variant="secondary" onPress={() => void put(rows)} /> : null}
+            {rows.length > 0 && canEdit ? <Button title="Reintentar" variant="secondary" size="compact" onPress={() => void put(rows)} /> : null}
           </View>
         ) : null}
 
-        <TextField label="Nombre" value={name} onChangeText={setName} onBlur={() => canEdit && void rename()} editable={canEdit} maxLength={80} />
+        <FormSection wide={wide} title="Nombre">
+          <TextField label="Nombre de la lista" value={name} onChangeText={setName} onBlur={() => canEdit && void rename()} editable={canEdit} maxLength={80} />
+        </FormSection>
 
-        <Text style={styles.title}>Qué se muestra</Text>
-        {canEdit ? (
-          adding ? (
-            <View style={styles.panel}>
-              {can('content:create') ? <Button title="Subir nuevo" onPress={() => void upload()} loading={uploading} fullWidth /> : null}
-              <Button title="Elegir de los ya subidos" variant="secondary" onPress={() => void openLibrary()} fullWidth />
-              {library?.length === 0 ? <Text style={styles.hint}>Todavía no subiste nada.</Text> : null}
-              {library?.map((m) => (
-                <ListRow
-                  key={m.media_id}
-                  title={m.original_name}
-                  detail={contentSubtitle(m)}
-                  image={m.type === 'image' ? m.url : null}
-                  onPress={() => {
-                    append(m);
-                    setAdding(false);
-                    setLibrary(null);
-                  }}
-                />
+        <FormSection wide={wide} title="Qué se muestra" description="Se reproduce en este orden. Las imágenes duran los segundos que elijas.">
+          {rows.length === 0 ? <Text style={styles.hint}>Todavía no hay nada. Agregá una imagen o un video.</Text> : null}
+          {rows.length > 0 ? (
+            <View style={styles.items}>
+              {rows.map((r, i) => (
+                <View key={`${r.media_id}:${i}`} style={[styles.item, i > 0 && styles.itemDivider]}>
+                  <Text style={styles.position}>{i + 1}</Text>
+                  <Thumb item={r} size={48} />
+                  <View style={styles.info}>
+                    <Text numberOfLines={1} style={styles.itemName}>{r.original_name}</Text>
+                    {r.type === 'image' && canEdit ? null : <Text style={styles.hint}>{contentSubtitle(r)}</Text>}
+                  </View>
+                  {r.type === 'image' && canEdit ? (
+                    <View style={styles.duration}>
+                      <Stepper tone="neutral" value={r.duration_seconds} min={3} max={60} onChange={(v) => change(rows.map((x, j) => (j === i ? { ...x, duration_seconds: v } : x)))} />
+                      <Text style={styles.hint}>s</Text>
+                    </View>
+                  ) : null}
+                  {canEdit ? (
+                    <View style={styles.actions}>
+                      <IconButton icon="chevron-up" label={`Subir ${r.original_name}`} disabled={i === 0} onPress={() => change(moveItem(rows, i, -1))} />
+                      <IconButton icon="chevron-down" label={`Bajar ${r.original_name}`} disabled={i === rows.length - 1} onPress={() => change(moveItem(rows, i, 1))} />
+                      <IconButton icon="close" label={`Quitar ${r.original_name}`} onPress={() => change(rows.filter((_, j) => j !== i))} />
+                    </View>
+                  ) : null}
+                </View>
               ))}
-              <Button title="Cancelar" variant="secondary" onPress={() => { setAdding(false); setLibrary(null); }} fullWidth />
             </View>
-          ) : (
-            <Button title="+ Agregar" onPress={() => setAdding(true)} fullWidth />
-          )
-        ) : null}
-        {rows.length === 0 ? <Text style={styles.hint}>Todavía no hay nada. Agregá una imagen o un video.</Text> : null}
-        {rows.map((r, i) => (
-          <View key={`${r.media_id}:${i}`} style={styles.item}>
-            <Thumb item={r} size={56} />
-            <View style={styles.info}>
-              <Text numberOfLines={1} style={styles.itemName}>{r.original_name}</Text>
-              {r.type === 'image' && canEdit ? null : <Text style={styles.hint}>{contentSubtitle(r)}</Text>}
-            </View>
-            {canEdit ? (
-              <View style={styles.actions}>
-                <IconButton icon="chevron-up" label={`Subir ${r.original_name}`} disabled={i === 0} onPress={() => change(moveItem(rows, i, -1))} />
-                <IconButton icon="chevron-down" label={`Bajar ${r.original_name}`} disabled={i === rows.length - 1} onPress={() => change(moveItem(rows, i, 1))} />
-                <IconButton icon="close" label={`Quitar ${r.original_name}`} apart onPress={() => change(rows.filter((_, j) => j !== i))} />
+          ) : null}
+          {canEdit ? (
+            adding ? (
+              <View style={styles.panel}>
+                <View style={styles.panelActions}>
+                  {can('content:create') ? <Button title="Subir nuevo" size="compact" onPress={() => void upload()} loading={uploading} /> : null}
+                  <Button title="Elegir de los ya subidos" variant="secondary" size="compact" onPress={() => void openLibrary()} />
+                  <Button title="Cancelar" variant="secondary" size="compact" onPress={() => { setAdding(false); setLibrary(null); }} style={styles.cancel} />
+                </View>
+                {library?.length === 0 ? <Text style={styles.hint}>Todavía no subiste nada.</Text> : null}
+                {library?.length ? (
+                  <View style={styles.library}>
+                    {library.map((m) => (
+                      <Pressable
+                        key={m.media_id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Agregar ${m.original_name}`}
+                        onPress={() => {
+                          append(m);
+                          setAdding(false);
+                          setLibrary(null);
+                        }}
+                        style={({ hovered }) => [styles.libraryItem, hovered && styles.libraryHover]}
+                      >
+                        <Thumb item={m} size={40} />
+                        <View style={styles.info}>
+                          <Text numberOfLines={1} style={styles.itemName}>{m.original_name}</Text>
+                          <Text style={styles.hint}>{contentSubtitle(m)}</Text>
+                        </View>
+                        <Ionicons name="add" size={18} color={Colors.muted} />
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
               </View>
-            ) : null}
-            {r.type === 'image' && canEdit ? (
-              <View style={styles.duration}>
-                <Stepper value={r.duration_seconds} min={3} max={60} onChange={(v) => change(rows.map((x, j) => (j === i ? { ...x, duration_seconds: v } : x)))} />
-                <Text style={styles.hint}>segundos</Text>
-              </View>
-            ) : null}
-          </View>
-        ))}
+            ) : (
+              <Button title="Agregar imagen o video" variant="secondary" size="compact" onPress={() => setAdding(true)} style={styles.start} />
+            )
+          ) : null}
+        </FormSection>
 
-        <ShownOn playlistId={id} canAssign={can('screens:update')} />
+        <FormSection wide={wide} title="Se muestra en" description="Activá una pantalla para que muestre esta lista siempre.">
+          <ShownOn playlistId={id} canAssign={can('screens:update')} />
+        </FormSection>
 
         {can('content:delete') ? (
-          confirmingDelete ? (
-            <ConfirmPanel message="Se quita también de las pantallas donde se muestra." confirmLabel="Sí, eliminar lista" onConfirm={() => void remove()} onCancel={() => setConfirmingDelete(false)} />
-          ) : (
-            <Button title="Eliminar lista" variant="ghostDanger" onPress={() => setConfirmingDelete(true)} fullWidth />
-          )
+          <FormSection wide={wide} title="Eliminar lista" description="Se quita también de las pantallas donde se muestra.">
+            {confirmingDelete ? (
+              <ConfirmPanel message="¿Eliminar esta lista?" confirmLabel="Sí, eliminar lista" onConfirm={() => void remove()} onCancel={() => setConfirmingDelete(false)} />
+            ) : (
+              <Button title="Eliminar lista" variant="secondary" size="compact" onPress={() => setConfirmingDelete(true)} style={styles.start} textStyle={styles.dangerText} />
+            )}
+          </FormSection>
         ) : null}
       </ScrollView>
     </View>
   );
 }
 
-function IconButton({ icon, label, disabled, apart, onPress }: { icon: 'chevron-up' | 'chevron-down' | 'close'; label: string; disabled?: boolean; apart?: boolean; onPress: () => void }) {
+function IconButton({ icon, label, disabled, onPress }: { icon: 'chevron-up' | 'chevron-down' | 'close'; label: string; disabled?: boolean; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.icon, apart && styles.apart, disabled && styles.off]}>
-      <Ionicons name={icon} size={20} color={Colors.ink} />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={4}
+      style={({ hovered }) => [styles.icon, hovered && !disabled && styles.iconHover, disabled && styles.off]}
+    >
+      <Ionicons name={icon} size={18} color={Colors.ink} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md },
-  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  title: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.large, marginTop: Spacing.section },
-  item: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
-  info: { flex: 1, minWidth: 0, gap: Spacing.xs },
+  items: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
+  // En pantallas angostas la duración y las acciones bajan a otra línea.
+  item: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, backgroundColor: Colors.surface },
+  itemDivider: { borderTopWidth: 1, borderTopColor: Colors.border },
+  position: { width: 16, color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  info: { flex: 1, minWidth: 140, gap: 2 },
   itemName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
-  // Línea propia debajo: el stepper no entra junto a las flechas en pantallas angostas
-  duration: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
-  icon: { width: Layout.minTouchTarget, height: Layout.minTouchTarget, alignItems: 'center', justifyContent: 'center' },
-  apart: { marginLeft: Spacing.md },
+  duration: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  icon: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  iconHover: { backgroundColor: Colors.subtle },
   off: { opacity: 0.3 },
-  panel: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
-  errorBox: { gap: Spacing.sm },
-  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
-  ok: { color: Colors.success, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  start: { alignSelf: 'flex-start' },
+  dangerText: { color: Colors.danger },
+  panel: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.sm, backgroundColor: Colors.subtle },
+  panelActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  cancel: { marginLeft: 'auto' },
+  library: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, backgroundColor: Colors.surface, padding: Spacing.xs },
+  libraryItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.sm, borderRadius: 6 },
+  libraryHover: { backgroundColor: Colors.subtle },
+  errorBox: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md },
+  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
 });
