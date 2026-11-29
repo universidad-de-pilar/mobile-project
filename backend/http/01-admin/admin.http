@@ -41,7 +41,7 @@ GET {{baseUrl}}/stores
 X-Tenant-Slug: admin
 Authorization: Bearer {{token}}
 
-### 6. El dueno se registra primero (sin X-Tenant-Slug admin: usuario comun, sin tenant)
+### 6. El dueno se registra primero (sin X-Tenant-Slug admin: usuario comun, sin tenant). Alternativa: 8b
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
@@ -68,6 +68,34 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "name": "Local Cuatro", "slug": "local4", "store": { "name": "Norte", "slug": "norte" }, "owner_email": "nadie@local4.test" }
+
+### 8b. Alta con dueno nuevo: el root crea el usuario en la misma transaccion (201, audita owner_created: true)
+POST {{baseUrl}}/tenants
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Local Cinco",
+  "slug": "local5",
+  "store": { "name": "Sur", "slug": "sur" },
+  "owner_email": "dueno@local5.test",
+  "owner": { "first_name": "Dueno", "last_name": "Local5", "password": "{{ownerPassword}}" }
+}
+
+### 8c. Dueno nuevo con un email ya registrado (409 EMAIL_TAKEN)
+POST {{baseUrl}}/tenants
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Local Seis",
+  "slug": "local6",
+  "store": { "name": "Oeste", "slug": "oeste" },
+  "owner_email": "{{ownerEmail}}",
+  "owner": { "first_name": "Dueno", "last_name": "Repetido", "password": "{{ownerPassword}}" }
+}
 
 ### 9. Slug reservado (400 INVALID_SLUG)
 POST {{baseUrl}}/tenants

@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { CreateTenantUseCase } from 'src/tenants/application/create.use-case';
 import { GetAllTenantsUseCase } from 'src/tenants/application/get-all.use-case';
 import { UpdateTenantUseCase } from 'src/tenants/application/update.use-case';
@@ -9,7 +9,8 @@ const ACTOR = 'root-1';
 
 describe('Tenants use cases', () => {
   const tenantRepository = { list: jest.fn(), update: jest.fn(), createWithOwner: jest.fn(), findById: jest.fn() };
-  const userRepository = { getByEmail: jest.fn() };
+  const userRepository = { getByEmail: jest.fn(), createIfEmailFree: jest.fn() };
+  const passwordHasher = { hash: jest.fn() };
   const auditRepository = { record: jest.fn() };
   // Ejecuta el trabajo con un ejecutor falso: la transaccion real vive en TypeormUnitOfWork.
   const unitOfWork = { run: jest.fn((work: (tx: string) => Promise<unknown>) => work('tx')) };
@@ -26,9 +27,10 @@ describe('Tenants use cases', () => {
 
   describe('Create', () => {
     const useCase = () => new CreateTenantUseCase(
-      tenantRepository as any, userRepository as any, auditRepository as any, unitOfWork as any,
+      tenantRepository as any, userRepository as any, auditRepository as any, unitOfWork as any, passwordHasher as any,
     );
     const input = { name: ' Acme ', slug: 'acme', store: { name: 'Centro', slug: 'centro' }, owner_email: 'dueno@acme.com' };
+    const created = { tenant: row, store: { store_id: 's1', name: 'Centro', slug: 'centro', address: null } };
 
     it('crea tenant, local y vinculo con el dueno, y devuelve las URLs', async () => {
       userRepository.getByEmail.mockResolvedValue({ user_id: 'u1' });
@@ -62,7 +64,7 @@ describe('Tenants use cases', () => {
         tenant_id: 't1',
         action: 'tenant.create',
         target: 'tenant:acme',
-        metadata: { name: 'Acme', slug: 'acme' },
+        metadata: { name: 'Acme', slug: 'acme', owner_created: false },
       }, 'tx');
     });
 
@@ -85,6 +87,86 @@ describe('Tenants use cases', () => {
       expect(error).toBeInstanceOf(NotFoundException);
       expect(error.getResponse()).toMatchObject({ code: 'USER_NOT_FOUND' });
       expect(tenantRepository.createWithOwner).not.toHaveBeenCalled();
+    });
+
+    it('sin owner no hashea ni crea usuarios', async () => {
+      userRepository.getByEmail.mockResolvedValue({ user_id: 'u1' });
+      tenantRepository.createWithOwner.mockResolvedValue(created);
+
+      await useCase().execute(input, ACTOR);
+
+      expect(passwordHasher.hash).not.toHaveBeenCalled();
+      expect(userRepository.createIfEmailFree).not.toHaveBeenCalled();
+    });
+
+    describe('con owner (alta del dueno)', () => {
+      const withOwner = { ...input, owner: { first_name: 'Dueno', last_name: 'Acme', password: 'Secret-123' } };
+
+      beforeEach(() => {
+        userRepository.getByEmail.mockResolvedValue(null);
+        passwordHasher.hash.mockResolvedValue('hash');
+        userRepository.createIfEmailFree.mockResolvedValue({ user_id: 'u-new' });
+        tenantRepository.createWithOwner.mockResolvedValue(created);
+      });
+
+      it('crea el usuario con la contrasena hasheada dentro de la transaccion y lo vincula', async () => {
+        const result: any = await useCase().execute(withOwner, ACTOR);
+
+        expect(passwordHasher.hash).toHaveBeenCalledWith('Secret-123');
+        expect(userRepository.createIfEmailFree).toHaveBeenCalledWith({
+          email: 'dueno@acme.com', first_name: 'Dueno', last_name: 'Acme', password_hash: 'hash',
+        }, 'tx');
+        expect(tenantRepository.createWithOwner).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'u-new' }), 'tx');
+        expect(result.tenant_id).toBe('t1');
+        expect(result).not.toHaveProperty('owner');
+      });
+
+      it('audita owner_created true', async () => {
+        await useCase().execute(withOwner, ACTOR);
+
+        expect(auditRepository.record).toHaveBeenCalledWith(expect.objectContaining({
+          action: 'tenant.create',
+          metadata: { name: 'Acme', slug: 'acme', owner_created: true },
+        }), 'tx');
+      });
+
+      it('409 EMAIL_TAKEN si el email ya esta registrado, sin crear nada', async () => {
+        userRepository.getByEmail.mockResolvedValue({ user_id: 'u1' });
+
+        const error = await useCase().execute(withOwner, ACTOR).catch((e) => e);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect(error.getResponse()).toMatchObject({ code: 'EMAIL_TAKEN', statusCode: 409 });
+        expect(passwordHasher.hash).not.toHaveBeenCalled();
+        expect(unitOfWork.run).not.toHaveBeenCalled();
+      });
+
+      it('409 EMAIL_TAKEN si otra alta toma el email antes del insert (carrera)', async () => {
+        userRepository.createIfEmailFree.mockResolvedValue(null);
+
+        const error = await useCase().execute(withOwner, ACTOR).catch((e) => e);
+
+        expect(error.getResponse()).toMatchObject({ code: 'EMAIL_TAKEN' });
+        expect(tenantRepository.createWithOwner).not.toHaveBeenCalled();
+        expect(auditRepository.record).not.toHaveBeenCalled();
+      });
+
+      it('propaga el error del alta del tenant para que la transaccion descarte tambien el usuario', async () => {
+        const slugTaken = new ConflictException({ code: 'SLUG_TAKEN' });
+        tenantRepository.createWithOwner.mockRejectedValue(slugTaken);
+
+        await expect(useCase().execute(withOwner, ACTOR)).rejects.toBe(slugTaken);
+        // El usuario se creo con el mismo ejecutor de la transaccion que falla.
+        expect(userRepository.createIfEmailFree).toHaveBeenCalledWith(expect.anything(), 'tx');
+        expect(auditRepository.record).not.toHaveBeenCalled();
+      });
+
+      it('propaga el error de la auditoria dentro de la misma transaccion', async () => {
+        auditRepository.record.mockRejectedValue(new Error('audit down'));
+
+        await expect(useCase().execute(withOwner, ACTOR)).rejects.toThrow('audit down');
+        expect(unitOfWork.run).toHaveBeenCalledTimes(1);
+      });
     });
 
     it.each([

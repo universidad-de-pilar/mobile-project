@@ -114,4 +114,22 @@ export class PostgreUserRepository implements IUserRepository{
         return rows.length > 0;
     }
 
+    async createIfEmailFree(user: CreateUserData, tx: SqlExecutor): Promise<ResponseUserData | null> {
+        // ON CONFLICT evita el error 23505: no aborta la transaccion ni se confunde con SLUG_TAKEN.
+        const [row]: (Omit<ResponseUserData, 'created_at'> & { created_at: Date })[] = await tx.query(
+            `INSERT INTO users (email, password_hash, first_name, last_name) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (email) DO NOTHING
+             RETURNING user_id, email, first_name, last_name, created_at`,
+            [user.email, user.password_hash, user.first_name, user.last_name],
+        );
+        if (!row) return null;
+        return {
+            user_id: row.user_id,
+            email: row.email,
+            first_name: row.first_name,
+            last_name: row.last_name,
+            created_at: row.created_at.toISOString()
+        };
+    }
+
 } 

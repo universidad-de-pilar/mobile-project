@@ -35,4 +35,6 @@ export interface IUserRepository{
     getByEmailWithPassword(email:string):Promise<ResponseUserDataWithPass | null>;
     // Devuelve false si el usuario no existe; `tx` permite compartir transaccion con la auditoria.
     updatePasswordHash(userId:string, passwordHash:string, tx?:SqlExecutor):Promise<boolean>;
+    // Alta dentro de una transaccion abierta; devuelve null si el email ya existe (incluida la carrera).
+    createIfEmailFree(users:CreateUserData, tx:SqlExecutor):Promise<ResponseUserData | null>;
 }

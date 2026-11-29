@@ -1,5 +1,6 @@
 import { Transform, Type } from "class-transformer";
-import { IsBoolean, IsEmail, IsOptional, IsString, Length, Matches, MaxLength, ValidateIf, ValidateNested } from "class-validator";
+import { IsBoolean, IsEmail, IsOptional, IsString, Length, Matches, MaxLength, MinLength, ValidateIf, ValidateNested } from "class-validator";
+import { PASSWORD_MESSAGE, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN } from "src/auth/api/dto/password-rule";
 import { SLUG_FORMAT } from "../../domain/tenant-slug";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -24,6 +25,22 @@ export class CreateTenantStoreDto {
     address?: string;
 }
 
+// Mismas reglas que RegisterUserDto.
+export class CreateTenantOwnerDto {
+    @IsString()
+    @Length(3, 100)
+    first_name: string;
+
+    @IsString()
+    @Length(3, 100)
+    last_name: string;
+
+    @IsString()
+    @MinLength(PASSWORD_MIN_LENGTH)
+    @Matches(PASSWORD_PATTERN, { message: PASSWORD_MESSAGE })
+    password: string;
+}
+
 export class CreateTenantDto {
     @Transform(trim)
     @IsString()
@@ -39,6 +56,12 @@ export class CreateTenantDto {
 
     @IsEmail()
     owner_email: string;
+
+    // Si viene, se crea el usuario dueno junto con el tenant.
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => CreateTenantOwnerDto)
+    owner?: CreateTenantOwnerDto;
 }
 
 export class UpdateTenantDto {

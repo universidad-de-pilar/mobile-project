@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from 'src/audit/audit.module';
+import { PASSWORD_HASHER } from 'src/auth/application/ports/password-hasher';
+import { BcryptPasswordHasher } from 'src/auth/infraestructure/bcrypt-password-hasher';
 import { DbModule } from 'src/db/db.module';
 import { UsersModule } from 'src/users/users.module';
 import { TenantsController } from './api/tenants.controller';
@@ -20,6 +22,8 @@ import { TenantOrmEntity } from './infraestructure/tenant.orm-entity';
         provide: TENANT_REPOSITORY,
         useClass: PostgreTenantRepository
     },
+    // Sin importar AuthModule: AuthModule ya importa TenantsModule.
+    { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
     GetAllTenantsUseCase,
     CreateTenantUseCase,
     UpdateTenantUseCase,
