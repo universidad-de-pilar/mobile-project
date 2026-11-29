@@ -45,13 +45,18 @@ export default function LoginScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.form}>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.logo}>
-          <Ionicons name="storefront" size={30} color={Colors.surface} />
+        <View style={styles.brandRow}>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.logo}>
+            <Ionicons name="storefront" size={18} color={Colors.surface} />
+          </View>
+          <Text accessibilityRole="header" style={styles.brand}>mostrador</Text>
         </View>
-        <Text accessibilityRole="header" style={styles.brand}>mostrador</Text>
-        <Text style={styles.subtitle}>Ingresá para administrar tu local</Text>
 
-        <View style={styles.fields}>
+        <View style={styles.card}>
+          <View style={styles.intro}>
+            <Text style={styles.title}>Ingresar</Text>
+            <Text style={styles.subtitle}>Ingresá para administrar tu local</Text>
+          </View>
           <TextField
             label="Email"
             value={email}
@@ -74,7 +79,7 @@ export default function LoginScreen() {
             onSubmitEditing={submit}
           />
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          <Button title="Ingresar" onPress={submit} loading={sending} fullWidth />
+          <Button title="Ingresar" size="compact" onPress={submit} loading={sending} fullWidth style={styles.submit} />
         </View>
         {host ? <Text style={styles.host}>{host}</Text> : null}
       </View>
@@ -85,18 +90,29 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   content: { flexGrow: 1, justifyContent: 'center', padding: Layout.screenPadding },
-  form: { width: '100%', maxWidth: 400, alignSelf: 'center', alignItems: 'center', gap: Spacing.sm },
+  form: { width: '100%', maxWidth: 400, alignSelf: 'center', gap: Spacing.lg },
+  brandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
   logo: {
-    width: 56,
-    height: 56,
-    borderRadius: Radius.xl,
+    width: 32,
+    height: 32,
+    borderRadius: Radius.sm,
     backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brand: { marginTop: Spacing.xl, color: Colors.ink, fontFamily: Fonts.title, fontSize: Typography.title },
-  subtitle: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.body, marginBottom: Spacing.xl },
-  fields: { width: '100%', gap: Spacing.md },
+  brand: { color: Colors.ink, fontFamily: Fonts.title, fontSize: Typography.subtitle, letterSpacing: -0.4 },
+  card: {
+    gap: Spacing.md,
+    padding: Spacing.xl,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  intro: { gap: 2, marginBottom: Spacing.xs },
+  title: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.large },
+  subtitle: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  submit: { minHeight: 44, marginTop: Spacing.xs },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
-  host: { marginTop: Spacing.lg, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
+  host: { textAlign: 'center', color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
 });
