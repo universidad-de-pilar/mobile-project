@@ -69,7 +69,7 @@ Errores comunes a todas las rutas del backoffice (no se repiten en cada endpoint
 | 403 | El usuario no tiene el permiso requerido; o `code: "NOT_A_MEMBER"` si no es miembro del tenant resuelto (en el contexto admin, si no es `root`). |
 | 404 | `code: "TENANT_NOT_FOUND"` (ver 1.2). Un identificador que no existe **o es de otro tenant** también da 404 (RNF-012). |
 
-Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, `SCREEN_NOT_FOUND`, `CONTENT_NOT_FOUND`, `CONTENT_LIST_MISMATCH`, `DURATION_NOT_ALLOWED`, `EMPTY_UPDATE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_HAS_PRODUCTS`, `PRODUCT_LIMIT_REACHED`, `PRODUCTS_UNAVAILABLE`, `INVALID_STATUS_TRANSITION`, `MEDIA_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `VIDEO_TOO_LONG`, `MEDIA_UNREADABLE`, `ADMIN_ALREADY_EXISTS`, `USER_NOT_FOUND`, `INVALID_SLUG`, `SLUG_TAKEN`, `TENANT_SUSPENDED` (503, R2).
+Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, `SCREEN_NOT_FOUND`, `CONTENT_NOT_FOUND`, `CONTENT_LIST_MISMATCH`, `DURATION_NOT_ALLOWED`, `EMPTY_UPDATE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_HAS_PRODUCTS`, `PRODUCT_LIMIT_REACHED`, `PRODUCTS_UNAVAILABLE`, `INVALID_STATUS_TRANSITION`, `MEDIA_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `VIDEO_TOO_LONG`, `MEDIA_UNREADABLE`, `ADMIN_ALREADY_EXISTS`, `USER_NOT_FOUND`, `EMAIL_TAKEN`, `INVALID_SLUG`, `SLUG_TAKEN`, `TENANT_SUSPENDED` (503, R2).
 
 Códigos de error de R2 para el pedido por ubicación (RF-037): `OUT_OF_RANGE` (403), `LOCATION_REQUIRED` (422), `LOCATION_INACCURATE` (422).
 
@@ -114,7 +114,7 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 ```
 
 - Errores: 400 validación; 409 `El email {email} ya se encuentra registrado`; 403 `ADMIN_ALREADY_EXISTS` solo en el contexto admin.
-- Fuera del contexto admin el registro crea solo el usuario; no lo vincula a un tenant ni le da rol. El dueño de un tenant nuevo se registra así y luego el `root` lo vincula al crear el tenant (`POST /tenants`, sección 3.1).
+- Fuera del contexto admin el registro crea solo el usuario; no lo vincula a un tenant ni le da rol. El dueño de un tenant nuevo puede registrarse así y luego el `root` lo vincula al crear el tenant, o el `root` puede crearlo en el mismo alta con el campo `owner` (`POST /tenants`, sección 3.1).
 - **Primer administrador:** en el contexto admin (`X-Tenant-Slug: admin`) el primer registro, mientras ningún usuario tenga el rol `root`, crea el usuario y le asigna `root` en una transacción protegida con un candado de base de datos (`pg_advisory_xact_lock`), por lo que dos primeros registros simultáneos no pueden crear dos `root`. Si ya existe un `root`, el registro en el contexto admin se rechaza con **403** `ADMIN_ALREADY_EXISTS` y no se crea el usuario. No hace falta la semilla de desarrollo.
 
 ### `POST /auth/login`
@@ -203,11 +203,21 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 
 #### `POST /tenants`
 
-- Auth: JWT. Permiso: `tenants:create`. Crea, en una sola transacción, el tenant, su primer local y los vínculos del dueño (`users_tenants` con rol `owner`, `users_stores` y `users_roles` `owner`).
-- Request:
+- Auth: JWT. Permiso: `tenants:create`. Crea, en una sola transacción, el tenant, su primer local y los vínculos del dueño (`users_tenants` con rol `owner`, `users_stores` y `users_roles` `owner`). Si viene `owner`, en esa misma transacción crea también el usuario dueño.
+- Request (dueño ya registrado):
 
 ```json
 { "name": "Local Tres", "slug": "local3", "store": { "name": "Centro", "slug": "centro", "address": "Av. Siempre Viva 742" }, "owner_email": "dueno@local3.com" }
+```
+
+- Request (dueño nuevo, lo crea el `root`):
+
+```json
+{
+  "name": "Local Tres", "slug": "local3", "store": { "name": "Centro", "slug": "centro" },
+  "owner_email": "dueno@local3.com",
+  "owner": { "first_name": "Dueno", "last_name": "Local3", "password": "Dueno-dev-2026!" }
+}
 ```
 
 | Campo | Regla |
@@ -217,7 +227,10 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 | `store.name` | texto 1 a 150, obligatorio |
 | `store.slug` | mismo formato que el slug del tenant; no puede ser `screen`, `media`, `api` ni `admin` |
 | `store.address` | texto hasta 255, opcional |
-| `owner_email` | email de un usuario **ya registrado** (`POST /auth/register`); el dueño debe registrarse primero |
+| `owner_email` | email válido, obligatorio. Sin `owner`: debe ser de un usuario **ya registrado** (`POST /auth/register`). Con `owner`: **no** debe estar registrado |
+| `owner` | objeto opcional. Si viene, se crea el usuario dueño con `owner_email` |
+| `owner.first_name`, `owner.last_name` | texto, de 3 a 100 caracteres (mínimo igual que `POST /auth/register`; el máximo es el largo de la columna) |
+| `owner.password` | mínimo 8 caracteres, al menos una minúscula, una mayúscula, un número y un carácter especial (misma regla que el registro) |
 
 - Respuesta **201**:
 
@@ -229,7 +242,9 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 }
 ```
 
-- Errores: 400 validación o `INVALID_SLUG` (formato o slug reservado); 404 `USER_NOT_FOUND` (el dueño no está registrado); 409 `SLUG_TAKEN`. Si algo falla no se crea ninguna fila.
+- La respuesta es la misma con o sin `owner`: no incluye el usuario creado.
+- Errores: 400 validación o `INVALID_SLUG` (formato o slug reservado); 404 `USER_NOT_FOUND` (sin `owner` y el dueño no está registrado); 409 `EMAIL_TAKEN` (con `owner` y el email ya está registrado, también si otra alta lo toma al mismo tiempo); 409 `SLUG_TAKEN`. Si algo falla no se crea ninguna fila, tampoco el usuario.
+- Se audita como `tenant.create` con `metadata` `{ "name", "slug", "owner_created" }`; `owner_created` es `true` si el alta creó el usuario dueño (sección 3.5).
 
 #### `PATCH /tenants/:tenantId`
 
@@ -372,7 +387,7 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 
 | `action` | Cuándo | `tenant_id` | `target` |
 | --- | --- | --- | --- |
-| `tenant.create` | `POST /tenants` | el comercio creado | `tenant:<slug>` |
+| `tenant.create` | `POST /tenants` | el comercio creado | `tenant:<slug>` (`metadata` `{ "name", "slug", "owner_created" }`) |
 | `tenant.update` | `PATCH /tenants/:id` | el comercio | `tenant:<slug>` (`metadata.changes` trae los campos) |
 | `tenant.suspend` / `tenant.reactivate` | `POST /tenants/:id/suspend` y `/reactivate` | el comercio | `tenant:<slug>` |
 | `support_session_started` | `POST /tenants/:id/support` | el comercio | `tenant:<slug>` |
