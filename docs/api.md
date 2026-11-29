@@ -25,7 +25,7 @@ Toda ruta, salvo `/auth/*` y las del contexto admin (ver abajo), necesita un ten
 
 1. Se lee el encabezado `X-Tenant-Slug: local1` y ese `slug` se busca en `tenants.slug`. El API no mira el Host: la web es una sola y el primer segmento de la ruta es el `slug` del tenant (`mostrador.io/local1`, en desarrollo `localhost:8081/local1`); el cliente siempre reenvía ese primer segmento en el encabezado.
 2. Responde **404** con `code: "TENANT_NOT_FOUND"` si el encabezado falta, el slug no existe, está en la lista reservada (`www`, `api`, `app`, `screen`, `assets`, `inspector`, `manifest`, `public`, `expo-dev-plugins`) o tiene formato inválido. Si el tenant existe pero está suspendido (`is_active = false`) responde **503** con `code: "TENANT_SUSPENDED"` en todas sus rutas, incluidos `/auth/*`: nadie entra ni confirma pedidos hasta reactivarlo. El contexto `admin` no se ve afectado.
-3. **Contexto admin (plataforma):** el slug reservado `admin` (`X-Tenant-Slug: admin`, que el sitio web envía en la raíz `/admin`) no es un tenant: no se adjunta ninguna fila de `tenants` y la solicitud queda marcada como contexto de administrador de la plataforma. En ese contexto solo responden `/auth/*`, `/me` y `/tenants*`; cualquier otra ruta (`/stores`, `/public/*`, `/media/*`, etc.) da 404 `TENANT_NOT_FOUND`, así que el contexto admin nunca expone datos de un tenant.
+3. **Contexto admin (plataforma):** el slug reservado `admin` (`X-Tenant-Slug: admin`, que el sitio web envía en la raíz `/admin`) no es un tenant: no se adjunta ninguna fila de `tenants` y la solicitud queda marcada como contexto de administrador de la plataforma. En ese contexto solo responden `/auth/*`, `/me`, `/tenants*`, `/users*`, `/audit*` y `/metrics/platform`; cualquier otra ruta (`/stores`, `/public/*`, `/metrics/orders`, `/media/*`, etc.) da 404 `TENANT_NOT_FOUND`, así que el contexto admin nunca expone datos de un tenant.
 
 El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aislamiento en `docs/modelo-datos.md`, sección 4).
 
@@ -34,7 +34,7 @@ El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aisl
 | Audiencia | Quién | Autenticación | Prefijo de rutas |
 | --- | --- | --- | --- |
 | Backoffice | Dueño y empleado, app Expo (Android y web) | `Authorization: Bearer <access_token>` (JWT del login existente) | `/me`, `/stores`, `/categories`, `/products`, `/content`, `/playlists`, `/screens`, `/orders` |
-| Administrador de la plataforma | Usuario con rol `root`, en la raíz `/admin` (`X-Tenant-Slug: admin`) | `Authorization: Bearer <access_token>` | `/me`, `/tenants` (y `/auth/*` para entrar) |
+| Administrador de la plataforma | Usuario con rol `root`, en la raíz `/admin` (`X-Tenant-Slug: admin`) | `Authorization: Bearer <access_token>` | `/me`, `/tenants`, `/users`, `/audit`, `/metrics/platform` (y `/auth/*` para entrar) |
 | Pantalla | Televisor con el reproductor `/{tenant}/screen/:token` | El token de la pantalla en la ruta; sin login | `/player/:token/...` |
 | Cliente público | Persona que escanea el QR | Anónimo; tenant por `X-Tenant-Slug` | `/public/...` y archivos en `/media/...` |
 
@@ -71,6 +71,8 @@ Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, 
 Códigos de error de R2 para el pedido por ubicación (RF-037): `OUT_OF_RANGE` (403), `LOCATION_REQUIRED` (422), `LOCATION_INACCURATE` (422).
 
 Códigos de error de R2 para métricas de ventas: `INVALID_RANGE` (400), `INVALID_TIME_ZONE` (400).
+
+Códigos de error de R2 del panel root: `USER_IS_ROOT` (403, no se resetea la contraseña de un `root`).
 
 ### 1.5 Paginación, fechas y dinero
 
@@ -213,6 +215,144 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 - Sin body. Respuesta **200**: el tenant `{ tenant_id, name, slug, is_active, created_at }` con `is_active` en `false` (suspend) o `true` (reactivate). Son idempotentes.
 - Errores: 400 `tenantId` no es uuid; 403; 404 `TENANT_NOT_FOUND`.
 - Mientras está suspendido, las rutas del tenant (incluido el login) responden 503 `TENANT_SUSPENDED`; el autopedido muestra la pantalla de mantenimiento y no permite confirmar pedidos.
+
+### 3.2 Panel root: detalle y modo soporte de un comercio
+
+#### `GET /tenants/:tenantId/summary`
+
+- Auth: JWT. Permiso: `tenants:read` (solo `root`).
+- Uso: la pantalla de detalle del comercio en el panel. Junta en una respuesta los datos del comercio, sus locales con la cantidad de pantallas, sus miembros y la fecha del último pedido.
+- Respuesta **200**:
+
+```json
+{
+  "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "is_active": true, "created_at": "2026-11-02T15:30:00.000Z",
+  "stores": [
+    { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo", "address": "Av. Siempre Viva 742",
+      "phone": "+541112345678", "whatsapp_number": "+549112345678", "is_active": true, "screens_count": 2 }
+  ],
+  "members": [
+    { "user_id": "5b0f…", "email": "juan@correo.com", "first_name": "Juan", "last_name": "Perez", "role": "owner", "is_active": true }
+  ],
+  "last_order_at": "2026-11-28T20:11:00.000Z"
+}
+```
+
+- `stores[].screens_count` cuenta las pantallas **activas** del local. Los locales inactivos se devuelven igual, para poder ver el comercio completo.
+- `members[].role` sale de `users_tenants.role_id` (el rol de esa persona **en ese comercio**), no de `users_roles`. `members[].is_active` es la pertenencia al comercio, no el estado global del usuario.
+- `last_order_at` es el último pedido histórico del comercio, de cualquier estado; `null` si nunca recibió pedidos.
+- Errores: 400 `tenantId` no es uuid; 403; 404 `TENANT_NOT_FOUND`.
+
+#### `POST /tenants/:tenantId/support`
+
+- Auth: JWT. Permiso: `tenants:update` (solo `root`).
+- Sin body. Respuesta **204** sin contenido.
+- Es el paso previo a "Entrar como soporte": no emite ningún token nuevo. El backoffice guarda el token del `root` bajo el slug del comercio destino y recarga la web en `/{slug}/admin`, así que el `root` opera el panel de ese comercio con su propia sesión. Deja la acción `support_session_started` en la auditoría (sección 3.5).
+- Un comercio suspendido no admite modo soporte: responde 503 `TENANT_SUSPENDED` (el middleware bloquea al comercio y acá se repite el control porque el contexto admin no resuelve tenant). Hay que reactivarlo primero.
+- Errores: 400 `tenantId` no es uuid; 403; 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED`.
+
+### 3.3 Panel root: usuarios de la plataforma
+
+#### `GET /users`
+
+- Auth: JWT. Permiso: `users:read` (solo `root`).
+- Uso: listado global de personas con los comercios a los que pertenecen, para entrar al detalle desde ahí.
+- Respuesta **200**: arreglo, sin paginación (fuera de alcance para R2):
+
+```json
+[
+  { "user_id": "5b0f…", "email": "root@mostrador.io", "first_name": "Root", "last_name": "Admin",
+    "is_active": true, "is_root": true, "tenants": [] },
+  { "user_id": "7c2a…", "email": "juan@correo.com", "first_name": "Juan", "last_name": "Perez",
+    "is_active": true, "is_root": false,
+    "tenants": [ { "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "role": "owner", "is_active": true } ] }
+]
+```
+
+- `is_root` es global (rol en `users_roles`); `tenants[].role` es el rol de esa persona en ese comercio (`users_tenants` + `roles`) e `is_active` indica si la pertenencia está activa. Un usuario sin comercios devuelve `tenants: []`.
+- Errores: solo los comunes.
+
+#### `POST /users/:userId/reset-password`
+
+- Auth: JWT. Permiso: `users:update` (solo `root`).
+- Request:
+
+```json
+{ "password": "Temporal!1" }
+```
+
+| Campo | Regla |
+| --- | --- |
+| `password` | mismas reglas que `POST /auth/register`: 8 caracteres o más, con mayúscula, minúscula, número y carácter especial |
+
+- Respuesta **200**: `{ "user_id": "7c2a…", "email": "juan@correo.com" }`. Ni la contraseña ni su hash se devuelven ni se guardan en la auditoría.
+- El `root` fija una contraseña temporal; el sistema **no** obliga a cambiarla al ingresar ni la envía por correo. Los tokens ya emitidos siguen siendo válidos hasta vencer (no hay revocación de sesiones).
+- Rechaza resetear la contraseña de otro `root` (403 `USER_IS_ROOT`): evita que un `root` quede sin acceso por error o que se tomen cuentas entre administradores.
+- Errores: 400 de validación o `userId` no uuid; 403 `USER_IS_ROOT`; 404 `USER_NOT_FOUND`.
+
+### 3.4 Panel root: métricas de plataforma
+
+#### `GET /metrics/platform?from=<iso>&to=<iso>`
+
+- Auth: JWT. Permiso: `platform:read` (solo `root`).
+- Es analítico: no pagina ni devuelve pedidos. Agrega **todos** los comercios de la plataforma en un período y sirve de tablero de salud del panel (HU-30 en `docs/funcional.md`).
+- Query: `from` y `to` son instantes ISO 8601 completos con offset explícito (`Z` o `±hh:mm`), `from` inclusive y `to` exclusivo. Se aplican las mismas validaciones que `GET /metrics/orders` (sección 9.5) **salvo** `tz`, que acá no aplica: el panel no agrupa por zona horaria. Rango máximo 366 días y `from` anterior a `to`.
+- Respuesta **200**:
+
+```json
+{
+  "period": { "from": "2026-11-01T03:00:00.000Z", "to": "2026-11-30T03:00:00.000Z" },
+  "summary": { "active_tenants": 8, "suspended_tenants": 1, "total_stores": 17,
+               "orders": 640, "revenue": "4580900.00", "avg_ticket": "7157.66" },
+  "tenants": [
+    { "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "is_active": true, "stores": 3,
+      "orders": 210, "revenue": "1520000.00", "last_order_at": "2026-11-29T20:11:00.000Z",
+      "days_since_last_order": 0 }
+  ]
+}
+```
+
+- `summary.active_tenants` y `summary.suspended_tenants` cuentan comercios por `is_active` (no dependen del período); `summary.total_stores` cuenta **todos** los locales de la plataforma, activos e inactivos.
+- `summary.orders` y `summary.revenue` cuentan solo ventas del período (`status <> 'cancelada'`, igual que 9.5); `summary.avg_ticket` es `revenue / orders` con dos decimales y `null` sin ventas. `revenue` siempre viaja como cadena con dos decimales (`"0.00"` si no hubo ventas).
+- Por comercio: `stores` es el total de locales, `orders` y `revenue` son del período (solo ventas) y `last_order_at` es el último pedido **histórico**, no del período.
+- `days_since_last_order` son días completos entre `last_order_at` y el momento de la consulta; `null` si el comercio nunca recibió pedidos y `0` si el último pedido es de hoy (o del futuro, por relojes desfasados).
+- Errores: 400 de validación (`from`/`to` sin instante completo con offset); 400 `INVALID_RANGE` (`from` igual o posterior a `to`, o más de 366 días); 403.
+
+### 3.5 Panel root: auditoría de acciones
+
+#### `GET /audit?page=<n>&limit=<n>&tenant_id=<uuid>`
+
+- Auth: JWT. Permiso: `platform:read` (solo `root`).
+- Query: `page` ≥ 1 (por defecto 1), `limit` de 1 a 100 (por defecto 20) y `tenant_id` opcional para ver solo lo ocurrido sobre un comercio. Orden: más reciente primero.
+- Respuesta **200**, con la misma forma paginada que `GET /orders` (sección 1.5):
+
+```json
+{
+  "data": [
+    { "audit_id": "e9f1…", "actor": { "user_id": "5b0f…", "email": "root@mostrador.io" },
+      "tenant": { "tenant_id": "c1a2…", "slug": "local1" },
+      "action": "tenant.suspend", "target": "tenant:local1", "metadata": {},
+      "created_at": "2026-11-29T18:04:00.000Z" }
+  ],
+  "meta": { "page": 1, "limit": 20, "total": 37 }
+}
+```
+
+- `tenant` es `null` en las acciones de plataforma que no afectan a un comercio concreto (por ejemplo el reset de contraseña de un usuario); `metadata` es siempre un objeto JSON.
+- Qué se audita y con qué `action`:
+
+| `action` | Cuándo | `tenant_id` | `target` |
+| --- | --- | --- | --- |
+| `tenant.create` | `POST /tenants` | el comercio creado | `tenant:<slug>` |
+| `tenant.update` | `PATCH /tenants/:id` | el comercio | `tenant:<slug>` (`metadata.changes` trae los campos) |
+| `tenant.suspend` / `tenant.reactivate` | `POST /tenants/:id/suspend` y `/reactivate` | el comercio | `tenant:<slug>` |
+| `support_session_started` | `POST /tenants/:id/support` | el comercio | `tenant:<slug>` |
+| `user.reset_password` | `POST /users/:id/reset-password` | `null` | `user:<email>` (`metadata.user_id`) |
+| `<MÉTODO> <ruta>` | cualquier escritura (`POST`, `PUT`, `PATCH`, `DELETE`) del `root` **dentro** de un comercio, por ejemplo `PATCH /products/9d3e…` | el comercio | la ruta, sin query string |
+
+- Las acciones de la primera a la quinta las registra el caso de uso de plataforma en la **misma transacción** que la mutación: si la auditoría falla, el cambio no se aplica. Las escrituras dentro de un comercio las registra un interceptor global después de que el controlador responde bien; ahí la mutación ya ocurrió, así que un fallo de la auditoría corta la respuesta con 500 aunque el cambio haya quedado aplicado (sección 15, fila 12). Las lecturas no se auditan.
+- `metadata` nunca guarda contraseñas ni hashes.
+- Errores: 400 de validación (`page`, `limit` o `tenant_id` inválidos); 403.
 
 ## 4. Backoffice: locales (`/stores`)
 
@@ -880,7 +1020,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según los roles del usuario en `users_roles` **más** los permisos directos de `users_permissions` (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007) y `metrics:read` en `database/scripts/007_metrics_permissions.sql` (R2).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según los roles del usuario en `users_roles` **más** los permisos directos de `users_permissions` (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql` y `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2).
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -909,10 +1049,14 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `metrics:read` | `GET /metrics/orders` | sí (por rol) | no (solo con habilitación individual) |
 | `tenants:read` | `GET /tenants` | no | no |
 | `tenants:create` | `POST /tenants` | no | no |
-| `tenants:update` | `PATCH /tenants/:id` | no | no |
+| `tenants:update` | `PATCH /tenants/:id`, `POST /tenants/:id/suspend`, `POST /tenants/:id/reactivate`, `POST /tenants/:id/support` | no | no |
+| `users:read` | `GET /users` | no | no |
+| `users:update` | `POST /users/:id/reset-password` | no | no |
+| `platform:read` | `GET /metrics/platform`, `GET /audit` | no | no |
 
 - Roles sembrados (`roles.name`): `root`, `owner`, `employee` (en el xlsx: Root, Dueño, Empleado). `root` recibe todos los permisos (`001_schema.sql`, para que `/me` lo refleje) y además `PermissionsGuard` le permite **cualquier** permiso en cualquier tenant (administra todo). Un permiso nuevo debe otorgarse también a `root`.
 - `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
+- `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
 - `GET /me` y `/auth/*` no requieren permiso.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
 - El empleado solo ve los locales asignados en `users_stores` (sección 4.1); dueño y root ven todos los del tenant.
@@ -923,12 +1067,12 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
 | Backoffice (JWT) | 40 | `/me` 1; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 5; `/metrics` 1 |
-| Administrador de la plataforma (JWT `root`) | 5 | `/tenants` 5 (sección 3.1) |
+| Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **53** | |
+| **Total** | **59** | |
 
-El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos y métricas de ventas); el resto de R2 está en la sección 14.
+El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
 Trazabilidad RF a endpoint o tabla (los RF de R2 están en la sección 14):
 
@@ -962,6 +1106,7 @@ Solo nombres; se definirán en R2:
 - ~~Tenant suspendido (RF-035)~~: **hecho en R2** (sección 3.1: `POST /tenants/:id/suspend`, `POST /tenants/:id/reactivate`, 503 `TENANT_SUSPENDED`, panel del root en la app).
 - ~~Métricas de ventas~~: **hecho en R2** (sección 9.5: `GET /metrics/orders`, `PUT /employees/:id/metrics`, permiso `metrics:read`).
 - Métricas de pantallas: `GET /metrics/screens`.
+- ~~Panel root: detalle del comercio, modo soporte, usuarios y auditoría~~: **hecho en R2** (secciones 3.2 a 3.5: `GET /tenants/:id/summary`, `POST /tenants/:id/support`, `GET /users`, `POST /users/:id/reset-password`, `GET /metrics/platform`, `GET /audit` y la tabla `root_audit_log`).
 - Control de abuso (límite de solicitudes) e idempotencia del alta de pedido.
 - Despliegue de producción (proxy, un solo dominio con fallback SPA, copias de seguridad).
 
@@ -982,3 +1127,5 @@ Para que las tres pistas las resuelvan de forma explícita:
 | 9 | `backend/src/products` (PR #68, EduKit) expone `GET /products` y `GET /products/:id` públicos con datos en memoria (`products.data.ts`), sin tenant ni base. | **Se reemplaza en R1** por los endpoints de productos de este contrato (§9 y §11): con tenant, persistidos y con permisos. El módulo en memoria ya está eliminado (**Hecho (#73)**: `products.data.ts` no existe y `ProductsModule` usa la base). Actualizado en BU-053: la app m?vil incorpora el carrito y env?a pedidos a `POST /public/stores/:storeSlug/orders`, con `X-Tenant-Slug`, productos y cantidades, y nombre y nota opcionales. La validaci?n definitiva de disponibilidad y el c?lculo del total corresponden al backend.|
 | 10 | `database/modelo_relacional.sql` (PR #67, EduKit) define `librerias`, `bibliotecas`, `productos`, `ordenes`, `subpedidos`, `pagos`, `donaciones` y otras tablas del producto anterior. Está fuera de `database/scripts/`, así que el versionado no lo aplica. | **Queda reemplazado** por `001_schema.sql` (ver `docs/modelo-datos.md`, sección 11). No se aplica ni se migra: **Hecho (#73):** el archivo ya no está en el repositorio. |
 | 11 | El backoffice decide qué pestañas y botones mostrar con los permisos que recibió de `GET /me`, que se leen al iniciar la sesión. | **Limitación conocida:** tras habilitar o revocar `metrics:read` en Equipo, el cambio se refleja en el cliente de esa persona recién cuando vuelve a iniciar sesión (o recarga `/me`); el backend lo aplica **de inmediato**, así que hasta entonces una pestaña visible puede responder 403 y una habilitación nueva no muestra la pestaña. El dueño que hace el cambio no necesita re-login. Recargar los permisos en segundo plano queda para R2. |
+| 12 | La auditoría de las acciones `root` tiene dos mecanismos con garantías distintas. Los casos de uso de plataforma (alta, edición, suspensión, reactivación, reset de contraseña y modo soporte) escriben `root_audit_log` en la **misma transacción** que la mutación: si la auditoría falla no se aplica nada. Las escrituras del `root` **dentro** de un comercio las registra `AuditInterceptor` después de que el controlador respondió bien; si el insert falla, la respuesta es 500 y el cambio queda aplicado (con el error en el log). | **Limitación conocida**, documentada en la sección 3.5. Cerrar la ventana exigiría envolver cada mutación de tenant en la transacción de la auditoría. |
+| 13 | `GET /users` expone el email de todas las personas de la plataforma y `POST /users/:id/reset-password` permite fijarles una contraseña temporal. | **Decisión de producto:** solo `root` (permisos `users:read` y `users:update`, script 008) y el panel los usa para soporte. No hay listado de usuarios por comercio, reset por email ni cambio forzado de contraseña (fuera de alcance). |

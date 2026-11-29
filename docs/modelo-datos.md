@@ -11,6 +11,7 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Existente (no se renombra nada) | `users`, `roles`, `users_roles`, `tenants`, `stores`, `users_tenants`, `users_stores`, `permissions`, `roles_permissions` |
 | Cambia en R1 | `tenants` (columnas `slug`, `last_order_number`), `stores` (columnas `slug`, `whatsapp_number`, `created_at`) |
 | Nuevas en R1 | `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items` |
+| Nuevas en R2 | `users_permissions` (sección 6.7) y `root_audit_log` (sección 6.8) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -44,6 +45,8 @@ erDiagram
     users ||--o{ orders : "cambio de estado"
     orders ||--|{ order_items : "lineas"
     products ||--o{ order_items : "referencia"
+    users ||--o{ root_audit_log : "acciones root"
+    tenants ||--o{ root_audit_log : "afectado"
 
     tenants {
         uuid tenant_id PK
@@ -138,6 +141,15 @@ erDiagram
         numeric unit_price "snapshot"
         smallint quantity
         numeric line_total
+    }
+    root_audit_log {
+        uuid audit_id PK
+        uuid actor_user_id FK "quien ejecuto la accion"
+        uuid tenant_id FK "NULL en acciones de plataforma"
+        varchar action "estable: tenant.update, user.reset_password..."
+        varchar target "legible: tenant:slug, user:email, ruta"
+        jsonb metadata "sin contrasenas ni hashes"
+        timestamptz created_at
     }
 ```
 
@@ -425,6 +437,29 @@ La clave primaria compuesta (`user_id`, `permission_id`, `tenant_id`) impide oto
 | --- | --- | --- |
 | `ix_users_permissions_user_tenant` | (`user_id`, `tenant_id`) | Sirve listar los permisos directos de una persona en un tenant (`GET /employees`) y revocarlos. |
 
+### 6.8 `root_audit_log`
+
+Auditoría de las acciones del rol `root`: una fila por escritura, nunca por lectura. La auditoría de plataforma se escribe en la misma transacción que la mutación (alta, edición, suspensión, reactivación, reset de contraseña y modo soporte) y la de un `root` operando dentro de un comercio la registra `AuditInterceptor`. Se crea con `database/scripts/008_root_audit.sql` (R2), junto con los permisos `users:read`, `users:update` y `platform:read` (solo para `root`).
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `audit_id` | UUID | no | `gen_random_uuid()` | PK | Identifica la fila y sirve el desempate del orden de la pantalla de auditoría. |
+| `actor_user_id` | UUID | no | | FK `users` | Quién ejecutó la acción. La fila se conserva aunque el usuario se desactive: es historial, no un permiso. |
+| `tenant_id` | UUID | sí | | FK `tenants` | Comercio afectado cuando la acción ocurre dentro de su backoffice; en el alta guarda el del comercio recién creado y en el modo soporte, el comercio destino. Es `null` en las acciones de plataforma que no tocan un comercio concreto (reset de contraseña). |
+| `action` | VARCHAR(100) | no | | | Código estable para la UI de auditoría, no texto libre: `tenant.create`, `tenant.update`, `tenant.suspend`, `tenant.reactivate`, `user.reset_password`, `support_session_started` o `"<MÉTODO> <ruta>"` para las escrituras dentro de un comercio. |
+| `target` | VARCHAR(255) | sí | | | Objeto afectado legible (`tenant:<slug>`, `user:<email>` o la ruta). El id estructurado va en su columna (`tenant_id`) o en `metadata`. |
+| `metadata` | JSONB | no | `'{}'::jsonb` | | Detalle de la acción (por ejemplo `{"changes": {"name": "Globex"}}` o `{"user_id": "..."}`). Nunca guarda contraseñas ni hashes. |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Momento de la acción; ordena la consulta paginada. |
+
+La tabla es solo de escritura y lectura: no hay `UPDATE` ni `DELETE`, así que la auditoría no se puede reescribir desde la aplicación.
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_root_audit_created` | (`created_at` DESC) | Sirve listar las acciones más recientes primero, que es el orden de `GET /audit`. |
+| `ix_root_audit_tenant` | (`tenant_id`) | Sirve filtrar la auditoría por comercio (`GET /audit?tenant_id=...`). |
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
@@ -437,7 +472,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `007`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `008`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -454,7 +489,7 @@ Quedan para R2 y **no** se crean en `001_schema.sql`:
 - Varios locales con empleados (RF-003 ampliado, RF-008): `users_stores` ya existe; faltan endpoints y el filtro por locales asignados.
 - Regeneración de token de pantalla: `screens.token` se reemplaza; `screen_id` no cambia.
 - ~~Tenant suspendido con mensaje de mantenimiento (RF-035)~~: resuelto en R2 reutilizando `tenants.is_active` (`false` = suspendido); sin columna nueva ni script. El middleware responde 503 `TENANT_SUSPENDED`.
-- Panel root, métricas de pantallas (`GET /metrics/screens`) y despliegue productivo. Las métricas de ventas ya están implementadas: `users_permissions` (sección 6.7, script 007) y `GET /metrics/orders` (ver `docs/api.md`, sección 9.5); no se movieron a `001_schema.sql` porque la tabla se agregó en R2.
+- ~~Panel root~~: **hecho en R2**. `root_audit_log` (sección 6.8, script 008) y los endpoints del panel (ver `docs/api.md`, secciones 3.2 a 3.5). Siguen fuera: métricas de pantallas (`GET /metrics/screens`) y despliegue productivo. Las métricas de ventas ya están implementadas: `users_permissions` (sección 6.7, script 007) y `GET /metrics/orders` (ver `docs/api.md`, sección 9.5); no se movieron a `001_schema.sql` porque la tabla se agregó en R2.
 - Historial de estados (`order_status_history`), solo si el requerimiento lo exige.
 
 ## 10. Trazabilidad tabla a requerimiento
@@ -477,6 +512,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `orders` | RF-025, RF-028, RF-029, RF-030, RF-031, RF-032 |
 | `order_items` | RF-027, RF-030, RF-034 |
 | `users_permissions` (R2, script 007) | Sin RF propio: habilita el permiso individual `metrics:read` de las métricas de ventas |
+| `root_audit_log` (R2, script 008) | Sin RF propio: deja rastro de las acciones del `root` (panel y modo soporte) |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado

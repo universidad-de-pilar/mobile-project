@@ -37,7 +37,7 @@ Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + 
 | Release | Historias de usuario |
 | --- | --- |
 | R1 | HU-02, HU-03, HU-04, HU-06, HU-07, HU-08, HU-09, HU-12, HU-13, HU-14, HU-15, HU-16, HU-17, HU-18, HU-19, HU-20, HU-21, HU-22, HU-23 |
-| R2 | HU-10, HU-11, HU-24, HU-25 |
+| R2 | HU-10, HU-11, HU-24, HU-25, HU-26, HU-27, HU-28, HU-29, HU-30 |
 | R1 y R2 (cada historia indica qué RF va en cada release) | HU-01, HU-05 |
 
 **Dentro del alcance del MVP completo** (R1 más R2) está lo descrito arriba; la lista anterior de funciones del MVP se reparte entre los dos releases.
@@ -908,6 +908,156 @@ Escenario: Local ajeno o no asignado
 Nota: el permiso se aplica en el servidor de inmediato, pero el backoffice arma sus pestañas con los permisos leídos al iniciar sesión: un cambio de habilitación se refleja en el cliente de esa persona recién al volver a iniciar sesión (limitación conocida, ver `docs/api.md`, sección 15).
 ```
 
+### HU-27 Detalle y edición de un comercio desde el panel root
+
+Como administrador de la plataforma quiero ver un comercio completo y editarlo desde el panel para resolver soporte sin depender de que el dueño me pase los datos.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`; ver la regla de control en `docs/planificacion.md`, línea 263).
+
+Release: R2
+
+```gherkin
+Escenario: Ver el detalle de un comercio
+  Dado un comercio con locales, pantallas y miembros
+  Cuando abro su detalle desde el listado de comercios
+  Entonces veo nombre, slug, estado y fecha de alta
+  Y veo cada local con su dirección, WhatsApp y cantidad de pantallas activas
+  Y veo cada miembro con su rol en ese comercio y el último pedido recibido
+
+Escenario: Editar el nombre
+  Dado el detalle de un comercio
+  Cuando cambio el nombre y guardo
+  Entonces el nombre nuevo se ve en el listado y en el detalle
+  Y la acción queda registrada en la auditoría como tenant.update
+
+Escenario: Suspender o reactivar desde el detalle
+  Dado un comercio activo
+  Cuando lo suspendo desde el detalle
+  Entonces sus usuarios reciben 503 TENANT_SUSPENDED, igual que desde el listado
+  Y la acción queda registrada como tenant.suspend (o tenant.reactivate al volver)
+
+Escenario: Comercio inexistente
+  Dado un identificador que no corresponde a ningún comercio
+  Cuando abro el detalle o la API recibe ese id
+  Entonces el panel muestra "comercio no encontrado" y la API responde 404 TENANT_NOT_FOUND
+```
+
+### HU-28 Entrar como soporte a un comercio
+
+Como administrador de la plataforma quiero entrar al backoffice de un comercio para reproducir un problema con los mismos datos y permisos que ve el dueño.
+
+Requerimientos: sin RF asignado todavía (solicitud de cambio aprobada, igual que HU-27).
+
+Release: R2
+
+```gherkin
+Escenario: Entrar como soporte
+  Dado el detalle de un comercio activo
+  Cuando elijo "Entrar como soporte"
+  Entonces el panel abre el backoffice de ese comercio con mi sesión de root
+  Y veo un banner "Modo soporte" con el nombre del comercio
+  Y la entrada queda registrada en la auditoría como support_session_started
+
+Escenario: Volver al panel
+  Dado que estoy en modo soporte
+  Cuando elijo "Volver al panel"
+  Entonces vuelvo al panel de plataforma
+  Y el backoffice de ese comercio deja de usar mi sesión de root
+
+Escenario: Comercio suspendido
+  Dado un comercio suspendido
+  Cuando abro su detalle
+  Entonces la acción "Entrar como soporte" está deshabilitada con el aviso de reactivarlo primero
+  Y la API responde 503 TENANT_SUSPENDED si se llama igual
+
+Escenario: Toda escritura en modo soporte queda auditada
+  Dado que estoy en modo soporte
+  Cuando creo, edito o borro datos del comercio
+  Entonces cada escritura queda registrada en la auditoría como "<MÉTODO> <ruta>"
+  Y una lectura no genera registros
+```
+
+### HU-29 Usuarios de la plataforma y contraseña temporal
+
+Como administrador de la plataforma quiero ver todas las personas registradas y fijarles una contraseña temporal para destrabar a alguien que perdió el acceso.
+
+Requerimientos: sin RF asignado todavía (solicitud de cambio aprobada, igual que HU-27).
+
+Release: R2
+
+```gherkin
+Escenario: Ver todos los usuarios
+  Dado el panel de usuarios
+  Cuando lo abro
+  Entonces veo cada persona con su email, estado y si es root
+  Y veo los comercios a los que pertenece, con su rol y si la pertenencia está activa
+
+Escenario: Reset de contraseña
+  Dado un usuario que no es root
+  Cuando el root le fija una contraseña temporal con las reglas del registro
+  Entonces la persona puede iniciar sesión con esa contraseña
+  Y el sistema no la devuelve, no la muestra y no la guarda en la auditoría
+  Y la acción queda registrada como user.reset_password
+
+Escenario: Contraseña débil
+  Dado un reset con una contraseña corta o sin mayúscula, minúscula, número o carácter especial
+  Cuando se envía a la API
+  Entonces el sistema la rechaza con 400 y no cambia nada
+
+Escenario: No se resetea la contraseña de otro root
+  Dado un usuario con rol root distinto del que opera
+  Cuando se intenta fijarle una contraseña
+  Entonces el sistema responde 403 USER_IS_ROOT
+
+Escenario: Usuario inexistente
+  Dado un identificador que no corresponde a ningún usuario
+  Cuando se intenta el reset
+  Entonces el sistema responde 404 USER_NOT_FOUND
+```
+
+### HU-30 Métricas de plataforma y auditoría de acciones root
+
+Como administrador de la plataforma quiero ver la salud de todos los comercios y qué acciones se hicieron desde el panel para detectar comercios abandonados y tener trazabilidad del soporte.
+
+Requerimientos: sin RF asignado todavía (solicitud de cambio aprobada, igual que HU-27).
+
+Release: R2
+
+```gherkin
+Escenario: Tablero de plataforma
+  Dado el panel de métricas
+  Cuando elijo un período de hasta 366 días
+  Entonces veo comercios activos y suspendidos, cantidad de locales, pedidos, ingresos y ticket promedio
+  Y veo por comercio sus locales, sus ventas del período y los días sin pedidos
+
+Escenario: Comercio sin pedidos
+  Dado un comercio que nunca recibió pedidos
+  Cuando aparece en el tablero
+  Entonces sus ventas quedan en cero y los días sin pedidos en "sin datos"
+
+Escenario: Rango inválido
+  Dado un rango invertido o de más de 366 días
+  Cuando se envía a la API
+  Entonces el sistema responde 400 INVALID_RANGE y no calcula nada
+
+Escenario: Consultar la auditoría
+  Dado que hubo acciones del root sobre distintos comercios
+  Cuando abro la auditoría
+  Entonces veo las acciones más recientes primero, con autor, comercio, acción, detalle y fecha
+  Y puedo filtrar por comercio y paginar de a 20
+
+Escenario: La auditoría de plataforma es parte del cambio
+  Dado un alta, una edición, una suspensión, un reset de contraseña o un modo soporte
+  Cuando la auditoría no se puede escribir
+  Entonces el cambio no se aplica y la API responde 500
+
+Escenario: Falla de auditoría dentro de un comercio
+  Dado un root editando datos dentro de un comercio
+  Cuando el registro de auditoría falla después de aplicar el cambio
+  Entonces la API responde 500 y el error queda en el log
+  Y el cambio ya aplicado no se revierte (limitación conocida, ver docs/api.md sección 15)
+```
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas) todavía no tiene RF asignado y se registra como solicitud de cambio. Los casos de prueba se vincularán en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas) y HU-27 a HU-30 (panel root) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vincularán en la matriz de trazabilidad de `docs/testing.md`.
