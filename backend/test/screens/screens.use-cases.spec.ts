@@ -20,7 +20,7 @@ describe('Screens use cases', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.WEB_ORIGIN_TEMPLATE = 'http://{slug}.localhost:8081';
+    process.env.WEB_ORIGIN_TEMPLATE = 'http://localhost:8081/{slug}';
     tenantRepository.isStoreOfTenant.mockResolvedValue(true);
     screenRepository.create.mockImplementation(async (_t, s) => row({ name: s.name, token: s.token }));
   });
@@ -39,7 +39,7 @@ describe('Screens use cases', () => {
       const screen = await useCase().execute(tenant, { store_id: 's1', name: 'Entrada' });
 
       expect(screen.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      expect(screen.player_url).toBe(`http://local1.localhost:8081/screen/${screen.token}`);
+      expect(screen.player_url).toBe(`http://localhost:8081/local1/screen/${screen.token}`);
       expect(screenRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({ store_id: 's1', token: screen.token }));
     });
 
@@ -74,8 +74,8 @@ describe('Screens use cases', () => {
 
       expect(screenRepository.listByStore).toHaveBeenCalledWith('t1', 's1');
       expect(result.map((s) => s.player_url)).toEqual([
-        'http://local1.localhost:8081/screen/abc',
-        'http://local1.localhost:8081/screen/def',
+        'http://localhost:8081/local1/screen/abc',
+        'http://localhost:8081/local1/screen/def',
       ]);
       expect(result[1].is_active).toBe(false);
     });
@@ -102,7 +102,7 @@ describe('Screens use cases', () => {
       const screen = await useCase().execute(tenant, 'sc1', { name: '  Salida  ' });
 
       expect(screenRepository.update).toHaveBeenCalledWith('t1', 'sc1', { name: 'Salida' });
-      expect(screen.player_url).toBe('http://local1.localhost:8081/screen/abc');
+      expect(screen.player_url).toBe('http://localhost:8081/local1/screen/abc');
     });
 
     it('debe permitir desactivar la pantalla', async () => {

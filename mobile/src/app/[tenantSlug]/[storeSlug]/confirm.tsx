@@ -21,7 +21,7 @@ import { createSubmitLock } from '@/lib/submit-lock';
 
 export default function ConfirmScreen() {
   const router = useRouter();
-  const { storeSlug } = useLocalSearchParams<{ storeSlug: string }>();
+  const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
   const { lines, totalCents, clearCart, storeName, tenantName } = useCart();
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
@@ -32,7 +32,7 @@ export default function ConfirmScreen() {
   const [suspended, setSuspended] = useState(false);
   const [lock] = useState(createSubmitLock);
 
-  if (lines.length === 0 && !sent) return <Redirect href={`/${storeSlug}/cart`} />;
+  if (lines.length === 0 && !sent) return <Redirect href={`/${tenantSlug}/${storeSlug}/cart`} />;
 
   const submit = async () => {
     const { input, error: invalid } = buildOrderInput(lines, name, note, loadSourceScreen(storeSlug));
@@ -44,7 +44,7 @@ export default function ConfirmScreen() {
       const order = await createOrder(storeSlug, input);
       saveLastOrder(storeSlug, order);
       setSent(true);
-      router.replace(`/${storeSlug}/done`);
+      router.replace(`/${tenantSlug}/${storeSlug}/done`);
       clearCart();
     } catch (e) {
       if (isTenantSuspended(e)) {
@@ -117,7 +117,7 @@ export default function ConfirmScreen() {
           <View style={styles.error}>
             <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
             {reviewCart ? (
-              <Link href={`/${storeSlug}/cart`} style={styles.link}>Volver al pedido</Link>
+              <Link href={`/${tenantSlug}/${storeSlug}/cart`} style={styles.link}>Volver al pedido</Link>
             ) : null}
           </View>
         ) : null}

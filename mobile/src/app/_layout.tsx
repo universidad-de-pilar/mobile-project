@@ -37,12 +37,9 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <CartProvider>
-        <Stack>
+        <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
-          <Stack.Screen name="[storeSlug]" options={{ headerShown: false }} />
           <Stack.Screen name="admin" options={{ headerShown: false }} />
-          <Stack.Screen name="screen/index" options={{ headerShown: false }} />
-          <Stack.Screen name="screen/[token]" options={{ headerShown: false }} />
         </Stack>
       </CartProvider>
     </ThemeProvider>

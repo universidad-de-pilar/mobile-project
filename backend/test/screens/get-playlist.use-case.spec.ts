@@ -17,7 +17,7 @@ describe('GetPlaylistUseCase', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    process.env.WEB_ORIGIN_TEMPLATE = 'http://{slug}.localhost:8081';
+    process.env.WEB_ORIGIN_TEMPLATE = 'http://localhost:8081/{slug}';
     screenRepository.findPlayerScreen.mockResolvedValue(screen());
     screenRepository.getSchedule.mockResolvedValue([assignment()]);
     playlistRepository.listItems.mockResolvedValue([item()]);
@@ -40,7 +40,7 @@ describe('GetPlaylistUseCase', () => {
     expect(Object.keys(playlist)).toEqual(['version', 'poll_interval_seconds', 'store', 'qr_url', 'default', 'slots']);
     expect(playlist.poll_interval_seconds).toBe(30);
     expect(playlist.store).toEqual({ name: 'Palermo', slug: 'palermo' });
-    expect(playlist.qr_url).toBe('http://local1.localhost:8081/palermo?src=sc1');
+    expect(playlist.qr_url).toBe('http://localhost:8081/local1/palermo?src=sc1');
     expect(playlist.default).toEqual({
       items: [{ media_id: 'm1', type: 'image', url: '/media/t1/content/m1.jpg', duration_seconds: 10 }],
     });

@@ -16,6 +16,7 @@ import { useSession } from '@/context/SessionContext';
 import { createPlaylist, listPlaylists, type Playlist } from '@/lib/admin-api';
 import { contentErrorMessage, validateScreenName } from '@/lib/content-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 
 const COUNT_WIDTH = 120;
 
@@ -51,7 +52,7 @@ export function ListsTab() {
       const created = await createPlaylist(name.trim());
       setName('');
       setAdding(false);
-      router.push({ pathname: '/admin/pantallas/lista/[id]', params: { id: created.playlist_id } });
+      router.push(adminHref(`/pantallas/lista/${created.playlist_id}`));
     } catch (e) {
       setError(contentErrorMessage(e));
     } finally {
@@ -96,7 +97,7 @@ export function ListsTab() {
             <View style={styles.chevron} />
           </TableHeader>
           {items.map((p) => (
-            <ListLine key={p.playlist_id} playlist={p} onPress={() => router.push({ pathname: '/admin/pantallas/lista/[id]', params: { id: p.playlist_id } })} />
+            <ListLine key={p.playlist_id} playlist={p} onPress={() => router.push(adminHref(`/pantallas/lista/${p.playlist_id}`))} />
           ))}
         </TableFrame>
       )}

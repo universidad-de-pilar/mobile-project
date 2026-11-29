@@ -25,7 +25,7 @@ const playlist = (version: string, ids: string[]): Playlist => ({
   version,
   poll_interval_seconds: 30,
   store: { name: 'Palermo', slug: 'palermo' },
-  qr_url: 'https://local1.mostrador.io/palermo?src=abc',
+  qr_url: 'https://mostrador.io/local1/palermo?src=abc',
   default: { items: ids.map((id) => item(id)) },
   slots: [],
 });
@@ -161,8 +161,8 @@ describe('itemTimeoutMs', () => {
 
 describe('qrLabel', () => {
   it('muestra host y ruta sin query', () => {
-    expect(qrLabel('https://local1.mostrador.io/palermo?src=abc')).toBe('local1.mostrador.io/palermo');
-    expect(qrLabel('http://local1.localhost:8081/palermo?src=abc')).toBe('local1.localhost:8081/palermo');
+    expect(qrLabel('https://mostrador.io/local1/palermo?src=abc')).toBe('mostrador.io/local1/palermo');
+    expect(qrLabel('http://localhost:8081/local1/palermo?src=abc')).toBe('localhost:8081/local1/palermo');
   });
 
   it('con una URL inválida devuelve el texto tal cual', () => {

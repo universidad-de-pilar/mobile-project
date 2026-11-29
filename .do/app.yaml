@@ -41,12 +41,9 @@ services:
       - key: JWT_EXPIRE_SECONDS
         scope: RUN_TIME
         value: "600"
-      - key: BASE_DOMAIN
-        scope: RUN_TIME
-        value: mostrador.io
       - key: WEB_ORIGIN_TEMPLATE
         scope: RUN_TIME
-        value: https://{slug}.mostrador.io
+        value: https://mostrador.io/{slug}
       - key: CLOUDINARY_URL
         scope: RUN_TIME
         type: SECRET

@@ -8,14 +8,14 @@ El MVP se entrega en dos releases. La fecha de entrega de R1 está fija: **lunes
 
 | Release | Fecha | Contenido | Requerimientos |
 | --- | --- | --- | --- |
-| **R1** (demo del MVP) | 28/10 al 02/11/2026 | Tenant con slug y subdominio (`local1.localhost` en local), autenticación y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con estado, WhatsApp del local), reproductor de pantalla con QR y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada, enlace `wa.me` en partes), local sin número de WhatsApp con orden visible en el backoffice | 30 RF y 8 RNF: RF-001, RF-002, RF-003, RF-004, RF-005, RF-006, RF-007, RF-009, RF-010, RF-011, RF-012, RF-013, RF-014, RF-018, RF-019, RF-020, RF-021, RF-022, RF-023, RF-024, RF-025, RF-026, RF-027, RF-028, RF-029, RF-030, RF-031, RF-032, RF-033, RF-034; RNF-001, RNF-004, RNF-007, RNF-009, RNF-010, RNF-012, RNF-014, RNF-015 |
-| **R2** (hoja de ruta) | 03/11 al 14/12/2026 | Catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS, pedido solo dentro del local, tenant suspendido, panel Root, métricas, despliegue de producción con certificado wildcard y todo lo que no hace falta para la demostración de punta a punta de R1 | 7 RF y 10 RNF: RF-008, RF-015, RF-016, RF-017, RF-035, RF-036, RF-037; RNF-002, RNF-003, RNF-005, RNF-006, RNF-008, RNF-011, RNF-013, RNF-016, RNF-017, RNF-018 |
+| **R1** (demo del MVP) | 28/10 al 02/11/2026 | Tenant con slug y ruta (`localhost:8081/local1` en local), autenticación y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con estado, WhatsApp del local), reproductor de pantalla con QR y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada, enlace `wa.me` en partes), local sin número de WhatsApp con orden visible en el backoffice | 30 RF y 8 RNF: RF-001, RF-002, RF-003, RF-004, RF-005, RF-006, RF-007, RF-009, RF-010, RF-011, RF-012, RF-013, RF-014, RF-018, RF-019, RF-020, RF-021, RF-022, RF-023, RF-024, RF-025, RF-026, RF-027, RF-028, RF-029, RF-030, RF-031, RF-032, RF-033, RF-034; RNF-001, RNF-004, RNF-007, RNF-009, RNF-010, RNF-012, RNF-014, RNF-015 |
+| **R2** (hoja de ruta) | 03/11 al 14/12/2026 | Catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS, pedido solo dentro del local, tenant suspendido, panel Root, métricas, despliegue de producción con certificado de dominio único y todo lo que no hace falta para la demostración de punta a punta de R1 | 7 RF y 10 RNF: RF-008, RF-015, RF-016, RF-017, RF-035, RF-036, RF-037; RNF-002, RNF-003, RNF-005, RNF-006, RNF-008, RNF-011, RNF-013, RNF-016, RNF-017, RNF-018 |
 
 **Por qué esta división.**
 
 1. **Fecha de entrega.** Quedan cuatro días hábiles (28/10, 29/10, 30/10 y 02/11) y el lunes por la mañana (08:00 a 12:00) se reserva para integración final y demo. Con tres pistas en paralelo y 8 h productivas por pista y día la capacidad de 28/10 a 30/10 es de 72 h; todo lo que no es imprescindible para la demostración del flujo completo pasa a R2.
 2. **Desarrollo con IA.** El cuello de botella ya no es escribir código sino definir el contrato de API, revisar lo generado y correr los tres casos de prueba de cada requerimiento. Por eso R1 se mide en horas y con pistas que arrancan juntas apenas existe el contrato de API (`docs/api.md`).
-3. **Criterio para los RNF.** Un RNF es R1 solo si se puede verificar en la demo local (aislamiento entre tenants, hash de contraseñas, límites del carrito, integridad del pedido, QR legible, reproducción sin conexión, responsive básico). Los que exigen producción (HTTPS con certificado wildcard, copias de seguridad, disponibilidad) son R2.
+3. **Criterio para los RNF.** Un RNF es R1 solo si se puede verificar en la demo local (aislamiento entre tenants, hash de contraseñas, límites del carrito, integridad del pedido, QR legible, reproducción sin conexión, responsive básico). Los que exigen producción (HTTPS con certificado de dominio único, copias de seguridad, disponibilidad) son R2.
 4. **Decisiones del usuario.** El catálogo desde una foto con IA (RF-015, RF-016 y RF-017) pasa a R2. **RF-012** (imagen de producto), **RNF-001** (integridad del pedido y del mensaje) y **RNF-009** (QR legible a distancia) vuelven a R1: el contrato de API ya define `PUT` y `DELETE /products/:productId/image` como R1, un QR que no se lee a distancia rompe la demo y la integridad del pedido ya está cubierta por el recálculo de precios en el servidor.
 
 **Recorte por capacidad.** El único requerimiento que sigue fuera de R1 por capacidad es **RNF-005** (límites de tamaño del contenido, 1,5 h). Los límites de tamaño se validan igualmente en R1 como validación simple dentro de RF-012 y RF-018 (imagen hasta 5 MB, video hasta 50 MB y 60 s, según `docs/api.md`); los casos formales de RNF-005, estrés incluido, son R2. Con RF-012, RNF-001 y RNF-009 en R1 el alcance necesita 73,5 h y la ventana del 28/10 al 30/10 ofrece 72 h: **R1 está sobre su capacidad** y 1,5 h se hacen el 02/11 de 08:00 a 12:00 (ver R1.2). Ninguna dependencia bloqueante de R1 recae sobre un requerimiento de R2.
@@ -30,7 +30,7 @@ Pistas: **Backend** (NestJS y PostgreSQL), **Backoffice** (Expo, Android y web; 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | API | Contrato de API definido (`docs/api.md`) | 1,5 | | | 1,5 | 28/10/2026 | 28/10/2026 |
 | RF-001 | Tenant con slug único | 1,5 |  |  | 1,5 | 28/10/2026 | 28/10/2026 |
-| RF-002 | Resolución de tenant por subdominio | 2,0 |  |  | 2,0 | 28/10/2026 | 28/10/2026 |
+| RF-002 | Resolución de tenant por ruta | 2,0 |  |  | 2,0 | 28/10/2026 | 28/10/2026 |
 | RF-003 | Gestión de locales | 0,5 | 1,0 |  | 1,5 | 28/10/2026 | 28/10/2026 |
 | RF-004 | Slug de local y URL de self-order | 1,0 |  |  | 1,0 | 28/10/2026 | 28/10/2026 |
 | RF-005 | Autenticación con JWT | 0,5 |  |  | 0,5 | 28/10/2026 | 28/10/2026 |
@@ -137,7 +137,7 @@ gantt
     section Backend
     Contrato de API :t1, 2026-10-28 09:00, 90m
     RF-001 Tenant con slug único :t2, 2026-10-28 10:30, 90m
-    RF-002 Resolución de tenant por subdominio :t3, 2026-10-28 12:00, 120m
+    RF-002 Resolución de tenant por ruta :t3, 2026-10-28 12:00, 120m
     RF-005 Autenticación con JWT :t4, 2026-10-28 14:00, 30m
     RF-006 Guard global y rutas públicas :t5, 2026-10-28 14:30, 30m
     RF-007 Roles y permisos desde la base :t6, 2026-10-28 15:00, 30m
@@ -202,7 +202,7 @@ Hitos:
 | Contrato de API definido | `docs/api.md` publicado y servidores simulados disponibles para Backoffice y Web | 28/10/2026 |
 | Primer contenido en pantalla | Una imagen cargada desde el backoffice se reproduce en la pantalla con su QR (RF-018, RF-020 y RF-021 integrados) | 29/10/2026 |
 | Primer pedido por WhatsApp | Un pedido armado en el autopedido se guarda y abre `wa.me` con el mensaje (RF-030, RF-034 y RF-029 integrados) | 30/10/2026 |
-| Demo MVP 02/11 | Flujo completo en `local1.localhost`: carga de catálogo y contenido, pantalla, pedido, orden en el backoffice | 02/11/2026 |
+| Demo MVP 02/11 | Flujo completo en `localhost:8081/local1`: carga de catálogo y contenido, pantalla, pedido, orden en el backoffice | 02/11/2026 |
 
 Criterio de salida de R1: los casos de prueba feliz, negativa y de estrés de los requerimientos R1 (ver `docs/testing.md`) pasan; los de estrés se corren en local a escala reducida.
 
@@ -219,7 +219,7 @@ Criterio de salida de R1: los casos de prueba feliz, negativa y de estrés de lo
 | El tiempo de integración baja de 4,0 h a 3,0 h el 02/11 | Alta | Alto | Dos puntos de integración previos (29/10 y 30/10); congelar alcance el 30/10 a las 17:00 |
 | Subida de imagen o video grande en local (RF-012 y RF-018) | Media | Medio | Límites fijos de tamaño validados en el API; probar con el video y las imágenes de la demo desde el 29/10 |
 | QR no legible en el televisor de la demo (RNF-009) | Media | Alto | Verificar el tamaño y el contraste del QR en el televisor real el 28/10 y el 30/10, no solo en el navegador |
-| `local1.localhost` no resuelve igual en todos los navegadores | Baja | Medio | Demo en Chrome o Firefox; entrada en el archivo hosts como alternativa |
+| El hosting del front no aplica el fallback SPA y una recarga directa en `/local1/...` da 404 | Baja | Medio | Configurar el hosting para responder `index.html` a toda ruta; probar una recarga en `/local1/admin` y `/local1/palermo` |
 | La integración del 30/10 descubre desajustes entre pistas | Media | Alto | Dos puntos de integración (29/10 y 30/10); el 02/11 por la mañana queda como colchón, ya consumido en 1,5 h |
 | Las estimaciones con IA son optimistas (no hay histórico; ver R1.7) | Alta | Alto | Medir las horas reales al cierre del 28/10 y recalcular; aplicar el orden de recorte sin esperar al 30/10 |
 | Cambio de alcance durante los cuatro días | Media | Alto | Todo pedido nuevo entra a R2 salvo decisión explícita que desplace algo de R1 |
@@ -276,7 +276,7 @@ mindmap
       UAT y cierre
     Backend
       RF-001 Tenant con slug único
-      RF-002 Resolución de tenant por subdominio
+      RF-002 Resolución de tenant por ruta
       RF-005 Autenticación con JWT
       RF-006 Guard global y rutas públicas
       RF-007 Roles y permisos desde la base
@@ -333,7 +333,7 @@ mindmap
       RNF-016 Cobertura de pruebas del backend
     Despliegue
       RNF-011 Copias de seguridad diarias
-      RNF-013 HTTPS con certificado wildcard
+      RNF-013 HTTPS con certificado de dominio único
       RNF-015 Secretos fuera del repositorio
 ```
 
@@ -347,7 +347,7 @@ mindmap
 | WhatsApp | Número del local y mensaje `wa.me` | RF-033, RF-034 | 2 | 13,33 |
 | IA catálogo | Foto del menú, extracción con LLM y revisión | RF-015, RF-016, RF-017 | 3 | 27,83 |
 | Testing | Pruebas transversales de integridad, desempeño, compatibilidad, aislamiento y cobertura | RNF-001, RNF-003, RNF-006, RNF-012, RNF-016 | 5 | 23,67 |
-| Despliegue | Backups, HTTPS wildcard y secretos | RNF-011, RNF-013, RNF-015 | 3 | 9,50 |
+| Despliegue | Backups, HTTPS con certificado de dominio único y secretos | RNF-011, RNF-013, RNF-015 | 3 | 9,50 |
 | **Total** | | | **53** | **317,33** |
 
 Gestión no tiene RF propios: su esfuerzo es el de coordinación y no está estimado en el xlsx (se registra como horas de seguimiento en GitHub Projects).
@@ -362,9 +362,9 @@ Pruebas de estrés: cada RF y RNF lleva como mínimo un caso feliz, uno negativo
 
 | Tipo de dependencia | Ejemplo en Mostrador |
 | --- | --- |
-| Obligatoria (lógica dura) | RF-001 → RF-002: sin slug de tenant no hay resolución por subdominio. RF-011 → RF-013: no se marca disponibilidad de un producto que no existe |
+| Obligatoria (lógica dura) | RF-001 → RF-002: sin slug de tenant no hay resolución por ruta. RF-011 → RF-013: no se marca disponibilidad de un producto que no existe |
 | Discrecional (buena práctica) | RF-014 → RF-025: el autopedido podría construirse contra un contrato de API simulado sin esperar al catálogo real (base del fast tracking) |
-| Externa | RNF-013 (certificado wildcard y DNS del dominio), RF-016 (API del modelo de visión), RF-034 (comportamiento de `wa.me`) |
+| Externa | RNF-013 (certificado de dominio único y DNS del dominio), RF-016 (API del modelo de visión), RF-034 (comportamiento de `wa.me`) |
 
 Todas las dependencias del xlsx se modelan como fin a inicio (FS). Las relaciones inicio a inicio (SS), fin a fin (FF) y fin a inicio con adelanto se usan solo en los escenarios de compresión (sección 7).
 
@@ -381,7 +381,7 @@ Cada área estima tres valores en días: optimista (a), más probable (b) y pesi
 | ID | Requerimiento | Release | a | b | c | M | σ | Duración PERT | Holgura (base) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RF-001 | Tenant con slug único | R1 | 4 | 4 | 7 | 4,50 | 0,50 | 5 | 0 |
-| RF-002 | Resolución de tenant por subdominio | R1 | 4 | 6 | 8 | 6,00 | 0,67 | 6 | 27 |
+| RF-002 | Resolución de tenant por ruta | R1 | 4 | 6 | 8 | 6,00 | 0,67 | 6 | 27 |
 | RF-003 | Gestión de locales | R1 | 6 | 9 | 11 | 8,83 | 0,83 | 9 | 0 |
 | RF-004 | Slug de local y URL de self-order | R1 | 4 | 5 | 6 | 5,00 | 0,33 | 5 | 19 |
 | RF-005 | Autenticación con JWT | R1 | 2 | 2 | 4 | 2,33 | 0,33 | 3 | 9 |
@@ -427,7 +427,7 @@ Cada área estima tres valores en días: optimista (a), más probable (b) y pesi
 | RNF-010 | Reproducción sin conexión | R1 | 2 | 3 | 5 | 3,17 | 0,50 | 4 | 19 |
 | RNF-011 | Copias de seguridad diarias | R2 | 3 | 4 | 7 | 4,33 | 0,67 | 5 | 77 |
 | RNF-012 | Aislamiento entre tenants | R1 | 4 | 5 | 7 | 5,17 | 0,50 | 6 | 65 |
-| RNF-013 | HTTPS con certificado wildcard | R2 | 2 | 3 | 4 | 3,00 | 0,33 | 3 | 68 |
+| RNF-013 | HTTPS con certificado de dominio único | R2 | 2 | 3 | 4 | 3,00 | 0,33 | 3 | 68 |
 | RNF-014 | Contraseñas con hash bcrypt | R1 | 2 | 2 | 2 | 2,00 | 0,00 | 2 | 77 |
 | RNF-015 | Secretos fuera del repositorio | R1 | 2 | 2 | 3 | 2,17 | 0,17 | 3 | 79 |
 | RNF-016 | Cobertura de pruebas del backend | R2 | 4 | 5 | 7 | 5,17 | 0,50 | 6 | 33 |
@@ -484,7 +484,7 @@ flowchart LR
 | RNF-005 Límites de tamaño del contenido | 4 | 1 | 4 | 27 | 30 | 26 | 26 | 03/11/2026 | 06/11/2026 | 0,33 |
 | RNF-008 Accesibilidad WCAG 2.1 AA básica | 4 | 1 | 4 | 27 | 30 | 26 | 26 | 03/11/2026 | 06/11/2026 | 0,67 |
 | RNF-017 Logging estructurado | 4 | 1 | 4 | 27 | 30 | 26 | 26 | 03/11/2026 | 06/11/2026 | 0,17 |
-| RNF-013 HTTPS con certificado wildcard | 3 | 1 | 3 | 28 | 30 | 27 | 27 | 03/11/2026 | 05/11/2026 | 0,33 |
+| RNF-013 HTTPS con certificado de dominio único | 3 | 1 | 3 | 28 | 30 | 27 | 27 | 03/11/2026 | 05/11/2026 | 0,33 |
 
 Los 3 requerimientos con holgura 0 se priorizan en el tablero; el resto tiene holgura de 21 a 27 días porque son tareas independientes y cortas.
 
@@ -526,7 +526,7 @@ gantt
     Fin de R2 :milestone, m5, 2026-12-14, 0d
     section Tenants y Locales
     RF-001 R1 Tenant con slug único :rf001, 2026-10-28, 1d
-    RF-002 R1 Resolución de tenant por subdominio :rf002, 2026-10-28, 1d
+    RF-002 R1 Resolución de tenant por ruta :rf002, 2026-10-28, 1d
     RF-003 R1 Gestión de locales :rf003, 2026-10-28, 1d
     RF-004 R1 Slug de local y URL de self-order :rf004, 2026-10-28, 1d
     section Usuarios y Acceso
@@ -582,7 +582,7 @@ gantt
     RNF-010 R1 Reproducción sin conexión :rnf010, 2026-10-30, 1d
     RNF-011 R2 Copias de seguridad diarias :rnf011, 2026-11-03, 5d
     RNF-012 R1 Aislamiento entre tenants :rnf012, 2026-10-30, 1d
-    RNF-013 R2 HTTPS con certificado wildcard :rnf013, 2026-11-03, 3d
+    RNF-013 R2 HTTPS con certificado de dominio único :rnf013, 2026-11-03, 3d
     RNF-014 R1 Contraseñas con hash bcrypt :rnf014, 2026-10-29, 1d
     RNF-015 R1 Secretos fuera del repositorio :rnf015, 2026-10-29, 1d
     RNF-016 R2 Cobertura de pruebas del backend :rnf016, 2026-11-03, 6d

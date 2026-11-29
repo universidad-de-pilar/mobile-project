@@ -15,9 +15,9 @@ import { formatCents } from '@/lib/format-price';
 
 export default function CartScreen() {
   const router = useRouter();
-  const { storeSlug } = useLocalSearchParams<{ storeSlug: string }>();
+  const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
   const { lines, totalCents, setQuantity, storeName, tenantName } = useCart();
-  const toCatalog = () => router.replace(`/${storeSlug}`);
+  const toCatalog = () => router.replace(`/${tenantSlug}/${storeSlug}`);
 
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
@@ -64,7 +64,7 @@ export default function CartScreen() {
           </ScrollView>
 
           <StickyFooter>
-            <Button title="Continuar" fullWidth onPress={() => router.push(`/${storeSlug}/confirm`)} />
+            <Button title="Continuar" fullWidth onPress={() => router.push(`/${tenantSlug}/${storeSlug}/confirm`)} />
             <Button title="Seguir pidiendo" variant="secondary" fullWidth onPress={toCatalog} />
           </StickyFooter>
         </>

@@ -158,13 +158,13 @@ erDiagram
 ## 4. Regla de aislamiento multi-tenant (RNF-012)
 
 1. Toda tabla de negocio nueva lleva `tenant_id UUID NOT NULL REFERENCES tenants(tenant_id)`, también `order_items` (aunque se deduzca de `orders`), para poder filtrar sin joins.
-2. El `tenant_id` de cada consulta sale **únicamente** del tenant resuelto por el backend desde el subdominio (ver `docs/api.md`, sección 1). Nunca del body, de la query ni del JWT (el JWT solo trae `sub` y `email`).
+2. El `tenant_id` de cada consulta sale **únicamente** del tenant resuelto por el backend desde el encabezado `X-Tenant-Slug` (que el sitio web arma con el primer segmento de la ruta; ver `docs/api.md`, sección 1). Nunca del body, de la query ni del JWT (el JWT solo trae `sub` y `email`).
 3. Toda lectura, actualización o borrado por identificador se escribe con ambos predicados: `WHERE <pk> = :id AND tenant_id = :tenantId`. Un identificador de otro tenant se comporta como inexistente (404).
 4. Toda lista filtra por `tenant_id` y, cuando corresponde, por `store_id`. El `store_id` recibido del cliente se valida antes: `SELECT 1 FROM stores WHERE store_id = :id AND tenant_id = :tenantId`.
 5. Toda inserción toma `tenant_id` del contexto y verifica que las referencias (`store_id`, `category_id`, `product_id`, `source_screen_id`) pertenezcan al mismo tenant.
 6. Los repositorios reciben `tenantId` como primer parámetro obligatorio: no existe método que consulte tablas de negocio sin él.
-7. Las rutas públicas (catálogo, alta de pedido, reproductor) aplican la misma regla con el tenant del Host.
-8. La batería de pruebas de RNF-012 recorre cada endpoint con un identificador de otro tenant y espera 404 (o 403 si el usuario no es miembro del tenant del Host).
+7. Las rutas públicas (catálogo, alta de pedido, reproductor) aplican la misma regla con el tenant resuelto por `X-Tenant-Slug`.
+8. La batería de pruebas de RNF-012 recorre cada endpoint con un identificador de otro tenant y espera 404 (o 403 si el usuario no es miembro del tenant resuelto).
 
 ## 5. Tablas existentes que cambian
 
@@ -175,14 +175,14 @@ erDiagram
 | `tenant_id` | UUID | no | `gen_random_uuid()` | PK | |
 | `name` | VARCHAR(150) | no | | | Ya existe. |
 | `is_active` | BOOLEAN | no | `TRUE` | | Ya existe. `FALSE` = tenant suspendido (RF-035): sus rutas, incluido el login, responden 503 `TENANT_SUSPENDED` hasta reactivarlo. |
-| `slug` | VARCHAR(30) | no | | UNIQUE `uq_tenants_slug`; CHECK `ck_tenants_slug_format`: `slug ~ '^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$'`; CHECK `ck_tenants_slug_reserved`: `slug NOT IN ('www','api','app','admin')` | Es el subdominio (`local1.mostrador.io`). El patrón exige 3 a 30 caracteres en minúscula, solo letras, números y guion (RF-001) y además no empieza ni termina en guion porque un subdominio DNS no lo admite. |
+| `slug` | VARCHAR(30) | no | | UNIQUE `uq_tenants_slug`; CHECK `ck_tenants_slug_format`: `slug ~ '^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$'`; CHECK `ck_tenants_slug_reserved` (ver script 006): `slug NOT IN ('www','api','app','admin','screen','assets','inspector','manifest','public','expo-dev-plugins')` | Es el **primer segmento de la URL** del tenant (`mostrador.io/local1`, en local `localhost:8081/local1`) y el cliente lo envía en `X-Tenant-Slug`. El patrón exige 3 a 30 caracteres en minúscula, solo letras, números y guion (RF-001) y además no empieza ni termina en guion. Además de las rutas propias de la web (`screen`, `assets`, `inspector`, `manifest`, `public`) se reservan `expo-dev-plugins` y los nombres de la plataforma (`www`, `api`, `app`, `admin`). |
 | `last_order_number` | INTEGER | no | `0` | CHECK `>= 0` | Contador del número público de pedido por tenant; se incrementa con `UPDATE ... RETURNING` dentro de la transacción del pedido. |
 
 Índices:
 
 | Índice | Definición | Por qué existe |
 | --- | --- | --- |
-| `uq_tenants_slug` | UNIQUE (`slug`) | Resuelve el tenant desde el subdominio en cada solicitud y garantiza slug único (RF-001, RF-002). |
+| `uq_tenants_slug` | UNIQUE (`slug`) | Resuelve el tenant desde el primer segmento de la ruta (`X-Tenant-Slug`) en cada solicitud y garantiza slug único (RF-001, RF-002). |
 
 ### 5.2 `stores` (cambia)
 
@@ -190,7 +190,7 @@ erDiagram
 | --- | --- | --- | --- | --- | --- |
 | `store_id` | UUID | no | `gen_random_uuid()` | PK | |
 | `tenant_id`, `name`, `address`, `phone`, `is_active` | | | | | Ya existen sin cambios. `phone` es el teléfono de contacto del local y **no** es el número de WhatsApp. `is_active = FALSE` impide recibir pedidos (RF-003). |
-| `slug` | VARCHAR(30) | no | | CHECK `ck_stores_slug_format` (mismo patrón que el del tenant); CHECK `ck_stores_slug_reserved`: `slug NOT IN ('screen','media','api')`; UNIQUE (`tenant_id`, `slug`) | Es el segmento de la URL del autopedido (`local1.mostrador.io/palermo`, RF-004). Se reservan los segmentos que usa la propia web. |
+| `slug` | VARCHAR(30) | no | | CHECK `ck_stores_slug_format` (mismo patrón que el del tenant); CHECK `ck_stores_slug_reserved` (ver script 006): `slug NOT IN ('screen','media','api','admin')`; UNIQUE (`tenant_id`, `slug`) | Es el segundo segmento de la URL del autopedido (`mostrador.io/local1/palermo`, RF-004). Se reservan los segmentos que usa la propia web dentro de la ruta del tenant. |
 | `whatsapp_number` | VARCHAR(16) | sí | `NULL` | CHECK `ck_stores_whatsapp_e164`: `whatsapp_number IS NULL OR whatsapp_number ~ '^\+[1-9][0-9]{7,14}$'` | Número que recibe los pedidos por `wa.me`, formato E.164 (RF-033). `NULL` significa "sin WhatsApp": el pedido se registra igual y solo se omite el paso de `wa.me`. |
 | `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Orden estable de la lista de locales. |
 
@@ -308,7 +308,7 @@ La biblioteca de medios y las playlists son **del tenant** (no cuelgan de un loc
 | `tenant_id` | UUID | no | | FK `tenants` | Aislamiento. |
 | `store_id` | UUID | no | | FK `stores` | Una pantalla pertenece a un local (RF-020). |
 | `name` | VARCHAR(80) | no | | | Nombre para distinguirla en el backoffice ("Entrada"). |
-| `token` | VARCHAR(64) | no | | UNIQUE `uq_screens_token` | Credencial de la pantalla: 32 bytes aleatorios en base64url (43 caracteres), generados con `crypto.randomBytes`. Va en la URL `/screen/:token`. Se guarda en claro porque el backoffice debe poder mostrar de nuevo la URL. |
+| `token` | VARCHAR(64) | no | | UNIQUE `uq_screens_token` | Credencial de la pantalla: 32 bytes aleatorios en base64url (43 caracteres), generados con `crypto.randomBytes`. Va en la URL `/{tenant}/screen/:token`. Se guarda en claro porque el backoffice debe poder mostrar de nuevo la URL. |
 | `is_active` | BOOLEAN | no | `TRUE` | | Desactivar revoca el acceso sin borrar la pantalla (se conserva el origen de los pedidos). |
 | `created_at`, `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
 
@@ -418,7 +418,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en un único script, `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero). Debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `006`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.

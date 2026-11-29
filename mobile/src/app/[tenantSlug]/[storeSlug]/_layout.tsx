@@ -9,17 +9,17 @@ import { getPublicCatalog } from '@/lib/api';
 import { parseSourceScreenId, saveSourceScreen } from '@/lib/source-screen';
 
 export default function StoreLayout() {
-  const { storeSlug, src } = useGlobalSearchParams<{ storeSlug: string; src?: string }>();
+  const { tenantSlug, storeSlug, src } = useGlobalSearchParams<{ tenantSlug: string; storeSlug: string; src?: string }>();
   const { bindStore, setStoreName, setTenantName } = useCart();
   const wide = useWide();
-  // Catalog is the index route (one segment); cart, confirm and done get the narrow column.
-  const isCatalog = useSegments().length === 1;
+  // Catalog is the index route ([tenantSlug]/[storeSlug]); cart, confirm and done add a third segment.
+  const isCatalog = useSegments().length === 2;
 
   // Kept per store so the order still carries the QR origin after leaving the landing URL.
   useEffect(() => {
     const id = parseSourceScreenId(src);
     if (id) saveSourceScreen(storeSlug, id);
-  }, [storeSlug, src]);
+  }, [tenantSlug, storeSlug, src]);
 
   useEffect(() => {
     bindStore(storeSlug);
@@ -35,7 +35,7 @@ export default function StoreLayout() {
     return () => {
       active = false;
     };
-  }, [storeSlug, bindStore, setStoreName, setTenantName]);
+  }, [tenantSlug, storeSlug, bindStore, setStoreName, setTenantName]);
 
   return (
     <View style={{ flex: 1, backgroundColor: Colors.bg }}>

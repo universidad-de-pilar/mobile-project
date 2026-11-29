@@ -20,7 +20,7 @@ const EMPTY: NewTenantForm = { name: '', slug: '', ownerEmail: '', storeName: ''
 
 const FIELDS: { key: keyof NewTenantForm; label: string }[] = [
   { key: 'name', label: 'Nombre del comercio' },
-  { key: 'slug', label: 'Slug (subdominio)' },
+  { key: 'slug', label: 'Slug (URL)' },
   { key: 'ownerEmail', label: 'Email del dueño (ya registrado)' },
   { key: 'storeName', label: 'Nombre del primer local' },
   { key: 'storeSlug', label: 'Slug del primer local' },
@@ -158,7 +158,7 @@ export default function TenantsTab() {
         {creating ? (
           <FormPanel
             title="Nuevo comercio"
-            description="El dueño tiene que estar registrado. El slug es el subdominio del comercio."
+            description="El dueño tiene que estar registrado. El slug es el segmento de la URL del comercio."
             error={error}
             style={wide && styles.form}
             actions={

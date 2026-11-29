@@ -17,6 +17,7 @@ import { createScreen, getPlaylist, getSchedule, listPlaylists, listScreens, typ
 import { screenErrorMessage, validateScreenName } from '@/lib/content-rules';
 import { activePlaylistId, toInput } from '@/lib/schedule-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 
 const THUMBS = 4;
 
@@ -53,7 +54,7 @@ export function ScreensTab() {
       const created = await createScreen(store.store_id, newName.trim());
       setAdding(false);
       setNewName('');
-      router.push({ pathname: '/admin/pantallas/pantalla/[id]', params: { id: created.screen_id } });
+      router.push(adminHref(`/pantallas/pantalla/${created.screen_id}`));
     } catch (e) {
       setAddError(screenErrorMessage(e));
     } finally {
@@ -100,7 +101,7 @@ export function ScreensTab() {
               playlists={playlists}
               stamp={stamp}
               canSeeItems={can('content:read')}
-              onPress={() => router.push({ pathname: '/admin/pantallas/pantalla/[id]', params: { id: s.screen_id } })}
+              onPress={() => router.push(adminHref(`/pantallas/pantalla/${s.screen_id}`))}
             />
           ))}
         </View>

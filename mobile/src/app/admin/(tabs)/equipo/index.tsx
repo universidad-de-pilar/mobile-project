@@ -13,6 +13,7 @@ import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/most
 import { useSession } from '@/context/SessionContext';
 import { listEmployees, updateEmployee, type Employee } from '@/lib/admin-api';
 import { employeeErrorMessage, storesSummary } from '@/lib/employee-rules';
+import { adminHref } from '@/lib/tenant';
 
 export default function TeamTab() {
   const router = useRouter();
@@ -79,7 +80,7 @@ export default function TeamTab() {
           employee={e}
           stores={isOwner ? 'Todos los locales' : storesSummary(e.store_ids, stores)}
           layout={wide ? 'table' : 'card'}
-          onPress={editable ? () => router.push({ pathname: '/admin/equipo/[id]', params: { id: e.user_id } }) : undefined}
+          onPress={editable ? () => router.push(adminHref(`/equipo/${e.user_id}`)) : undefined}
           onToggleActive={editable ? (active) => void toggle(e, active) : undefined}
           toggleDisabled={e.user_id === me?.user.user_id || busyId === e.user_id}
         />
@@ -109,7 +110,7 @@ export default function TeamTab() {
       <TopBar title="Equipo" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <PageHeader summary={ready?.employees ? `${total} ${total === 1 ? 'persona' : 'personas'}` : undefined}>
-          {canCreate ? <Button title="Nuevo empleado" size="compact" onPress={() => router.push('/admin/equipo/nuevo')} /> : null}
+          {canCreate ? <Button title="Nuevo empleado" size="compact" onPress={() => router.push(adminHref('/equipo/nuevo'))} /> : null}
         </PageHeader>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {list}

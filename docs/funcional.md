@@ -31,8 +31,8 @@ Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + 
 
 **Releases.** El MVP se entrega en dos releases (detalle y fechas en `docs/planificacion.md`):
 
-- **R1, demo del lunes 02/11/2026:** tenant con slug y subdominio (`local1.localhost` en local), login y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con cambio de estado, WhatsApp del local), reproductor de pantalla con QR y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada y enlace `wa.me` dividido en partes cuando el mensaje es largo) y local sin número de WhatsApp con la orden visible en el backoffice. En R1 el local es único por tenant (se ve y se edita) y el producto tiene imagen (RF-012). R1 incluye también la integridad del pedido y del mensaje (RNF-001) y el QR legible a distancia (RNF-009).
-- **R2, desde el 03/11/2026:** catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS desde el backoffice, pedido solo dentro del local verificado por GPS, tenant suspendido, panel Root, métricas, despliegue de producción con certificado wildcard y todo lo que no hace falta para la demostración de punta a punta de R1.
+- **R1, demo del lunes 02/11/2026:** tenant con slug y ruta (`localhost:8081/local1` en local), login y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con cambio de estado, WhatsApp del local), reproductor de pantalla con QR y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada y enlace `wa.me` dividido en partes cuando el mensaje es largo) y local sin número de WhatsApp con la orden visible en el backoffice. En R1 el local es único por tenant (se ve y se edita) y el producto tiene imagen (RF-012). R1 incluye también la integridad del pedido y del mensaje (RNF-001) y el QR legible a distancia (RNF-009).
+- **R2, desde el 03/11/2026:** catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS desde el backoffice, pedido solo dentro del local verificado por GPS, tenant suspendido, panel Root, métricas, despliegue de producción con certificado de dominio único y todo lo que no hace falta para la demostración de punta a punta de R1.
 
 | Release | Historias de usuario |
 | --- | --- |
@@ -70,7 +70,7 @@ El backend es el centro: el backoffice, el reproductor de pantalla y la web del 
 ```mermaid
 flowchart LR
     BO["Backoffice<br/>Expo (Android / web)"] -->|HTTPS + JWT| BE
-    SC["Pantalla<br/>/screen/:token"] -->|consulta periódica| BE
+    SC["Pantalla<br/>/{tenant}/screen/:token"] -->|consulta periódica| BE
     CW["Web del cliente<br/>(autopedido)"] -->|catálogo y pedido| BE
     BE["Backend NestJS<br/>(API)"] --> DB[("PostgreSQL")]
     BE -->|foto del menú| LLM["LLM de visión"]
@@ -80,9 +80,9 @@ flowchart LR
 
 Notas de multi-tenancy:
 
-- Cada tenant se resuelve por subdominio: `local1.mostrador.io` (RF-002). El `slug` del tenant es único y no puede ser `www`, `api`, `app` ni `admin` (RF-001).
-- El local viaja en la ruta o en el QR: `local1.mostrador.io/palermo` (RF-004).
-- Un certificado wildcard `*.mostrador.io` cubre todos los subdominios (RNF-013).
+- Cada tenant se resuelve por ruta: el primer segmento de la URL es su slug (`mostrador.io/local1`, en local `localhost:8081/local1`) y el cliente lo envía en el encabezado `X-Tenant-Slug` (RF-002). El `slug` del tenant es único y no puede ser `www`, `api`, `app`, `admin`, `screen`, `assets`, `inspector`, `manifest`, `public` ni `expo-dev-plugins` (RF-001).
+- El local viaja en la ruta o en el QR: `mostrador.io/local1/palermo` (RF-004).
+- Un certificado de dominio único sobre `mostrador.io` cubre la web completa; no se usan comodines (RNF-013).
 - Todo acceso a datos se filtra por el tenant resuelto (RNF-012).
 - Lo que ya existe: tenants, usuarios, autenticación JWT con guard global y `@Public`, roles y permisos desde la base, tabla `stores` y versionado SQL.
 
@@ -96,7 +96,7 @@ Notas de multi-tenancy:
 5. Opcionalmente, configura el número de WhatsApp del local (sin número, el local igual recibe pedidos en el backoffice).
 
 ### 6.2 La pantalla reproduce contenido
-1. El televisor abre `/screen/:token`.
+1. El televisor abre `/{tenant}/screen/:token`.
 2. El reproductor descarga el contenido y lo muestra en bucle a pantalla completa, con el QR visible siempre.
 3. Cada cierto tiempo consulta si hubo cambios y los aplica.
 4. Si se cae la red, sigue con el último contenido.
@@ -132,7 +132,7 @@ Notas de multi-tenancy:
 ## 8. Historias de usuario
 
 ### HU-01 Alta y administración de tenants
-Como administrador de plataforma quiero dar de alta, suspender y reactivar comercios con un slug único para que cada uno tenga su propio subdominio.
+Como administrador de plataforma quiero dar de alta, suspender y reactivar comercios con un slug único para que cada uno tenga su propia ruta.
 
 Requerimientos: RF-001, RF-035
 
@@ -142,7 +142,7 @@ Release: R1 (RF-001) y R2 (RF-035)
 Escenario: Alta exitosa
   Dado que soy administrador de plataforma
   Cuando creo un tenant con slug "local1"
-  Entonces el tenant queda activo y accesible en local1.mostrador.io
+  Entonces el tenant queda activo y accesible en mostrador.io/local1
 
 Escenario: Slug reservado
   Dado que soy administrador de plataforma
@@ -160,7 +160,7 @@ Escenario: Tenant suspendido
   Entonces ve un mensaje de mantenimiento y no puede confirmar pedidos
 ```
 
-### HU-02 Resolución de tenant por subdominio
+### HU-02 Resolución de tenant por ruta (primer segmento de la URL)
 Como cliente quiero entrar por la dirección de mi comercio para ver solo su información.
 
 Requerimientos: RF-002
@@ -168,14 +168,14 @@ Requerimientos: RF-002
 Release: R1
 
 ```gherkin
-Escenario: Subdominio existente
+Escenario: Tenant existente
   Dado un tenant con slug "local1"
-  Cuando abro local1.mostrador.io
+  Cuando abro la ruta mostrador.io/local1
   Entonces el sistema carga los datos de ese tenant
 
 Escenario: Tenant no encontrado
   Dado que no existe un tenant con slug "inexistente"
-  Cuando abro inexistente.mostrador.io
+  Cuando abro la ruta mostrador.io/inexistente
   Entonces recibo un error 404 con un mensaje claro
 ```
 
@@ -190,7 +190,7 @@ Release: R1
 Escenario: Crear local
   Dado que soy dueño de un tenant
   Cuando creo el local "Palermo" con slug "palermo"
-  Entonces el local queda accesible en local1.mostrador.io/palermo
+  Entonces el local queda accesible en mostrador.io/local1/palermo
 
 Escenario: Slug de local duplicado
   Dado que el tenant ya tiene un local con slug "palermo"
@@ -450,7 +450,7 @@ Release: R1
 Escenario: Crear pantalla
   Dado que estoy en Pantallas
   Cuando registro la pantalla "Entrada"
-  Entonces obtengo una URL /screen/<token> única
+  Entonces obtengo una URL /{tenant}/screen/<token> única
 
 Escenario: Regenerar token
   Dado una pantalla registrada
@@ -470,7 +470,7 @@ Calidad asociada (RNF-009): el QR debe leerse a 1,5 m en al menos 95% de 20 inte
 ```gherkin
 Escenario: Reproducción en bucle
   Dado una pantalla con 3 contenidos
-  Cuando abro /screen/<token> en el televisor
+  Cuando abro /{tenant}/screen/<token> en el televisor
   Entonces se reproducen en orden y vuelven a empezar al terminar
 
 Escenario: QR permanente
@@ -480,7 +480,7 @@ Escenario: QR permanente
 
 Escenario: Token inválido
   Dado un token inexistente
-  Cuando abro /screen/<token>
+  Cuando abro /{tenant}/screen/<token>
   Entonces veo un mensaje de pantalla no válida
 
 Escenario: Pantalla sin contenido
@@ -537,7 +537,7 @@ Escenario: Local inexistente
   Entonces veo una página de error que indica que el local no existe
 
 Escenario: Tenant no encontrado
-  Dado un QR con un subdominio inexistente
+  Dado un QR con un tenant inexistente
   Cuando lo escaneo
   Entonces veo un error 404
 ```

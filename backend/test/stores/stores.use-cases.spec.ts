@@ -21,7 +21,7 @@ describe('Stores use cases', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     tenantRepository.allowedStoreIds.mockResolvedValue(null);
-    process.env.WEB_ORIGIN_TEMPLATE = 'http://{slug}.localhost:8081';
+    process.env.WEB_ORIGIN_TEMPLATE = 'http://localhost:8081/{slug}';
   });
 
   describe('ListStoresUseCase', () => {
@@ -32,8 +32,8 @@ describe('Stores use cases', () => {
 
       expect(storeRepository.list).toHaveBeenCalledWith('t1');
       expect(result.map((s) => s.self_order_url)).toEqual([
-        'http://local1.localhost:8081/palermo',
-        'http://local1.localhost:8081/centro',
+        'http://localhost:8081/local1/palermo',
+        'http://localhost:8081/local1/centro',
       ]);
     });
 
@@ -57,7 +57,7 @@ describe('Stores use cases', () => {
       const store = await useCase().execute(tenant, 's1', 'u1');
 
       expect(storeRepository.findById).toHaveBeenCalledWith('t1', 's1');
-      expect(store.self_order_url).toBe('http://local1.localhost:8081/palermo');
+      expect(store.self_order_url).toBe('http://localhost:8081/local1/palermo');
     });
 
     it('debe fallar con STORE_NOT_FOUND si el local no es del tenant', async () => {
@@ -84,7 +84,7 @@ describe('Stores use cases', () => {
 
       expect(storeRepository.update).toHaveBeenCalledWith('t1', 's1', { name: 'Palermo Centro', phone: '+541145550000' });
       expect(store.name).toBe('Palermo Centro');
-      expect(store.self_order_url).toBe('http://local1.localhost:8081/palermo');
+      expect(store.self_order_url).toBe('http://localhost:8081/local1/palermo');
     });
 
     it('debe enviar null al repositorio para borrar el whatsapp_number', async () => {

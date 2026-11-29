@@ -10,8 +10,8 @@ Regla de oro: si el código y este documento difieren, se corrige el que esté e
 
 | Entorno | URL base |
 | --- | --- |
-| Desarrollo | `http://local1.localhost:3000` (el backend escucha en `PORT`, por defecto 3000) |
-| Producción | `https://{slug}.mostrador.io` (el proxy inverso entrega al backend la ruta sin prefijo; el detalle del despliegue es R2) |
+| Desarrollo | `http://localhost:3000` (el backend escucha en `PORT`, por defecto 3000) |
+| Producción | `https://api.mostrador.io` (el API vive en su propio origen; el sitio web es `https://mostrador.io` y el detalle del despliegue es R2) |
 
 - Las rutas de este documento son las del backend, sin prefijo global (como hoy: `POST /auth/login`).
 - Cuerpos y respuestas en JSON (`Content-Type: application/json`), salvo las subidas de archivos (`multipart/form-data`) y los archivos estáticos.
@@ -23,10 +23,9 @@ Regla de oro: si el código y este documento difieren, se corrige el que esté e
 
 Toda ruta, salvo `/auth/*` y las del contexto admin (ver abajo), necesita un tenant. El backend lo resuelve así (RF-002):
 
-1. Se toma el Host de la solicitud. Si es `{slug}.{BASE_DOMAIN}`, ese `slug` se busca en `tenants.slug`. `BASE_DOMAIN` es `localhost` en desarrollo (`local1.localhost`) y `mostrador.io` en producción.
-2. Si el Host no trae subdominio utilizable (por ejemplo la app Android de Expo, que llama a una IP o a un host fijo) se lee el encabezado `X-Tenant-Slug: local1`. Ese encabezado solo se usa cuando el Host no aporta un slug.
-3. Responde **404** con `code: "TENANT_NOT_FOUND"` si el slug no existe, está en la lista reservada (`www`, `api`, `app`) o tiene formato inválido. Si el tenant existe pero está suspendido (`is_active = false`) responde **503** con `code: "TENANT_SUSPENDED"` en todas sus rutas, incluidos `/auth/*`: nadie entra ni confirma pedidos hasta reactivarlo. El contexto `admin` no se ve afectado.
-4. **Contexto admin (plataforma):** el slug reservado `admin` (`admin.{BASE_DOMAIN}` o `X-Tenant-Slug: admin`) no es un tenant: no se adjunta ninguna fila de `tenants` y la solicitud queda marcada como contexto de administrador de la plataforma. En ese contexto solo responden `/auth/*`, `/me` y `/tenants*`; cualquier otra ruta (`/stores`, `/public/*`, `/media/*`, etc.) da 404 `TENANT_NOT_FOUND`, así que el contexto admin nunca expone datos de un tenant.
+1. Se lee el encabezado `X-Tenant-Slug: local1` y ese `slug` se busca en `tenants.slug`. El API no mira el Host: la web es una sola y el primer segmento de la ruta es el `slug` del tenant (`mostrador.io/local1`, en desarrollo `localhost:8081/local1`); el cliente siempre reenvía ese primer segmento en el encabezado.
+2. Responde **404** con `code: "TENANT_NOT_FOUND"` si el encabezado falta, el slug no existe, está en la lista reservada (`www`, `api`, `app`, `screen`, `assets`, `inspector`, `manifest`, `public`, `expo-dev-plugins`) o tiene formato inválido. Si el tenant existe pero está suspendido (`is_active = false`) responde **503** con `code: "TENANT_SUSPENDED"` en todas sus rutas, incluidos `/auth/*`: nadie entra ni confirma pedidos hasta reactivarlo. El contexto `admin` no se ve afectado.
+3. **Contexto admin (plataforma):** el slug reservado `admin` (`X-Tenant-Slug: admin`, que el sitio web envía en la raíz `/admin`) no es un tenant: no se adjunta ninguna fila de `tenants` y la solicitud queda marcada como contexto de administrador de la plataforma. En ese contexto solo responden `/auth/*`, `/me` y `/tenants*`; cualquier otra ruta (`/stores`, `/public/*`, `/media/*`, etc.) da 404 `TENANT_NOT_FOUND`, así que el contexto admin nunca expone datos de un tenant.
 
 El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aislamiento en `docs/modelo-datos.md`, sección 4).
 
@@ -35,11 +34,11 @@ El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aisl
 | Audiencia | Quién | Autenticación | Prefijo de rutas |
 | --- | --- | --- | --- |
 | Backoffice | Dueño y empleado, app Expo (Android y web) | `Authorization: Bearer <access_token>` (JWT del login existente) | `/me`, `/stores`, `/categories`, `/products`, `/content`, `/playlists`, `/screens`, `/orders` |
-| Administrador de la plataforma | Usuario con rol `root`, en `admin.{BASE_DOMAIN}` | `Authorization: Bearer <access_token>` | `/me`, `/tenants` (y `/auth/*` para entrar) |
-| Pantalla | Televisor con el reproductor `/screen/:token` | El token de la pantalla en la ruta; sin login | `/player/:token/...` |
-| Cliente público | Persona que escanea el QR | Anónimo; tenant por Host | `/public/...` y archivos en `/media/...` |
+| Administrador de la plataforma | Usuario con rol `root`, en la raíz `/admin` (`X-Tenant-Slug: admin`) | `Authorization: Bearer <access_token>` | `/me`, `/tenants` (y `/auth/*` para entrar) |
+| Pantalla | Televisor con el reproductor `/{tenant}/screen/:token` | El token de la pantalla en la ruta; sin login | `/player/:token/...` |
+| Cliente público | Persona que escanea el QR | Anónimo; tenant por `X-Tenant-Slug` | `/public/...` y archivos en `/media/...` |
 
-- Backoffice: el guard JWT es global y ya existe; las rutas públicas lo omiten con `@Public()`. Las rutas del backoffice usan `@RequirePermissions('<codigo>')` (códigos en la sección 12). Además de un JWT válido, el usuario debe ser **miembro activo del tenant del Host**: fila en `users_tenants` con `user_id = sub`, `tenant_id` resuelto e `is_active = true`; si no, 403 `NOT_A_MEMBER`. El rol `root` es la excepción: pasa el guard de pertenencia y el de permisos en **cualquier** tenant (administra todo), y es el único usuario aceptado en el contexto admin, donde no hay tenant.
+- Backoffice: el guard JWT es global y ya existe; las rutas públicas lo omiten con `@Public()`. Las rutas del backoffice usan `@RequirePermissions('<codigo>')` (códigos en la sección 12). Además de un JWT válido, el usuario debe ser **miembro activo del tenant resuelto**: fila en `users_tenants` con `user_id = sub`, `tenant_id` resuelto e `is_active = true`; si no, 403 `NOT_A_MEMBER`. El rol `root` es la excepción: pasa el guard de pertenencia y el de permisos en **cualquier** tenant (administra todo), y es el único usuario aceptado en el contexto admin, donde no hay tenant.
 - Las rutas `/player/*`, `/public/*`, `/media/*` y `/auth/*` son `@Public()`.
 
 ### 1.4 Formato de errores
@@ -64,7 +63,7 @@ Errores comunes a todas las rutas del backoffice (no se repiten en cada endpoint
 | --- | --- |
 | 400 | Falla de validación del body, la query o un parámetro de ruta que no es UUID. |
 | 401 | Falta el encabezado `Authorization`, el esquema no es `Bearer`, el token es inválido o venció. |
-| 403 | El usuario no tiene el permiso requerido; o `code: "NOT_A_MEMBER"` si no es miembro del tenant del Host (en el contexto admin, si no es `root`). |
+| 403 | El usuario no tiene el permiso requerido; o `code: "NOT_A_MEMBER"` si no es miembro del tenant resuelto (en el contexto admin, si no es `root`). |
 | 404 | `code: "TENANT_NOT_FOUND"` (ver 1.2). Un identificador que no existe **o es de otro tenant** también da 404 (RNF-012). |
 
 Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, `SCREEN_NOT_FOUND`, `CONTENT_NOT_FOUND`, `CONTENT_LIST_MISMATCH`, `DURATION_NOT_ALLOWED`, `EMPTY_UPDATE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_HAS_PRODUCTS`, `PRODUCT_LIMIT_REACHED`, `PRODUCTS_UNAVAILABLE`, `INVALID_STATUS_TRANSITION`, `MEDIA_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `VIDEO_TOO_LONG`, `MEDIA_UNREADABLE`, `ADMIN_ALREADY_EXISTS`, `USER_NOT_FOUND`, `INVALID_SLUG`, `SLUG_TAKEN`, `TENANT_SUSPENDED` (503, R2).
@@ -80,7 +79,7 @@ Códigos de error de R2 para el pedido por ubicación (RF-037): `OUT_OF_RANGE` (
 
 ### 1.6 Variables de entorno nuevas
 
-`BASE_DOMAIN`, `WEB_ORIGIN_TEMPLATE` (por ejemplo `https://{slug}.mostrador.io`; en desarrollo `http://{slug}.localhost:8081`), `UPLOADS_DIR`, `WHATSAPP_MAX_PART_CHARS` (1500), `PLAYER_POLL_SECONDS` (30). Ya existen `JWT_SECRET`, `JWT_EXPIRE_SECONDS` y `DB_*`.
+`WEB_ORIGIN_TEMPLATE` (por ejemplo `https://mostrador.io/{slug}`; en desarrollo `http://localhost:8081/{slug}`), `UPLOADS_DIR`, `WHATSAPP_MAX_PART_CHARS` (1500), `PLAYER_POLL_SECONDS` (30). Ya existen `JWT_SECRET`, `JWT_EXPIRE_SECONDS` y `DB_*`.
 
 ## 2. Autenticación existente (no se renombra)
 
@@ -109,7 +108,7 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 
 - Errores: 400 validación; 409 `El email {email} ya se encuentra registrado`; 403 `ADMIN_ALREADY_EXISTS` solo en el contexto admin.
 - Fuera del contexto admin el registro crea solo el usuario; no lo vincula a un tenant ni le da rol. El dueño de un tenant nuevo se registra así y luego el `root` lo vincula al crear el tenant (`POST /tenants`, sección 3.1).
-- **Primer administrador:** en el contexto admin (`admin.{BASE_DOMAIN}` o `X-Tenant-Slug: admin`) el primer registro, mientras ningún usuario tenga el rol `root`, crea el usuario y le asigna `root` en una transacción protegida con un candado de base de datos (`pg_advisory_xact_lock`), por lo que dos primeros registros simultáneos no pueden crear dos `root`. Si ya existe un `root`, el registro en el contexto admin se rechaza con **403** `ADMIN_ALREADY_EXISTS` y no se crea el usuario. No hace falta la semilla de desarrollo.
+- **Primer administrador:** en el contexto admin (`X-Tenant-Slug: admin`) el primer registro, mientras ningún usuario tenga el rol `root`, crea el usuario y le asigna `root` en una transacción protegida con un candado de base de datos (`pg_advisory_xact_lock`), por lo que dos primeros registros simultáneos no pueden crear dos `root`. Si ya existe un `root`, el registro en el contexto admin se rechaza con **403** `ADMIN_ALREADY_EXISTS` y no se crea el usuario. No hace falta la semilla de desarrollo.
 
 ### `POST /auth/login`
 
@@ -131,7 +130,7 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 { "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…" }
 ```
 
-- Payload del JWT (`JwtTokenService`): `{ "sub": "<user_id>", "email": "<email>", "iat": …, "exp": … }`. **No contiene tenant ni permisos**: el tenant sale del Host y los permisos se leen de la base en cada solicitud (`PermissionsGuard`). Expiración: `JWT_EXPIRE_SECONDS`.
+- Payload del JWT (`JwtTokenService`): `{ "sub": "<user_id>", "email": "<email>", "iat": …, "exp": … }`. **No contiene tenant ni permisos**: el tenant sale del encabezado `X-Tenant-Slug` y los permisos se leen de la base en cada solicitud (`PermissionsGuard`). Expiración: `JWT_EXPIRE_SECONDS`.
 - Errores: 400 validación; 401 `Las credenciales no son correctas` para usuario inexistente, inactivo o contraseña incorrecta (RF-005).
 - El cliente envía luego `Authorization: Bearer <access_token>` en todo el backoffice.
 
@@ -153,12 +152,12 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 }
 ```
 
-- `is_root` es `true` para el administrador de la plataforma. En el contexto admin la respuesta es `"tenant": null`, `"stores": []`, `permissions` con todos los códigos (los recibe `root`) e `is_root: true`. Un `root` que llama a `/me` en el Host de un tenant recibe ese tenant y sus locales.
+- `is_root` es `true` para el administrador de la plataforma. En el contexto admin la respuesta es `"tenant": null`, `"stores": []`, `permissions` con todos los códigos (los recibe `root`) e `is_root: true`. Un `root` que llama a `/me` con el `X-Tenant-Slug` de un tenant recibe ese tenant y sus locales.
 - Errores: solo los comunes (en el contexto admin, 403 `NOT_A_MEMBER` si el usuario no es `root`).
 
 ### 3.1 Administrador de la plataforma: tenants (`/tenants`)
 
-Solo en el contexto admin (`admin.{BASE_DOMAIN}` o `X-Tenant-Slug: admin`, sección 1.2) y solo para `root`. Cualquier otro usuario recibe 403.
+Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `root`. Cualquier otro usuario recibe 403.
 
 #### `GET /tenants`
 
@@ -181,9 +180,9 @@ Solo en el contexto admin (`admin.{BASE_DOMAIN}` o `X-Tenant-Slug: admin`, secci
 | Campo | Regla |
 | --- | --- |
 | `name` | texto 1 a 150 caracteres, obligatorio |
-| `slug` | 3 a 30 caracteres en minúscula, dígitos o guion, sin guion al inicio ni al final; no puede ser `www`, `api`, `app` ni `admin` |
+| `slug` | 3 a 30 caracteres en minúscula, dígitos o guion, sin guion al inicio ni al final; no puede ser `www`, `api`, `app`, `admin`, `screen`, `assets`, `inspector`, `manifest`, `public` ni `expo-dev-plugins` |
 | `store.name` | texto 1 a 150, obligatorio |
-| `store.slug` | mismo formato que el slug del tenant; no puede ser `screen`, `media` ni `api` |
+| `store.slug` | mismo formato que el slug del tenant; no puede ser `screen`, `media`, `api` ni `admin` |
 | `store.address` | texto hasta 255, opcional |
 | `owner_email` | email de un usuario **ya registrado** (`POST /auth/register`); el dueño debe registrarse primero |
 
@@ -192,8 +191,8 @@ Solo en el contexto admin (`admin.{BASE_DOMAIN}` o `X-Tenant-Slug: admin`, secci
 ```json
 {
   "tenant_id": "c1a2…", "name": "Local Tres", "slug": "local3", "is_active": true, "created_at": "2026-11-02T15:30:00.000Z",
-  "web_origin": "http://local3.localhost:8081",
-  "store": { "store_id": "9d3e…", "name": "Centro", "slug": "centro", "address": "Av. Siempre Viva 742", "phone": null, "whatsapp_number": null, "is_active": true, "created_at": "…", "self_order_url": "http://local3.localhost:8081/centro" }
+  "web_origin": "http://localhost:8081/local3",
+  "store": { "store_id": "9d3e…", "name": "Centro", "slug": "centro", "address": "Av. Siempre Viva 742", "phone": null, "whatsapp_number": null, "is_active": true, "created_at": "…", "self_order_url": "http://localhost:8081/local3/centro" }
 }
 ```
 
@@ -220,7 +219,7 @@ Esquema `Store`:
 ```json
 { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo", "address": "Av. Santa Fe 1234",
   "phone": "+541145550000", "whatsapp_number": "+5491112345678", "is_active": true,
-  "created_at": "2026-11-02T12:00:00.000Z", "self_order_url": "http://local1.localhost:8081/palermo" }
+  "created_at": "2026-11-02T12:00:00.000Z", "self_order_url": "http://localhost:8081/local1/palermo" }
 ```
 
 `self_order_url` es de solo lectura: URL del autopedido del local (origen del tenant + `/` + `slug` del local), la misma que va en los QR.
@@ -480,11 +479,11 @@ Esquema `Screen`:
 
 ```json
 { "screen_id": "d4e5…", "store_id": "9d3e…", "name": "Entrada",
-  "token": "q7Vx2n…43caracteres", "player_url": "https://local1.mostrador.io/screen/q7Vx2n…",
+  "token": "q7Vx2n…43caracteres", "player_url": "https://mostrador.io/local1/screen/q7Vx2n…",
   "is_active": true, "created_at": "…", "updated_at": "…" }
 ```
 
-`player_url` = `WEB_ORIGIN_TEMPLATE` con el slug del tenant + `/screen/` + `token`. El QR que muestra el reproductor lo calcula el backend (sección 10).
+`player_url` = `WEB_ORIGIN_TEMPLATE` con el slug del tenant + `/screen/` + `token` (con la plantilla de producción, `https://mostrador.io/{slug}`). El QR que muestra el reproductor lo calcula el backend (sección 10).
 
 ### `GET /screens?store_id=<uuid>`
 - Permiso: `screens:read`. RF-020. `store_id` obligatorio. Respuesta 200: arreglo de `Screen`. Errores: 404 `STORE_NOT_FOUND`.
@@ -629,10 +628,10 @@ Etiquetas para mostrar: generada, en preparación, lista, entregada, cancelada. 
 
 ## 10. Pantalla: reproductor (`/player/:token/playlist`)
 
-Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/screen/:token` de la web; esta es la API que consume.
+Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/{tenant}/screen/:token` de la web; esta es la API que consume.
 
 ### `GET /player/:token/playlist`
-- Auth: `@Public()`; el token en la ruta es la credencial. Tenant por Host. RF-021, RF-022, RF-023, RF-024, HU-14, HU-15.
+- Auth: `@Public()`; el token en la ruta es la credencial. Tenant por `X-Tenant-Slug`. RF-021, RF-022, RF-023, RF-024, HU-14, HU-15.
 - Encabezados de request: `If-None-Match: "<version>"` (opcional, el `ETag` recibido la vez anterior).
 - Respuesta **200** (con `ETag: "<version>"` y `Cache-Control: no-cache`):
 
@@ -641,7 +640,7 @@ Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/screen/:to
   "version": "a3f9c2d41b7e08f5",
   "poll_interval_seconds": 30,
   "store": { "name": "Palermo", "slug": "palermo" },
-  "qr_url": "https://local1.mostrador.io/palermo?src=d4e5…",
+  "qr_url": "https://mostrador.io/local1/palermo?src=d4e5…",
   "default": {
     "items": [
       { "media_id": "a1b2…", "type": "image", "url": "/media/c1a2…/content/55aa….jpg", "duration_seconds": 10 },
@@ -672,10 +671,10 @@ Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/screen/:to
 
 ### Vinculación con código (`/player/pairings`)
 
-El televisor abre `/screen` sin token, pide un código corto, lo muestra como `XXX-XXX` y espera. El dueño lo tipea en el backoffice (`POST /screens/:screenId/pair`) y el televisor recibe el token de su pantalla.
+El televisor abre `/{tenant}/screen` sin token, pide un código corto, lo muestra como `XXX-XXX` y espera. El dueño lo tipea en el backoffice (`POST /screens/:screenId/pair`) y el televisor recibe el token de su pantalla.
 
 ### `POST /player/pairings`
-- Auth: `@Public()`; tenant por Host o `X-Tenant-Slug`. Sin body.
+- Auth: `@Public()`; tenant por `X-Tenant-Slug`. Sin body.
 - Respuesta **201**: `{ "code": "ABCD23", "claim_secret": "q7Vx2n…43caracteres", "expires_at": "2026-11-15T12:10:00.000Z" }`.
 - `code`: 6 caracteres de `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (sin 0, O, 1, I), único en la plataforma. `claim_secret`: 32 bytes aleatorios en base64url; solo lo conoce el televisor. Vence a los **10 minutos**. Al crear uno se borran los vencidos del tenant.
 
@@ -687,7 +686,7 @@ El televisor abre `/screen` sin token, pide un código corto, lo muestra como `X
 
 ## 11. Cliente público (`/public`, `/media`)
 
-Audiencia: persona que escaneó el QR. Anónimo. Tenant por Host (`local1.mostrador.io`), local por el segmento de ruta.
+Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el sitio web lo envía con el primer segmento de la ruta), local por el segmento de ruta.
 
 ### `GET /public/stores/:storeSlug/catalog`
 - Auth: `@Public()`. RF-014, RF-025, RF-026, HU-09, HU-16, HU-17.
@@ -707,7 +706,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por Host (`local1.mostra
 }
 ```
 
-`tenant` es el comercio resuelto por Host; la web muestra "comercio · local" en el encabezado del menú. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `gluten_free` indica "Sin TACC"; el SKU no se expone públicamente. Catálogo vacío: `"categories": []`.
+`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `gluten_free` indica "Sin TACC"; el SKU no se expone públicamente. Catálogo vacío: `"categories": []`.
 - Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=60, stale-while-revalidate=300`; con `If-None-Match` igual responde 304 sin cuerpo. Un cambio del catálogo tarda hasta ~1 min en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
@@ -888,7 +887,7 @@ Solo nombres; se definirán en R2:
 - ~~Tenant suspendido (RF-035)~~: **hecho en R2** (sección 3.1: `POST /tenants/:id/suspend`, `POST /tenants/:id/reactivate`, 503 `TENANT_SUSPENDED`, panel del root en la app).
 - Métricas: `GET /metrics/orders`, `GET /metrics/screens`.
 - Control de abuso (límite de solicitudes) e idempotencia del alta de pedido.
-- Despliegue de producción (proxy, wildcard `*.mostrador.io`, copias de seguridad).
+- Despliegue de producción (proxy, un solo dominio con fallback SPA, copias de seguridad).
 
 ## 15. Diferencias entre este contrato y el código actual
 
@@ -897,10 +896,10 @@ Para que las tres pistas las resuelvan de forma explícita:
 | # | Hallazgo | Acción |
 | --- | --- | --- |
 | 1 | `LoginUseCase` distingue "El email … no se encuentra registrado" de "Las credenciales no son correctas"; RF-005 pide una respuesta uniforme. | Backend unifica ambos casos en 401 `Las credenciales no son correctas`. **Hecho (#21).** |
-| 2 | No existe contexto de tenant: ni middleware, ni columna `slug`, ni el JWT lleva tenant. | Backend agrega `TenantMiddleware` (Host o `X-Tenant-Slug`, sección 1.2), un guard de pertenencia a `users_tenants` y exige `tenant_id` en los repositorios. **Avance (#69):** `TenantMiddleware` hecho. **Avance (#21):** guard de pertenencia hecho (`NOT_A_MEMBER`). **Hecho (#73):** todos los repositorios con alcance de tenant (locales, categorías, productos, contenido, pantallas y órdenes) filtran por `tenant_id` en cada consulta, incluidos los `JOIN`. |
+| 2 | No existe contexto de tenant: ni middleware, ni columna `slug`, ni el JWT lleva tenant. | Backend agrega `TenantMiddleware` (`X-Tenant-Slug`, sección 1.2), un guard de pertenencia a `users_tenants` y exige `tenant_id` en los repositorios. **Avance (#69):** `TenantMiddleware` hecho. **Avance (#21):** guard de pertenencia hecho (`NOT_A_MEMBER`). **Hecho (#73):** todos los repositorios con alcance de tenant (locales, categorías, productos, contenido, pantallas y órdenes) filtran por `tenant_id` en cada consulta, incluidos los `JOIN`. |
 | 3 | ~~`TenantOrmEntity` mapea `name` como `varchar(320) unique`, mientras `database/scripts/001_schema.sql` define `VARCHAR(150)` sin UNIQUE.~~ | **Resuelto (#69):** `name` es `varchar(150)` sin UNIQUE y el ORM entity agrega `slug` y `last_order_number`. |
 | 4 | `PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant. | En R1 un usuario pertenece a un solo tenant, el resultado es el mismo. Con varios tenants (R2) los permisos deben salir de `users_tenants.role_id`. |
-| 5 | `main.ts` habilita CORS solo para `http://localhost:8081` (llegó desde `main`, PR #68) y no sirve archivos estáticos. | Backend habilita CORS para `*.localhost` y `*.mostrador.io` con los encabezados `Authorization`, `Content-Type`, `X-Tenant-Slug`, `If-None-Match` y expone `ETag`; sirve `/media` desde `UPLOADS_DIR`. **Hecho (#69, #73):** CORS y encabezados; `/media` se sirve desde `UPLOADS_DIR` con `Cache-Control: public, max-age=31536000, immutable` (sección 11). |
+| 5 | `main.ts` habilita CORS solo para `http://localhost:8081` (llegó desde `main`, PR #68) y no sirve archivos estáticos. | Backend habilita CORS para `http://localhost:8081`, `https://mostrador.io` y `CORS_ORIGINS` con los encabezados `Authorization`, `Content-Type`, `X-Tenant-Slug`, `If-None-Match` y expone `ETag`; sirve `/media` desde `UPLOADS_DIR`. **Hecho (#69, #73):** CORS y encabezados; `/media` se sirve desde `UPLOADS_DIR` con `Cache-Control: public, max-age=31536000, immutable` (sección 11). **Ruteo por ruta:** se quitaron los orígenes comodín `*.localhost` y `*.mostrador.io`. |
 | 6 | `TenantsModule` no tenía controlador. | **Hecho (#76):** ahora tiene `TenantsController` (`GET/POST /tenants`, `PATCH /tenants/:id`, solo `root`, sección 3.1). |
 | 7 | `POST /auth/register` es público y no vincula al usuario a ningún tenant. | Sin cambio fuera del contexto admin; se documenta para que nadie asuma que un usuario registrado ya puede usar el backoffice. **Hecho (#76):** en el contexto admin el primer registro es `root`. |
 | 8 | ~~El versionado SQL (`db:apply`, `database/scripts/001_schema.sql`) estaba solo en `feature/BU-018-db-versioning`.~~ | **Resuelto:** BU-018 integrada en `develop` (squash). El esquema vive en `001_schema.sql`. |

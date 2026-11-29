@@ -30,7 +30,7 @@ type Result = { key: string; catalog?: PublicCatalog; notFound?: boolean; suspen
 
 export default function CatalogScreen() {
   const router = useRouter();
-  const { storeSlug } = useLocalSearchParams<{ storeSlug: string }>();
+  const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
   const { addProduct, itemCount, totalCents, lines } = useCart();
   const columns = useWide() ? 3 : 1;
 
@@ -182,7 +182,7 @@ export default function CatalogScreen() {
           style={styles.cartButton}
           textStyle={styles.cartText}
           disabled={itemCount === 0}
-          onPress={() => router.push(`/${storeSlug}/cart`)}
+          onPress={() => router.push(`/${tenantSlug}/${storeSlug}/cart`)}
         />
       </StickyFooter>
 

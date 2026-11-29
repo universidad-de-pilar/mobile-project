@@ -48,7 +48,9 @@ describe('Tenants use cases', () => {
       expect(tenantRepository.createWithOwner).not.toHaveBeenCalled();
     });
 
-    it.each(['admin', 'www', 'api', 'app', 'Bad_Slug'])('400 INVALID_SLUG con el slug %s', async (slug) => {
+    it.each([
+      'admin', 'www', 'api', 'app', 'screen', 'assets', 'inspector', 'manifest', 'public', 'expo-dev-plugins', 'Bad_Slug',
+    ])('400 INVALID_SLUG con el slug %s', async (slug) => {
       userRepository.getByEmail.mockResolvedValue({ user_id: 'u1' });
 
       const error = await useCase().execute({ ...input, slug }).catch((e) => e);

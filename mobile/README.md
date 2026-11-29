@@ -104,7 +104,7 @@ La pantalla principal muestra el catálogo del comercio, desde donde el cliente 
 
 ### Demo local del autopedido
 
-Todo corre en la máquina local. La web resuelve el comercio por subdominio (`*.localhost` funciona en Chrome y Edge sin configurar nada).
+Todo corre en la máquina local. La web resuelve el comercio por la ruta: `/{tenant}/{local}`.
 
 1. Base de datos: PostgreSQL local con una base vacía, y `backend/.env` apuntando a ella (ver `backend/.env.example`).
 2. Esquema y datos de la demo, desde `backend`:
@@ -118,7 +118,7 @@ Todo corre en la máquina local. La web resuelve el comercio por subdominio (`*.
    El seed es idempotente. Crea `local1/palermo` (con WhatsApp ficticio) y `local2/centro` (sin número).
 3. Backend, desde `backend`: `npm run start:dev` (puerto 3000).
 4. Web, desde `mobile`: copiar `.env.example` a `.env` (opcional en web) y ejecutar `npx expo start --web --port 8081`.
-5. Abrir `http://local1.localhost:8081/palermo`. Para el comercio sin número: `http://local2.localhost:8081/centro`.
+5. Abrir `http://localhost:8081/local1/palermo`. Para el comercio sin número: `http://localhost:8081/local2/centro`.
 
 ### Código compartido y builds en CI (RNF-018)
 

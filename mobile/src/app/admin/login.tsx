@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
@@ -10,7 +10,7 @@ import { useSession } from '@/context/SessionContext';
 import { login } from '@/lib/api';
 import { loginErrorMessage, validateLogin } from '@/lib/login-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
-import { resolveTenantSlug } from '@/lib/tenant';
+import { adminHref, resolveTenantSlug } from '@/lib/tenant';
 
 export default function LoginScreen() {
   const { status, signIn } = useSession();
@@ -22,9 +22,9 @@ export default function LoginScreen() {
   const lock = useRef(createSubmitLock()).current;
 
   if (status === 'loading') return null;
-  if (status === 'in') return <Redirect href="/admin/catalogo" />;
+  if (status === 'in') return <Redirect href={adminHref('/catalogo')} />;
 
-  const host = Platform.OS === 'web' ? window.location.hostname : (resolveTenantSlug() ?? '');
+  const tenant = resolveTenantSlug() ?? '';
 
   async function submit() {
     const errors = validateLogin(email, password);
@@ -81,7 +81,7 @@ export default function LoginScreen() {
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           <Button title="Ingresar" size="compact" onPress={submit} loading={sending} fullWidth style={styles.submit} />
         </View>
-        {host ? <Text style={styles.host}>{host}</Text> : null}
+        {tenant ? <Text style={styles.host}>{tenant}</Text> : null}
       </View>
     </ScrollView>
   );

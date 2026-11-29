@@ -12,10 +12,10 @@ Los medios (imágenes de productos y videos de pantallas) se guardan en Cloudina
 | `DB_CA_CERT` | CA del cluster (`${db.CA_CERT}`); activa TLS verificado, ver sección 2 |
 | `JWT_SECRET` | Secreto largo, tipo `SECRET` |
 | `JWT_EXPIRE_SECONDS` | `600` |
-| `BASE_DOMAIN`, `WEB_ORIGIN_TEMPLATE` | `mostrador.io` y `https://{slug}.mostrador.io` |
+| `WEB_ORIGIN_TEMPLATE` | `https://mostrador.io/{slug}` |
 | `CLOUDINARY_URL` | `cloudinary://<api_key>:<api_secret>@<cloud_name>`, tipo `SECRET`; si falta, el backend guarda en disco local |
 
-`PORT` no se define: el backend usa 3000, igual que `http_port`. Opcionales: `LOG_MODE=json`, `DB_LOGGING=true`.
+`PORT` no se define: el backend usa 3000, igual que `http_port`. Opcionales: `LOG_MODE=json`, `DB_LOGGING=true`, `CORS_ORIGINS` (orígenes extra separados por comas; por defecto se permite `http://localhost:8081` y `https://mostrador.io`).
 
 Los nombres de las variables enlazables (`${db.HOSTNAME}`, `${db.PORT}`, `${db.USERNAME}`, `${db.PASSWORD}`, `${db.DATABASE}`, `${db.CA_CERT}`) y los campos del spec conviene validarlos contra la documentación vigente de App Platform al crear la app.
 
@@ -51,7 +51,7 @@ El despliegue no aplica scripts; se corre a mano antes de desplegar una versión
 
 ## Brechas conocidas
 
-- **Subdominios por tenant (verificar).** El backend resuelve el tenant por `{slug}.BASE_DOMAIN`. No se verificó que App Platform admita dominios wildcard (`*.mostrador.io`) ni cómo se emite su certificado; hay que confirmarlo en la documentación de DigitalOcean antes de depender de esto. Mientras tanto se puede probar con el header `X-Tenant-Slug` sobre el dominio `*.ondigitalocean.app` de la app. El CORS de `main.ts` ya acepta `https://*.mostrador.io`.
+- **Front y API en orígenes distintos.** La web (autopedido, reproductor y backoffice) se sirve en `https://mostrador.io` con fallback SPA: el servidor estático responde `index.html` a cualquier ruta que no sea un archivo, y el ruteo por ruta (`/local1/palermo`, `/local1/admin`, `/local1/screen/:token`, `/admin`) ocurre en el cliente. El API vive en su propio origen (`https://api.mostrador.io`) y el cliente le envía siempre `X-Tenant-Slug`; no hace falta wildcard ni certificado comodín, solo el certificado del dominio `mostrador.io` (y el del origen del API). El CORS de `main.ts` permite `http://localhost:8081` y `https://mostrador.io`, más lo que se agregue en `CORS_ORIGINS`.
 - **Límites de Cloudinary.** La app limita imágenes a 5 MB y videos a 50 MB; los topes del plan gratuito de Cloudinary (imagen 10 MB, video 100 MB, según la documentación conocida al escribir esto) están por encima, pero hay que confirmarlos en el plan contratado, junto con el almacenamiento y el ancho de banda.
 - **Health check.** No hay ruta pública sin tenant, por lo que el servicio usa el check TCP por defecto.
 - **App móvil (Expo)** y web de autopedido: no se despliegan con este flujo.

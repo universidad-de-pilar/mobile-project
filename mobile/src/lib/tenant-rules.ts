@@ -1,8 +1,7 @@
 import { ApiError } from '@/lib/api';
+import { RESERVED_TENANT_SLUGS, TENANT_SLUG_PATTERN } from '@/lib/tenant';
 
-// Mirrors the backend slug format and reserved list (database/scripts/001_schema.sql).
-const SLUG = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
-const RESERVED = ['www', 'api', 'app', 'admin'];
+// Misma regla de slug que la ruta: si la URL no puede resolverlo, tampoco se crea.
 
 export type NewTenantForm = { name: string; slug: string; ownerEmail: string; storeName: string; storeSlug: string };
 export type NewTenantInput = { name: string; slug: string; owner_email: string; store: { name: string; slug: string } };
@@ -12,7 +11,7 @@ export const isTenantSuspended = (error: unknown) =>
   error instanceof ApiError && error.status === 503 && error.code === 'TENANT_SUSPENDED';
 
 const slugError = (slug: string) =>
-  !SLUG.test(slug) || RESERVED.includes(slug)
+  !TENANT_SLUG_PATTERN.test(slug) || RESERVED_TENANT_SLUGS.includes(slug)
     ? 'Usá de 3 a 30 letras minúsculas, números o guiones (sin guion al inicio ni al final).'
     : undefined;
 

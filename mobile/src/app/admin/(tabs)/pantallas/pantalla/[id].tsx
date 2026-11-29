@@ -218,7 +218,7 @@ export default function ScreenDetail() {
             <>
               {canEdit ? (
                 <View style={styles.pair}>
-                  <Text style={styles.hint}>Abrí /screen en el televisor e ingresá el código que muestra.</Text>
+                  <Text style={styles.hint}>Abrí el enlace del televisor e ingresá el código que muestra.</Text>
                   <View style={styles.pairRow}>
                     <TextField
                       label="Código del televisor"

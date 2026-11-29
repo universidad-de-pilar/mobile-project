@@ -19,6 +19,7 @@ import { useSession } from '@/context/SessionContext';
 import { createCategory, listCategories, listProducts, updateProduct, type Category, type Product } from '@/lib/admin-api';
 import { categoryErrorMessage, filterAdminProducts, productErrorMessage } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 
 type Result = { key: string; data?: { categories: Category[]; products: Product[] } };
 
@@ -151,7 +152,7 @@ export default function CatalogTab() {
             category={activeId ? undefined : categoryName.get(p.category_id)}
             layout={compact ? 'table' : 'card'}
             showSku={compact && wide}
-            onPress={canEdit ? () => router.push(`/admin/catalogo/${p.product_id}`) : undefined}
+            onPress={canEdit ? () => router.push(adminHref(`/catalogo/${p.product_id}`)) : undefined}
             onToggleAvailable={canEdit ? (value) => toggleAvailable(p, value) : undefined}
             saving={savingIds.includes(p.product_id)}
             error={rowError?.id === p.product_id ? rowError.message : null}
@@ -184,7 +185,7 @@ export default function CatalogTab() {
               <Button title="Nueva categoría" variant="secondary" size="compact" onPress={() => setAdding((v) => !v)} />
             ) : null}
             {can('products:create') ? (
-              <Button title="Nuevo producto" size="compact" onPress={() => router.push('/admin/catalogo/nuevo')} />
+              <Button title="Nuevo producto" size="compact" onPress={() => router.push(adminHref('/catalogo/nuevo'))} />
             ) : null}
           </PageHeader>
         ) : null}

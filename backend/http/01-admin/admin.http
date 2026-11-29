@@ -8,7 +8,7 @@
 @ownerToken = {{ownerLogin.response.body.$.access_token}}
 
 # Flujo sin semilla: requiere solo `db:apply`. Ejecutar en orden.
-# El contexto admin se elige con el encabezado X-Tenant-Slug: admin (o el Host admin.localhost).
+# El contexto admin se elige con el encabezado X-Tenant-Slug: admin.
 
 ### 1. Primer registro en admin: queda como root (201). Si ya hay root: 403 ADMIN_ALREADY_EXISTS
 POST {{baseUrl}}/auth/register

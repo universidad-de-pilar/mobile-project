@@ -15,17 +15,18 @@ import { useSession } from '@/context/SessionContext';
 import { createEmployee, listEmployees, setEmployeeStores, updateEmployee, type Employee } from '@/lib/admin-api';
 import { employeeErrorMessage, nameError, toggleStore, validateEmployee, type EmployeeForm } from '@/lib/employee-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 
 const EMPTY: EmployeeForm = { email: '', firstName: '', lastName: '', password: '', storeIds: [] };
 
 type Loaded = { employee?: Employee; failed?: boolean };
 
-/** Compartido por `/admin/equipo/nuevo` (sin id) y `/admin/equipo/[id]`. */
+/** Compartido por `/{tenant}/admin/equipo/nuevo` (sin id) y `/{tenant}/admin/equipo/[id]`. */
 export function EmployeeEditor({ id }: { id?: string }) {
   const { me } = useSession();
   const router = useRouter();
   // Al entrar por URL directa (web) no hay historial: vuelve al equipo.
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/admin/equipo'));
+  const back = () => (router.canGoBack() ? router.back() : router.replace(adminHref('/equipo')));
   const allowed = me?.permissions.includes(id ? 'employees:update' : 'employees:create');
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(id ? null : {});

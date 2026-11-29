@@ -42,12 +42,26 @@ describe('validateNewTenant', () => {
     expect(Object.keys(errors ?? {}).sort()).toEqual(['name', 'ownerEmail', 'slug', 'storeName', 'storeSlug']);
   });
 
-  it.each(['ab', 'Acme', '-acme', 'acme-', 'a_b', 'a'.repeat(31), 'admin', 'www', 'api', 'app'])(
-    'rejects the slug %s',
-    (slug) => {
-      expect(validateNewTenant({ ...valid, slug }).errors?.slug).toBeDefined();
-    },
-  );
+  it.each([
+    'ab',
+    'Acme',
+    '-acme',
+    'acme-',
+    'a_b',
+    'a'.repeat(31),
+    'admin',
+    'www',
+    'api',
+    'app',
+    'screen',
+    'assets',
+    'inspector',
+    'manifest',
+    'public',
+    'expo-dev-plugins',
+  ])('rejects the slug %s', (slug) => {
+    expect(validateNewTenant({ ...valid, slug }).errors?.slug).toBeDefined();
+  });
 
   it('rejects an invalid email and a name over 150 characters', () => {
     expect(validateNewTenant({ ...valid, ownerEmail: 'nope' }).errors?.ownerEmail).toBeDefined();

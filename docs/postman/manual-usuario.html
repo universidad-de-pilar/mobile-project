@@ -112,7 +112,7 @@ psql -h localhost -U postgres -d &lt;base&gt; -f ../database/seeds/dev_local1.sq
   "access_token": "eyJ..."
 }</code></pre>
 <h2>6. Encabezado multi-tenant</h2>
-<p>Cada comercio es un <em>tenant</em> identificado por un slug. En producción el slug sale del subdominio (<code>local1.mostrador.io</code>); en desarrollo local las solicitudes van a <code>localhost</code> y el slug se indica con el encabezado <strong>X-Tenant-Slug</strong>:</p>
+<p>Cada comercio es un <em>tenant</em> identificado por un slug. En producción el slug va en la ruta de la web (<code>mostrador.io/local1/...</code>); la API no mira el Host y recibe siempre el tenant en el encabezado <strong>X-Tenant-Slug</strong>:</p>
 <ul>
 <li><code>X-Tenant-Slug: {{tenantSlug}}</code> en las rutas de un tenant (<code>/me</code>, <code>/stores</code>, <code>/products</code>, <code>/public/...</code>, <code>/player/...</code>, etc.).</li>
 <li><code>X-Tenant-Slug: admin</code> para el contexto de administración de la plataforma: allí solo responden <code>/auth/*</code>, <code>/me</code> y <code>/tenants</code>.</li>
@@ -181,7 +181,7 @@ Authorization: Bearer eyJ...
   "slug": "local3-44495731",
   "is_active": true,
   "created_at": "2026-11-02T18:35:02.833Z",
-  "web_origin": "http://local3-44495731.localhost:8081",
+  "web_origin": "http://localhost:8081/local3-44495731",
   "store": {
     "store_id": "29f0e47e-3d25-41ed-b070-892551b1f342",
     "name": "Centro",
@@ -191,7 +191,7 @@ Authorization: Bearer eyJ...
     "whatsapp_number": null,
     "is_active": true,
     "created_at": "2026-11-02T18:35:02.833Z",
-    "self_order_url": "http://local3-44495731.localhost:8081/centro"
+    "self_order_url": "http://localhost:8081/local3-44495731/centro"
   }
 }</code></pre>
 <p>En una base donde el administrador ya existe, el primer registro responde 409 (el email ya está registrado). Es el resultado esperado de la colección en ejecuciones repetidas.</p>
@@ -302,7 +302,7 @@ Authorization: Bearer eyJ...
   "whatsapp_number": "+5491112345678",
   "is_active": true,
   "created_at": "2026-11-02T18:35:02.833Z",
-  "self_order_url": "http://local3-44495731.localhost:8081/centro"
+  "self_order_url": "http://localhost:8081/local3-44495731/centro"
 }</code></pre>
 <p>El número de WhatsApp debe tener formato internacional (+ y de 8 a 15 dígitos).</p>
 <h3>8.5 05 Categories</h3>
@@ -616,7 +616,7 @@ Authorization: Bearer eyJ...
   "is_active": true,
   "created_at": "2026-11-02T18:36:21.160Z",
   "updated_at": "2026-11-02T18:36:21.160Z",
-  "player_url": "http://local3-44495731.localhost:8081/screen/n3Jv..."
+  "player_url": "http://localhost:8081/local3-44495731/screen/n3Jv..."
 }</code></pre>
 <p>El token de la pantalla se muestra abreviado. Quien conozca el token puede ver la playlist, por lo que debe tratarse como una credencial.</p>
 <h3>8.12 12 Player</h3>
@@ -645,7 +645,7 @@ ETag: "c36c5d86ecc6fdb2"
     "name": "Centro",
     "slug": "centro"
   },
-  "qr_url": "http://local3-44495731.localhost:8081/centro?src=5332d458-f247-427e-b66f-7517...",
+  "qr_url": "http://localhost:8081/local3-44495731/centro?src=5332d458-f247-427e-b66f-7517...",
   "items": []
 }</code></pre>
 <p>La respuesta de la playlist trae el ETag; al reenviarlo en If-None-Match el backend responde 304 sin cuerpo. En este tenant no hay contenido visible, por eso items está vacío.</p>

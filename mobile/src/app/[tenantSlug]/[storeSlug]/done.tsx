@@ -13,12 +13,12 @@ import { loadLastOrder } from '@/lib/last-order';
 import { whatsappCopy } from '@/lib/order-rules';
 
 export default function DoneScreen() {
-  const { storeSlug } = useLocalSearchParams<{ storeSlug: string }>();
+  const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
   const [order] = useState(() => loadLastOrder(storeSlug));
   const [opened, setOpened] = useState<number[]>([]);
   const [failed, setFailed] = useState(false);
 
-  if (!order) return <Redirect href={`/${storeSlug}`} />;
+  if (!order) return <Redirect href={`/${tenantSlug}/${storeSlug}`} />;
   const { message, labels } = whatsappCopy(order.whatsapp_parts);
 
   // Called straight from the press handler so web popup blockers allow it.

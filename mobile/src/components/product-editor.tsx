@@ -36,15 +36,16 @@ import {
   type ProductErrors,
 } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 
 type Loaded = { key: string; categories?: Category[]; product?: Product };
 
-/** Shared by `/admin/catalogo/nuevo` (no id) and `/admin/catalogo/[id]`. */
+/** Shared by `/{tenant}/admin/catalogo/nuevo` (no id) and `/{tenant}/admin/catalogo/[id]`. */
 export function ProductEditor({ id }: { id?: string }) {
   const { store, me } = useSession();
   const router = useRouter();
   // Al entrar por URL directa (web) no hay historial: vuelve al catálogo.
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/admin/catalogo'));
+  const back = () => (router.canGoBack() ? router.back() : router.replace(adminHref('/catalogo')));
   const allowed = me?.permissions.includes(id ? 'products:update' : 'products:create');
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -166,7 +167,7 @@ function Form({ storeId, categories, product, onCancel }: FormProps) {
         return fail(`El producto se guardó, pero la imagen no: ${uploadErrorMessage(e)} Tocá Guardar para reintentar.`);
       }
     }
-    router.replace('/admin/catalogo');
+    router.replace(adminHref('/catalogo'));
   }
 
   const preview = image?.uri ?? product?.image_url;

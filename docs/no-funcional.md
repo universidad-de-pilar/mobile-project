@@ -43,7 +43,7 @@ Los identificadores RNF-xxx coinciden con `docs/requerimientos.xlsx`. Se agrupan
 | ID | Descripción | Meta medible | Verificación | Prioridad |
 | --- | --- | --- | --- | --- |
 | RNF-012 | Aislamiento entre tenants | 0 accesos entre tenants; todo endpoint con datos de otro tenant responde 403/404 | Batería de pruebas de autorización (Jest e2e) | Alta |
-| RNF-013 | HTTPS con certificado wildcard | Certificado *.mostrador.io vigente; TLS 1.2+; 100% HTTP redirigido a HTTPS | SSL Labs (≥ A) y revisión de redirecciones | Alta |
+| RNF-013 | HTTPS con certificado de dominio único | Certificado de `mostrador.io` vigente; TLS 1.2+; 100% HTTP redirigido a HTTPS | SSL Labs (≥ A) y revisión de redirecciones | Alta |
 | RNF-014 | Contraseñas con hash bcrypt | 100% de las contraseñas con bcrypt de costo ≥ 10; 0 en logs | Revisión de código y prueba unitaria | Alta |
 | RNF-015 | Secretos fuera del repositorio | 0 secretos detectados en el repositorio e historial | gitleaks en CI | Alta |
 

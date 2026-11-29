@@ -14,7 +14,7 @@ export function Message({ text }: { text: string }) {
   );
 }
 
-/** `onInvalid` lets `/screen` go back to pairing when the token stops working. */
+/** `onInvalid` lets `/{tenant}/screen` go back to pairing when the token stops working. */
 export function WebPlayer({ token, onInvalid }: { token: string; onInvalid?: () => void }) {
   const { status, state, qrUrl, next } = usePlayer(token);
   useFullscreenOnGesture();

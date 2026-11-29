@@ -25,8 +25,7 @@ async function bootstrap() {
   app.enableCors({
     origin: [
       'http://localhost:8081',
-      /^https?:\/\/[a-z0-9-]+\.localhost(:\d+)?$/,
-      /^https:\/\/[a-z0-9-]+\.mostrador\.io$/,
+      'https://mostrador.io',
       // Orígenes extra por entorno (p. ej. el sitio web desplegado), separados por comas
       ...(process.env.CORS_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean) ?? []),
     ],

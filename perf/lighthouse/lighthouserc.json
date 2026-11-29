@@ -1,7 +1,7 @@
 {
   "ci": {
     "collect": {
-      "url": ["http://localhost:8081/palermo"],
+      "url": ["http://localhost:8081/local1/palermo"],
       "numberOfRuns": 5,
       "settings": {
         "formFactor": "mobile",
