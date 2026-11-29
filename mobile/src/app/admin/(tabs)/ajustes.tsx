@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
 import { MenuQr } from '@/components/admin/menu-qr';
 import { Button } from '@/components/ui/mostrador/button';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
+import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { useWide } from '@/components/ui/mostrador/use-wide';
+import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { getStore, updateStore, type Store } from '@/lib/admin-api';
 import { formatWhatsapp, parseWhatsapp, storeErrorMessage } from '@/lib/store-rules';
@@ -18,6 +19,7 @@ type Loaded = { key: string; store?: Store };
 export default function SettingsTab() {
   const { store: session, me, signOut, refresh } = useSession();
   const canEdit = Boolean(me?.permissions.includes('stores:update'));
+  const wide = useWide();
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [name, setName] = useState('');
@@ -77,10 +79,10 @@ export default function SettingsTab() {
   const ready = loaded?.key === key ? loaded : null;
   let body;
   if (!ready) {
-    body = <FeedbackState type="loading" title="Cargando ajustes..." message="Un momento." />;
+    body = <AdminState type="loading" title="Cargando ajustes..." message="Un momento." />;
   } else if (!ready.store) {
     body = (
-      <FeedbackState
+      <AdminState
         type="error"
         title="No pudimos cargar los ajustes"
         message="Revisá la conexión e intentá nuevamente."
@@ -91,25 +93,32 @@ export default function SettingsTab() {
   } else {
     body = (
       <>
-        <TextField label="Nombre del local" value={name} onChangeText={setName} editable={canEdit && !sending} error={nameError ?? undefined} maxLength={150} />
-        <View style={styles.field}>
-          <TextField
-            label="WhatsApp del local"
-            value={whatsapp}
-            onChangeText={setWhatsapp}
-            editable={canEdit && !sending}
-            error={whatsappError ?? undefined}
-            keyboardType="phone-pad"
-            placeholder="+54 9 11 5555-0142"
-          />
-          <Text style={styles.helper}>Si lo dejás vacío, las órdenes se registran igual y las ves en Órdenes.</Text>
-        </View>
-        <View style={styles.urlBox}>
-          <Text style={styles.urlLabel}>URL de autopedido (va en el QR)</Text>
-          <Text selectable style={styles.url}>{url}</Text>
-        </View>
-        <MenuQr url={url} />
-        {canEdit ? null : <Text style={styles.helper}>Tu usuario puede ver estos datos pero no editarlos.</Text>}
+        <FormSection
+          wide={wide}
+          title="Datos del local"
+          description={canEdit ? 'Nombre visible en el menú y número que recibe los pedidos.' : 'Tu usuario puede ver estos datos pero no editarlos.'}
+        >
+          <TextField label="Nombre del local" value={name} onChangeText={setName} editable={canEdit && !sending} error={nameError ?? undefined} maxLength={150} />
+          <View style={styles.field}>
+            <TextField
+              label="WhatsApp del local"
+              value={whatsapp}
+              onChangeText={setWhatsapp}
+              editable={canEdit && !sending}
+              error={whatsappError ?? undefined}
+              keyboardType="phone-pad"
+              placeholder="+54 9 11 5555-0142"
+            />
+            <Text style={styles.helper}>Si lo dejás vacío, las órdenes se registran igual y las ves en Órdenes.</Text>
+          </View>
+        </FormSection>
+        <FormSection wide={wide} title="Menú digital" description="Dirección de autopedido del local. Es la que va dentro del QR.">
+          <View style={styles.field}>
+            <Text style={styles.label}>URL de autopedido</Text>
+            <Text selectable style={styles.url}>{url}</Text>
+          </View>
+          <MenuQr url={url} />
+        </FormSection>
       </>
     );
   }
@@ -117,16 +126,19 @@ export default function SettingsTab() {
   return (
     <View style={styles.screen}>
       <TopBar title="Ajustes" store={session?.name} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
         {body}
-        <Button title="Cerrar sesión" variant="ghostDanger" onPress={() => void signOut()} fullWidth style={styles.logout} />
+        {/* En pantalla ancha la sesión se cierra desde el menú lateral. */}
+        {wide ? null : (
+          <FormSection wide={false} title="Sesión" description={me?.user.email}>
+            <Button title="Cerrar sesión" variant="secondary" size="compact" onPress={() => void signOut()} style={styles.logout} />
+          </FormSection>
+        )}
       </ScrollView>
       {ready?.store && canEdit ? (
-        <StickyFooter safeArea={false}>
-          {formError ? <Text accessibilityRole="alert" style={styles.error}>{formError}</Text> : null}
-          {saved ? <Text accessibilityRole="alert" style={styles.success}>Cambios guardados.</Text> : null}
-          <Button title="Guardar" onPress={() => void save()} loading={sending} fullWidth />
-        </StickyFooter>
+        <SaveBar message={formError ?? (saved ? 'Cambios guardados.' : null)} tone={formError ? 'error' : 'success'}>
+          <Button title="Guardar cambios" size="compact" onPress={() => void save()} loading={sending} />
+        </SaveBar>
       ) : null}
     </View>
   );
@@ -134,13 +146,19 @@ export default function SettingsTab() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md, width: '100%', maxWidth: 560 },
-  logout: { marginTop: Spacing.xxl },
-  field: { gap: Spacing.sm },
+  logout: { alignSelf: 'flex-start' },
+  field: { gap: 6 },
+  label: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption },
   helper: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
-  urlBox: { gap: Spacing.xs, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: Colors.primarySoft },
-  urlLabel: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
-  url: { color: Colors.primary, fontFamily: Fonts.bold, fontSize: Typography.body },
-  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
-  success: { color: Colors.success, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  url: {
+    color: Colors.ink,
+    fontFamily: Fonts.medium,
+    fontSize: Typography.body,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.subtle,
+  },
 });

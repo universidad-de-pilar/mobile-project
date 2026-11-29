@@ -44,22 +44,27 @@ export function MenuQr({ url }: { url: string }) {
 
   return (
     <View style={styles.box}>
-      <Text style={styles.title}>QR del menú digital</Text>
-      {svg ? <Image source={{ uri: svg }} accessibilityLabel={`Código QR hacia ${url}`} style={styles.qr} /> : <View style={styles.qr} />}
-      <Text style={styles.helper}>Imprimilo para mesas, mostrador o vidriera. El PNG sirve para redes y el SVG para imprenta.</Text>
-      <View style={styles.actions}>
-        <Button title="Descargar PNG" variant="secondary" size="sm" onPress={() => void downloadPng()} disabled={!svg} style={styles.action} />
-        <Button title="Descargar SVG" variant="secondary" size="sm" onPress={() => svg && download(svg, fileName(url, 'svg'))} disabled={!svg} style={styles.action} />
+      <View style={styles.qrFrame}>
+        {svg ? <Image source={{ uri: svg }} accessibilityLabel={`Código QR hacia ${url}`} style={styles.qr} /> : <View style={styles.qr} />}
+      </View>
+      <View style={styles.side}>
+        <Text style={styles.title}>QR del menú digital</Text>
+        <Text style={styles.helper}>Imprimilo para mesas, mostrador o vidriera. El PNG sirve para redes y el SVG para imprenta.</Text>
+        <View style={styles.actions}>
+          <Button title="Descargar PNG" variant="secondary" size="compact" onPress={() => void downloadPng()} disabled={!svg} />
+          <Button title="Descargar SVG" variant="secondary" size="compact" onPress={() => svg && download(svg, fileName(url, 'svg'))} disabled={!svg} />
+        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  box: { gap: Spacing.md, padding: Spacing.lg, borderRadius: Radius.lg, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
-  title: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.regular },
-  qr: { alignSelf: 'center', width: 200, height: 200 },
-  helper: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
-  actions: { flexDirection: 'row', gap: Spacing.sm },
-  action: { flex: 1 },
+  box: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.lg },
+  qrFrame: { padding: Spacing.xs, borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, backgroundColor: Colors.surface },
+  qr: { width: 152, height: 152 },
+  side: { flex: 1, minWidth: 220, gap: Spacing.sm },
+  title: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  helper: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption, lineHeight: 18 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.xs },
 });
