@@ -1042,13 +1042,14 @@ Manual (`npm run db:apply` from `backend/`; seed run by hand):
 
 Automated (`backend/test/tenants`):
 - `tenant-slug.spec.ts`: `isValidSlug` accepts 3 to 30 chars in lowercase, digits and hyphen; rejects 2 and 31 chars, uppercase, `_`, leading or trailing hyphen, and the reserved slugs `www`, `api`, `app`, `admin`, `screen`, `assets`, `inspector`, `manifest`, `public`, `expo-dev-plugins` (TC-004, TC-010).
-- `tenant.middleware.spec.ts` (mocked repository): resolves the tenant from `X-Tenant-Slug` and sets `req.tenant` (TC-008); a Host such as `local1.localhost` without the header no longer resolves a tenant; 404 `TENANT_NOT_FOUND` without a lookup for a missing, invalid or reserved slug other than `admin` (TC-010; `admin` is the platform context, see #76); 404 for an unknown or inactive tenant (TC-009).
+- `tenant.middleware.spec.ts` (mocked repository): resolves the tenant from `X-Tenant-Slug` and sets `req.tenant` (TC-008); a Host such as `local1.localhost` without the header no longer resolves a tenant; 404 `TENANT_NOT_FOUND` without a lookup for a missing, invalid or reserved slug other than `admin` (TC-010; `admin` is the platform context, see #76); 404 for an unknown tenant and 503 `TENANT_SUSPENDED` for a suspended one (TC-009, TC-005); un comercio suspendido da 503 también en `/auth/login` y `/auth/register`, y el contexto `admin` no se ve afectado; `/me/tenants` (con y sin query) pasa sin encabezado y sin consultar la base, mientras `/me` sin encabezado da 404.
+- `auth/list-my-tenants.use-case.spec.ts`: una fila por comercio con `{ tenant_id, name, slug, role, is_active, tenant_active }`, `is_root` según el rol global y `tenants: []` como respuesta válida.
 
 Manual (backend running with the dev seed):
 - `curl -H "X-Tenant-Slug: local1" http://127.0.0.1:3000/products`: reaches the handler.
 - `curl -H "X-Tenant-Slug: nope" http://127.0.0.1:3000/products`: 404 with `code: "TENANT_NOT_FOUND"` in the default Nest error format.
 - `curl -H "Host: local1.localhost:3000" http://127.0.0.1:3000/products` without the header: 404; the Host is not read.
-- Tenant with `is_active = false`: 404 `TENANT_NOT_FOUND`.
+- Tenant with `is_active = false`: 503 `TENANT_SUSPENDED`.
 - `POST /auth/login` without a tenant: not gated (the middleware lets `/auth/*` through when no tenant resolves).
 - CORS preflight (`OPTIONS` with `Origin: http://localhost:8081` and `https://mostrador.io`): allowed, with `X-Tenant-Slug` in the allowed headers; `Origin: http://local1.localhost:8081` and `Origin: https://evil.com` get no `Access-Control-Allow-Origin`; `ETag` is exposed.
 - Non-functional: with the unique index `uq_tenants_slug` the lookup is one indexed query per request; load case TC-130 (k6) stays pending until the stores endpoints exist.
@@ -1081,7 +1082,7 @@ Manual (backend corriendo, base con `db:apply` sin la semilla de desarrollo; arc
 - Login del `root` y `GET /me` con `X-Tenant-Slug: admin`: `tenant: null`, `stores: []`, `permissions` con los tres `tenants:*`, `is_root: true`. Con `X-Tenant-Slug: <tenant>`: devuelve ese tenant y sus locales, `is_root: true`.
 - `GET /stores`, `GET /orders` y `GET /public/stores/x/catalog` con `X-Tenant-Slug: admin`: 404 `TENANT_NOT_FOUND`.
 - Registrar al dueno (`POST /auth/register` sin `admin`), luego `POST /tenants` con `owner_email`: 201 con tenant, local y URLs; el dueno hace login y `GET /me` con el slug nuevo devuelve el tenant y su local, sin la semilla. `owner_email` no registrado: 404 `USER_NOT_FOUND`. Slug repetido: 409 `SLUG_TAKEN`. Slug `admin`: 400 `INVALID_SLUG`; slug de local `screen`: 400 `INVALID_SLUG` (restriccion de la base) y no queda ningun tenant creado (transaccion).
-- `GET /tenants` lista los tenants con `created_at`; `PATCH /tenants/:id` con `{ "is_active": false }` hace que el `X-Tenant-Slug` del tenant responda 404 `TENANT_NOT_FOUND`; con `{}` da 400 `EMPTY_UPDATE`; `slug` en el body se descarta.
+- `GET /tenants` lista los tenants con `created_at`; `PATCH /tenants/:id` con `{ "is_active": false }` hace que el `X-Tenant-Slug` del tenant responda 503 `TENANT_SUSPENDED`; con `{}` da 400 `EMPTY_UPDATE`; `slug` en el body se descarta.
 - Con el token del dueno: `GET /tenants` y `POST /tenants` en `admin` dan 403 `NOT_A_MEMBER`; en su propio tenant dan 403 por permiso (TC-007).
 - `root` con `X-Tenant-Slug: <tenant>`: `GET /stores` y las rutas con permisos responden sin ser miembro.
 - Concurrencia: dos `POST /auth/register` simultaneos en `admin` con emails distintos y sin `root`: un solo 201 y un 403; `select count(*)` de usuarios con rol `root` es 1 (candado `pg_advisory_xact_lock`).
@@ -1112,7 +1113,7 @@ Filtro por locales asignados (`allowedStoreIds`, T5). Automatizado en `auth/get-
 Mobile, pestaña Equipo (`mobile/src/lib/employee-rules.test.ts`, automatizado): `validateEmployee` exige email válido, nombres de al menos 3 caracteres, contraseña de 8 o más con mayúscula, minúscula, número y especial, y al menos un local, y devuelve el cuerpo recortado; `toggleStore` agrega y quita sin mutar; `storesSummary` lista los nombres o "Sin locales"; `employeeErrorMessage` mapea `EMAIL_TAKEN`, `INVALID_STORES`, `CANNOT_DEACTIVATE_SELF`, `EMPLOYEE_NOT_EDITABLE`, `EMPLOYEE_NOT_FOUND`, 403 y sin conexión.
 
 Mobile, pestaña Equipo (manual, app web):
-- El dueño ve la pestaña Equipo; un empleado (sin `employees:read`) no la ve; el Root en `admin.<base>` solo ve Comercios.
+- El dueño ve la pestaña Equipo; un empleado (sin `employees:read`) no la ve; el Root en `/admin` (contexto de plataforma) solo ve Comercios.
 - El listado muestra al dueño (sin edición, interruptor deshabilitado) y a cada empleado con email, locales e interruptor; el dueño no puede desactivarse a sí mismo.
 - Crear con email, nombre, apellido, contraseña y un local: aparece en la lista y puede iniciar sesión. Con email repetido muestra "Ese email ya está registrado."; sin local, con contraseña débil o nombre corto, muestra el error del campo sin llamar a la API.
 - Desactivar con el interruptor bloquea al empleado; reactivar le devuelve el acceso.
@@ -1158,7 +1159,7 @@ Manual (backend corriendo, archivo `backend/http/01-admin/admin.http`):
 
 Mobile (`mobile/src/lib/tenant-rules.test.ts`): `isTenantSuspended` solo reconoce 503 `TENANT_SUSPENDED`; `validateNewTenant` exige los cinco campos, rechaza slugs inválidos o reservados, email inválido y nombre de más de 150 caracteres, y devuelve el cuerpo recortado; `tenantErrorMessage` mapea `SLUG_TAKEN`, `INVALID_SLUG`, `USER_NOT_FOUND`, 403 y sin conexión.
 
-Manual (app web): con el Root en `admin.<base>` el login muestra solo la pestaña Comercios (un usuario no Root nunca la ve): el listado muestra cada comercio; el interruptor suspende y reactiva (TC-005, TC-006); crear con slug repetido o reservado muestra el error de la API; un dueño sin registrar muestra "El dueño debe registrarse antes". Con el comercio suspendido, abrir `http://<slug>.<base>/<local>` muestra "Estamos en mantenimiento" (TC-075) y, si se suspende con el pedido armado, confirmar muestra la misma pantalla y no envía el pedido (TC-005). El login de ese comercio responde 503 y la pantalla muestra el error genérico de ingreso. Automatización Playwright de TC-005 y TC-075: pendiente.
+Manual (app web): con el Root en `/admin` el login muestra solo la pestaña Comercios (un usuario no Root nunca la ve): el listado muestra cada comercio; el interruptor suspende y reactiva (TC-005, TC-006); crear con slug repetido o reservado muestra el error de la API; un dueño sin registrar muestra "El dueño debe registrarse antes". Con el comercio suspendido, abrir `http://<base>/<slug>/<local>` muestra "Estamos en mantenimiento" (TC-075) y, si se suspende con el pedido armado, confirmar muestra la misma pantalla y no envía el pedido (TC-005). El login de ese comercio responde 503 y la pantalla muestra el error genérico de ingreso. Automatización Playwright de TC-005 y TC-075: pendiente.
 
 Pending: TC-180 (suspensión bajo carga) necesita k6 y staging; supertest con base para el efecto sobre pedidos en curso.
 
@@ -1236,57 +1237,60 @@ Manual / no funcional:
 
 ### Backoffice: sesión, login y shell (BO-01, HU-04, RF-005, RF-009, T8)
 
-Automatizado: `cd mobile && npm test` ejecuta `session-token.test.ts` (vencimiento por `exp`; token vacío, sin `exp`, mal formado o no JSON cuenta como vencido), `api-auth.test.ts` (`authRequest` envía `Authorization` y `Content-Type` JSON, no fija `Content-Type` con `FormData`, llama una vez al manejador de 401 y no lo hace con 403; el 401 del login no lo dispara) y `login-rules.test.ts` (email obligatorio y con formato, contraseña de al menos 8; mensajes para 401, sin conexión y 403).
+Automatizado: `cd mobile && npm test` ejecuta `session-token.test.ts` (vencimiento por `exp`; token vacío, sin `exp`, mal formado o no JSON cuenta como vencido), `api-auth.test.ts` (`authRequest` envía `Authorization` y `Content-Type` JSON, no fija `Content-Type` con `FormData`, llama una vez al manejador de 401 y no lo hace con 403; el 401 del login no lo dispara), `login-rules.test.ts` (email obligatorio y con formato, contraseña de al menos 8; mensajes para 401, sin conexión y 403), `session-storage.test.ts` (una sola clave `mostrador.token`; `SecureStore` en nativo) y `active-tenant.test.ts` (el comercio activo se guarda en memoria y en la clave única `mostrador.active-tenant`; en web hidrata al cargar el módulo; en nativo usa `SecureStore`; limpiarlo borra el valor persistido). `tenant-context.test.ts` cubre la decisión después del login: root sin comercio entra como `admin` y retoma el soporte guardado; un no root con un único comercio activo lo abre solo, con varios o ninguno pide elegir, descarta un guardado suspendido o inactivo y conserva el guardado si sigue activo.
 
-Manual / no funcional (Chromium, 390x844, `localhost:8081/local1/admin`, **API interceptada con `page.route`**, no el backend real):
-- `/local1/admin` sin sesión redirige a `/local1/admin/login`; el login muestra el slug del tenant de la ruta (`local1`; en nativo, el mismo).
+Manual / no funcional (Chromium, 390x844, `localhost:8081/admin`, **API interceptada con `page.route`**, no el backend real):
+- `/admin` sin sesión redirige a `/admin/login`. Es un solo login para root, dueño y empleado y no muestra ningún slug.
 - Validación: "Ingresar" vacío muestra "Ingresá tu email." y "La contraseña tiene al menos 8 caracteres." sin llamar a la API.
 - Credenciales malas: error en línea "Email o contraseña incorrectos."; API caída: "No se pudo conectar con el servidor."
-- Login válido: doble clic envía un solo `POST /auth/login`; luego `GET /me` con `Authorization: Bearer` y `X-Tenant-Slug: local1`; llega a `/local1/admin/catalogo` con el local activo (primer local de `/me`) en la píldora.
-- Recarga conserva la sesión y la pestaña (`/local1/admin/ordenes`); `/me` con 401, token vencido (sin llamar a `/me`) o token mal formado vuelven al login y borran el token.
+- Login válido: doble clic envía un solo `POST /auth/login`; luego `GET /me/tenants` **sin** `X-Tenant-Slug`; con un único comercio activo sigue `GET /me` con `Authorization: Bearer` y `X-Tenant-Slug: local1`, y llega a `/admin/catalogo` con el local activo (primer local de `/me`) en la píldora.
+- Varios comercios: el login lleva a `/admin/tenants` ("Elegí un comercio"); elegir uno carga `/me` con ese comercio y entra; los suspendidos o inactivos se ven deshabilitados con "Suspendido" o "Inactivo"; sin comercios activos muestra "No tenés comercios activos" y "Cerrar sesión".
+- Root: sin comercio guardado entra al panel de plataforma (header `admin`) con la pestaña Comercios; con un comercio guardado retoma el modo soporte con el banner; "Entrar como soporte" cambia el comercio activo, pide `/me` con ese slug (sin recargar la página) y deja la entrada en la auditoría; "Volver al panel" vuelve a `admin`.
+- Recarga conserva la sesión, la pestaña (`/admin/ordenes`) y el comercio guardado; `/me` con 401, token vencido (sin llamar a `/me`) o token mal formado vuelven al login y borran el token y el comercio activo.
+- Cambiar de comercio: con más de un comercio activo, "Cambiar de comercio" (pie del menú lateral en escritorio, Ajustes en mobile) vuelve a `/admin/tenants` sin cerrar sesión ni cambiar el token.
 - Permisos: sin `screens:read` la pestaña "Pantallas" no aparece.
-- Rutas: `/admin/*` y `/{tenant}/admin/*` no los captura `[tenantSlug]/[storeSlug]`; `/local1/palermo` sigue mostrando el catálogo.
-- Pendiente: un 401 a mitad de sesión en una llamada autenticada solo está cubierto por la prueba unitaria (las pestañas aún no llaman a la API); 403 `NOT_A_MEMBER` real y Android (`expo-secure-store`) sin probar; `web.output: single` exige que el hosting redirija toda ruta a `index.html`.
+- Rutas: `/admin/*` no lo captura `[tenantSlug]/[storeSlug]`; `/local1/admin` ya no existe y cae en la ruta pública del local ("No encontramos este local"); `/local1/palermo` sigue mostrando el catálogo.
+- Pendiente: un 401 a mitad de sesión en una llamada autenticada solo está cubierto por la prueba unitaria; 403 `NOT_A_MEMBER` real y Android (`expo-secure-store`) sin probar; `web.output: single` exige que el hosting redirija toda ruta a `index.html`.
 
 ### Backoffice: catálogo y edición de producto (BO-02, BO-03, HU-06, HU-07, HU-08, RF-010 a RF-013, T9)
 
 Automatizado: `cd mobile && npm test` ejecuta `product-rules.test.ts` (precio `8500`, `8.500`, `8500,50`, `8.500,5` a la cadena de la API; rechaza vacío, negativo, 0, malformado, más de 2 decimales y más de `9999999.99`; validación de nombre 1 a 80, descripción hasta 500, categoría y precio mayor que 0; imagen JPG o PNG hasta exactamente 5 MB, el tamaño desconocido pasa; mensajes para 413, 415, 422 `MEDIA_UNREADABLE`, `PRODUCT_LIMIT_REACHED`, `PRODUCT_NOT_FOUND`, 403, sin conexión y `CATEGORY_NAME_TAKEN`).
 
-Manual / no funcional (Chromium, 390x844, `localhost:8081/local1/admin`, **API interceptada con `page.route`** desde `docs/api.md`, no el backend real):
+Manual / no funcional (Chromium, 390x844, `localhost:8081/admin`, **API interceptada con `page.route`** desde `docs/api.md`, no el backend real):
 - Lista: filtra por categoría con los chips ("Todas" primero), cada fila con miniatura, "Disponible" o "No disponible" y precio; estados de carga, error con "Reintentar" y vacío.
 - Rol: sin `products:create` no hay "+ Nuevo producto", sin `products:update` las filas no abren el editor, sin `categories:create` no hay "+ Categoría".
-- Editar: `/local1/admin/catalogo/:id` mantiene activa la pestaña Catálogo; cambiar precio a `9.000,50` y disponibilidad envía un único `PATCH` con `price: "9000.50"` y `is_available`; al guardar vuelve a la lista y la refresca.
+- Editar: `/admin/catalogo/:id` mantiene activa la pestaña Catálogo; cambiar precio a `9.000,50` y disponibilidad envía un único `PATCH` con `price: "9000.50"` y `is_available`; al guardar vuelve a la lista y la refresca.
 - Crear: validación en línea con el formulario vacío; doble clic en "Crear producto" envía un solo `POST /products`; con imagen, luego `PUT /products/:id/image` multipart con el campo `file`.
 - Imagen: un archivo de más de 5 MB o de otro tipo muestra el mensaje en línea y no se sube; si el `PUT` falla (422) el producto queda guardado, se avisa que la imagen falló y "Guardar" reintenta con `PATCH` + `PUT`, sin crear otro producto.
 - Categorías: "+ Categoría" abre el campo; un nombre repetido muestra "Ya existe una categoría con ese nombre."; uno nuevo aparece como chip y queda seleccionado.
-- Un 401 a mitad de sesión (al abrir el editor) vuelve a `/local1/admin/login`.
+- Un 401 a mitad de sesión (al abrir el editor) vuelve a `/admin/login`.
 - Pendiente: backend real, Android (`expo-image-picker` nativo, `FormData` con `{uri, name, type}`), `PRODUCT_LIMIT_REACHED` y el 413 del servidor solo por pruebas unitarias; en web el selector lanza un error de desarrollo (`removeChild`) cuando Playwright resuelve el diálogo de archivos, propio de la librería.
 
 ### Backoffice: órdenes y ajustes (BO-06, BO-07, HU-21, HU-22, RF-031, RF-032, RF-033, T10)
 
 Automatizado: `cd mobile && npm test` ejecuta `admin-order-rules.test.ts` (rango de "Hoy" como día calendario local convertido a `from` inclusive y `to` exclusivo, también a las 23:30 y en fin de mes; acciones por estado y ninguna en estados finales; resumen "Juan · 3 ítems · QR", singular y sin nombre; mensajes para 409 `INVALID_STATUS_TRANSITION`, 403 y sin conexión) y `store-rules.test.ts` (`+54 9 11 5555-0142` a `+5491155550142`; vacío a `null`; rechaza sin `+`, letras, corto y cero inicial; formato legible; mensajes de error).
 
-Manual / no funcional (Chromium, 390x844, `localhost:8081/local1/admin`, **API interceptada con `page.route`** desde `docs/api.md`, no el backend real):
+Manual / no funcional (Chromium, 390x844, `localhost:8081/admin`, **API interceptada con `page.route`** desde `docs/api.md`, no el backend real):
 - Órdenes: "Hoy" activo por defecto envía `from` y `to` del día local (con UTC-3, `03:00Z` a `03:00Z` del día siguiente); "Generadas" envía `status=generada`; "Todas" no envía filtros. Más recientes primero, `limit=20`.
 - "Ver más" pide `page=2`, agrega las filas y desaparece al llegar al total. Estados de carga, error con "Reintentar" y vacío "Aún no hay órdenes".
 - Actualización: al volver a la pestaña, al deslizar hacia abajo (nativo) y por sondeo cada 15 s mientras la pestaña está enfocada: una orden nueva aparece sin recargar (en la prueba, a los 13 s, con un `GET /orders` cada 15 s) y al cambiar de pestaña no hay más `GET /orders`. El sondeo es una decisión de T10 (en web no hay otra forma de ver órdenes nuevas); HU-21 y RF-031 no lo piden.
 - Cambio de estado: tocar la tarjeta muestra ítems (`GET /orders/:id`), nota y acciones; "Empezar preparación", "Marcar lista" y "Marcar entregada" envían un único `PATCH` y refrescan la lista; en estados finales no hay acciones; mientras se envía los botones están deshabilitados.
 - "Cancelar" pide una segunda confirmación en línea ("Sí, cancelar orden" / "No, volver") y no envía nada hasta confirmar. Un 409 muestra "La orden ya cambió de estado. Actualizamos la lista." y refresca.
 - Rol: sin `orders:update` no hay acciones.
-- Ajustes: guardar con `+54 9 11 4444-1234` envía `whatsapp_number: "+5491144441234"` y el nombre; la barra superior muestra el nombre nuevo; vacío envía `null`; un número inválido muestra el mensaje en línea y no envía; sin `stores:update` los campos son de solo lectura y no hay "Guardar"; "Cerrar sesión" borra el token y vuelve a `/local1/admin/login`. Un 401 vuelve a `/local1/admin/login`.
+- Ajustes: guardar con `+54 9 11 4444-1234` envía `whatsapp_number: "+5491144441234"` y el nombre; la barra superior muestra el nombre nuevo; vacío envía `null`; un número inválido muestra el mensaje en línea y no envía; sin `stores:update` los campos son de solo lectura y no hay "Guardar"; "Cerrar sesión" borra el token y vuelve a `/admin/login`. Un 401 vuelve a `/admin/login`.
 - Pendiente: backend real, Android, deslizar para actualizar en web (sin efecto), `Mesa` del diseño (la API no tiene ese dato), y "Ver más" tras un cambio de estado vuelve a la primera página.
 
 ### Backoffice: pantallas y contenido (BO-04, BO-05, HU-12, HU-13, RF-018 a RF-020, T11)
 
 Automatizado: `cd mobile && npm test` ejecuta `content-rules.test.ts` (imagen JPG, PNG o WebP hasta exactamente 5 MB y video MP4 hasta exactamente 50 MB; rechaza lo que supera cada límite, otros tipos y tipo desconocido; el tamaño desconocido pasa; duración entera de 3 a 60; `moveItem` sube y baja devolviendo la lista completa, sin mutar y sin efecto en los extremos; título "1 · nombre sin extensión" y subtítulo "Imagen · 10 s" o "Video · 30 s"; mensajes para `VIDEO_TOO_LONG`, 413, 415, `MEDIA_UNREADABLE`, `CONTENT_LIST_MISMATCH`, `CONTENT_NOT_FOUND`, 403 y sin conexión; nombre de pantalla de 1 a 80 caracteres).
 
-Manual / no funcional (Chromium, 390x844, `localhost:8081/local1/admin/pantallas`, **API interceptada con `page.route`** desde `docs/api.md`, no el backend real):
+Manual / no funcional (Chromium, 390x844, `localhost:8081/admin/pantallas`, **API interceptada con `page.route`** desde `docs/api.md`, no el backend real):
 - Pantallas: la primera pantalla queda seleccionada y su enlace aparece en el recuadro oscuro; tocar otra cambia el enlace; "Copiar enlace" escribe `player_url` en el portapapeles y muestra "Enlace copiado". Cada fila muestra "Activa" o "Inactiva" según `is_active` (la API no entrega última conexión, por eso no hay "En línea · hace 12 s").
 - "+ Nueva pantalla": nombre vacío muestra "Ingresá el nombre."; con nombre, doble clic envía un solo `POST /screens` con `store_id` y `name`, la pantalla nueva queda seleccionada. Estados de carga, error con "Reintentar" y vacío.
-- Contenido ("Contenido de pantalla", `/local1/admin/pantallas/contenido`, la pestaña Pantallas sigue activa): lista en orden con "1 · nombre", "Imagen · 10 s" o "Video · 30 s". Subir una imagen y un video envía `POST /content` multipart con `file` y `store_id` y los agrega al final; un archivo de más de 5 MB (imagen), de más de 50 MB (video) o de otro tipo muestra el mensaje y no envía; un 422 `VIDEO_TOO_LONG` muestra "El video dura más de 60 segundos."; mientras sube el botón queda en carga y no admite un segundo envío.
+- Contenido ("Contenido de pantalla", `/admin/pantallas/contenido`, la pestaña Pantallas sigue activa): lista en orden con "1 · nombre", "Imagen · 10 s" o "Video · 30 s". Subir una imagen y un video envía `POST /content` multipart con `file` y `store_id` y los agrega al final; un archivo de más de 5 MB (imagen), de más de 50 MB (video) o de otro tipo muestra el mensaje y no envía; un 422 `VIDEO_TOO_LONG` muestra "El video dura más de 60 segundos."; mientras sube el botón queda en carga y no admite un segundo envío.
 - Orden: las flechas suben y bajan, envían `PUT /content/order` con todos los ids (también los ocultos) y actualizan en el acto; si el `PUT` falla (500) la lista vuelve al orden anterior con el error en línea. Los extremos tienen la flecha deshabilitada.
 - Tocar una fila muestra "Eliminar" con una segunda confirmación ("Sí, eliminar" / "No, volver") y envía `DELETE /content/:id` solo al confirmar; en imágenes, "Segundos en pantalla" valida 3 a 60 en línea y envía `PATCH` con `duration_seconds`. Roles: sin `content:update` no hay flechas ni duración, sin `content:delete` no hay eliminar, sin `content:create` no hay subir, sin `screens:create` no hay "+ Nueva pantalla".
-- Un 401 al abrir el contenido vuelve a `/local1/admin/login` y borra el token.
+- Un 401 al abrir el contenido vuelve a `/admin/login` y borra el token.
 - Pendiente: backend real (`ffprobe`, límite de 50 MB de Multer, 413 y 415 reales); Android (`expo-image-picker` con video, `FormData` con `{uri, name, type}`, `expo-clipboard`); elegir un video real en un navegador real; la duración de un video se valida solo en el servidor; arrastrar para ordenar (el diseño lo muestra, se reemplazó por flechas); regenerar token y borrar pantalla (fuera de alcance).
 
 ### Reproductor de pantalla y origen QR (PL-01, HU-14, HU-15, HU-16, RF-021 a RF-025, RNF-009, T12)

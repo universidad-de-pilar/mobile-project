@@ -21,10 +21,12 @@ Regla de oro: si el código y este documento difieren, se corrige el que esté e
 
 ### 1.2 Resolución del tenant
 
-Toda ruta, salvo `/auth/*` y las del contexto admin (ver abajo), necesita un tenant. El backend lo resuelve así (RF-002):
+Toda ruta, salvo `/auth/*`, `GET /me/tenants` y las del contexto admin (ver abajo), necesita un tenant. El backend lo resuelve así (RF-002):
 
-1. Se lee el encabezado `X-Tenant-Slug: local1` y ese `slug` se busca en `tenants.slug`. El API no mira el Host: la web es una sola y el primer segmento de la ruta es el `slug` del tenant (`mostrador.io/local1`, en desarrollo `localhost:8081/local1`); el cliente siempre reenvía ese primer segmento en el encabezado.
-2. Responde **404** con `code: "TENANT_NOT_FOUND"` si el encabezado falta, el slug no existe, está en la lista reservada (`www`, `api`, `app`, `screen`, `assets`, `inspector`, `manifest`, `public`, `expo-dev-plugins`) o tiene formato inválido. Si el tenant existe pero está suspendido (`is_active = false`) responde **503** con `code: "TENANT_SUSPENDED"` en todas sus rutas, incluidos `/auth/*`: nadie entra ni confirma pedidos hasta reactivarlo. El contexto `admin` no se ve afectado.
+1. Se lee el encabezado `X-Tenant-Slug: local1` y ese `slug` se busca en `tenants.slug`. El API no mira el Host. Quién arma el encabezado depende de la audiencia:
+   - **Rutas públicas** (`/{tenantSlug}/screen/*` y `/{tenantSlug}/{storeSlug}/*`): el cliente toma el primer segmento de la ruta (`mostrador.io/local1`, en desarrollo `localhost:8081/local1`) y lo reenvía en el encabezado.
+   - **Backoffice**: la URL no lleva el slug (hay un solo backoffice en `/admin/*`, con login en `/admin/login` para cualquier usuario); el cliente envía el **comercio activo** que la persona eligió después del login (`GET /me/tenants`). Ese comercio vive en el estado del cliente, no en la ruta.
+2. Responde **404** con `code: "TENANT_NOT_FOUND"` si el encabezado falta, el slug no existe, está en la lista reservada (`www`, `api`, `app`, `screen`, `assets`, `inspector`, `manifest`, `public`, `expo-dev-plugins`) o tiene formato inválido. Si el tenant existe pero está suspendido (`is_active = false`) responde **503** con `code: "TENANT_SUSPENDED"` en todas sus rutas, incluidos `/auth/*`: nadie entra ni confirma pedidos hasta reactivarlo. El contexto `admin` no se ve afectado. El backoffice no envía el encabezado hasta tener un comercio activo (login y `GET /me/tenants` van sin él), así que un comercio suspendido no bloquea el ingreso: aparece deshabilitado en el selector si la persona tiene otro comercio activo, o el selector muestra el estado vacío si no tiene ninguno.
 3. **Contexto admin (plataforma):** el slug reservado `admin` (`X-Tenant-Slug: admin`, que el sitio web envía en la raíz `/admin`) no es un tenant: no se adjunta ninguna fila de `tenants` y la solicitud queda marcada como contexto de administrador de la plataforma. En ese contexto solo responden `/auth/*`, `/me`, `/tenants*`, `/users*`, `/audit*` y `/metrics/platform`; cualquier otra ruta (`/stores`, `/public/*`, `/metrics/orders`, `/media/*`, etc.) da 404 `TENANT_NOT_FOUND`, así que el contexto admin nunca expone datos de un tenant.
 
 El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aislamiento en `docs/modelo-datos.md`, sección 4).
@@ -39,6 +41,7 @@ El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aisl
 | Cliente público | Persona que escanea el QR | Anónimo; tenant por `X-Tenant-Slug` | `/public/...` y archivos en `/media/...` |
 
 - Backoffice: el guard JWT es global y ya existe; las rutas públicas lo omiten con `@Public()`. Las rutas del backoffice usan `@RequirePermissions('<codigo>')` (códigos en la sección 12). Además de un JWT válido, el usuario debe ser **miembro activo del tenant resuelto**: fila en `users_tenants` con `user_id = sub`, `tenant_id` resuelto e `is_active = true`; si no, 403 `NOT_A_MEMBER`. El rol `root` es la excepción: pasa el guard de pertenencia y el de permisos en **cualquier** tenant (administra todo), y es el único usuario aceptado en el contexto admin, donde no hay tenant.
+- El backoffice tiene una sola sesión: el token se guarda en una clave única del cliente (`mostrador.token`, `localStorage` en web y `SecureStore` en nativo) y el comercio activo en otra (`mostrador.active-tenant`). Cambiar de comercio no cambia el token, solo el encabezado `X-Tenant-Slug` de las siguientes solicitudes.
 - Las rutas `/player/*`, `/public/*`, `/media/*` y `/auth/*` son `@Public()`.
 
 ### 1.4 Formato de errores
@@ -134,7 +137,7 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 { "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…" }
 ```
 
-- Payload del JWT (`JwtTokenService`): `{ "sub": "<user_id>", "email": "<email>", "iat": …, "exp": … }`. **No contiene tenant ni permisos**: el tenant sale del encabezado `X-Tenant-Slug` y los permisos se leen de la base en cada solicitud (`PermissionsGuard`). Expiración: `JWT_EXPIRE_SECONDS`.
+- Payload del JWT (`JwtTokenService`): `{ "sub": "<user_id>", "email": "<email>", "iat": …, "exp": … }`. **No contiene tenant ni permisos**: el tenant sale del encabezado `X-Tenant-Slug` (en el backoffice, el comercio activo elegido en la sesión) y los permisos se leen de la base en cada solicitud (`PermissionsGuard`). Expiración: `JWT_EXPIRE_SECONDS`.
 - Errores: 400 validación; 401 `Las credenciales no son correctas` para usuario inexistente, inactivo o contraseña incorrecta (RF-005).
 - El cliente envía luego `Authorization: Bearer <access_token>` en todo el backoffice.
 
@@ -143,7 +146,7 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 ### `GET /me`
 
 - Auth: JWT. Permiso: ninguno (solo miembro del tenant, o `root`). RF-007, RF-009.
-- Uso: tras el login, el backoffice conoce su tenant, sus locales y qué botones mostrar.
+- Uso: con un comercio activo, el backoffice conoce su tenant, sus locales y qué botones mostrar. Después del login y antes de elegir comercio se usa `GET /me/tenants` (abajo).
 - Respuesta **200**:
 
 ```json
@@ -158,6 +161,31 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 
 - `is_root` es `true` para el administrador de la plataforma. En el contexto admin la respuesta es `"tenant": null`, `"stores": []`, `permissions` con todos los códigos (los recibe `root`) e `is_root: true`. Un `root` que llama a `/me` con el `X-Tenant-Slug` de un tenant recibe ese tenant y sus locales.
 - Errores: solo los comunes (en el contexto admin, 403 `NOT_A_MEMBER` si el usuario no es `root`).
+
+### `GET /me/tenants`
+
+- Auth: JWT. Permiso: ninguno. RF-002, RF-009.
+- Uso: es la primera llamada después del login. Devuelve los comercios a los que pertenece la persona para que el cliente elija el comercio activo (o confirme el guardado). Se llama **sin** `X-Tenant-Slug`; el middleware la deja pasar con `SELF_ROUTES` y el guard de pertenencia se omite con `@SkipMembership` (sección 1.2).
+- Respuesta **200**:
+
+```json
+{
+  "is_root": false,
+  "tenants": [
+    { "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "role": "owner",
+      "is_active": true, "tenant_active": true },
+    { "tenant_id": "b7c4…", "name": "Local Dos", "slug": "local2", "role": "employee",
+      "is_active": false, "tenant_active": true }
+  ]
+}
+```
+
+- `is_root` es global (rol en `users_roles`), igual que en `GET /me`. Un `root` sin membresías recibe `tenants: []` y el cliente lo manda al panel de plataforma (contexto `admin`), salvo que tenga guardado un comercio de una sesión de soporte previa: en ese caso retoma el soporte en ese comercio.
+- Una fila por comercio, incluidas las membresías inactivas y los comercios suspendidos; el cliente decide qué mostrar habilitado. Ordenado por nombre del comercio.
+- `role` es el rol de esa persona **en ese comercio** (`users_tenants.role_id`). Si tiene más de un rol en el mismo comercio, gana `owner`; si no, el nombre de rol alfabéticamente menor.
+- `is_active` es el vínculo (`users_tenants.is_active`) y `tenant_active` es el estado del comercio (`tenants.is_active`).
+- Lista vacía: **200** con `tenants: []`. Sin token: 401.
+- El cliente no envía `X-Tenant-Slug` en esta llamada. Si lo enviara con el slug de un comercio suspendido, el middleware respondería 503 `TENANT_SUSPENDED` antes de llegar al controlador.
 
 ### 3.1 Administrador de la plataforma: tenants (`/tenants`)
 
@@ -247,7 +275,7 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 
 - Auth: JWT. Permiso: `tenants:update` (solo `root`).
 - Sin body. Respuesta **204** sin contenido.
-- Es el paso previo a "Entrar como soporte": no emite ningún token nuevo. El backoffice guarda el token del `root` bajo el slug del comercio destino y recarga la web en `/{slug}/admin`, así que el `root` opera el panel de ese comercio con su propia sesión. Deja la acción `support_session_started` en la auditoría (sección 3.5).
+- Es el paso previo a "Entrar como soporte": no emite ningún token nuevo. El backoffice guarda el slug del comercio destino como **comercio activo** de la misma sesión y vuelve a pedir `GET /me` con ese `X-Tenant-Slug`, sin recargar la página (también en la app nativa); el `root` opera el panel de ese comercio con su propia sesión. Deja la acción `support_session_started` en la auditoría (sección 3.5) antes de cambiar el comercio. "Volver al panel" deja el comercio activo en `admin` y recarga `/me`.
 - Un comercio suspendido no admite modo soporte: responde 503 `TENANT_SUSPENDED` (el middleware bloquea al comercio y acá se repite el control porque el contexto admin no resuelve tenant). Hay que reactivarlo primero.
 - Errores: 400 `tenantId` no es uuid; 403; 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED`.
 
@@ -842,7 +870,7 @@ Query:
 Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/{tenant}/screen/:token` de la web; esta es la API que consume.
 
 ### `GET /player/:token/playlist`
-- Auth: `@Public()`; el token en la ruta es la credencial. Tenant por `X-Tenant-Slug`. RF-021, RF-022, RF-023, RF-024, HU-14, HU-15.
+- Auth: `@Public()`; el token en la ruta es la credencial. Tenant por `X-Tenant-Slug` (el reproductor toma el primer segmento de la ruta `/{tenant}/screen/:token`). RF-021, RF-022, RF-023, RF-024, HU-14, HU-15.
 - Encabezados de request: `If-None-Match: "<version>"` (opcional, el `ETag` recibido la vez anterior).
 - Respuesta **200** (con `ETag: "<version>"` y `Cache-Control: no-cache`):
 
@@ -1057,20 +1085,21 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 - Roles sembrados (`roles.name`): `root`, `owner`, `employee` (en el xlsx: Root, Dueño, Empleado). `root` recibe todos los permisos (`001_schema.sql`, para que `/me` lo refleje) y además `PermissionsGuard` le permite **cualquier** permiso en cualquier tenant (administra todo). Un permiso nuevo debe otorgarse también a `root`.
 - `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
 - `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
-- `GET /me` y `/auth/*` no requieren permiso.
+- `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
 - El empleado solo ve los locales asignados en `users_stores` (sección 4.1); dueño y root ven todos los del tenant.
+- **Deuda conocida (aceptada, fuera de alcance):** los permisos son globales por usuario. `users_roles` no tiene `tenant_id` y `users_permissions` se guarda por comercio pero se lee por `user_id` sin filtrarlo; `PermissionsGuard` combina ambas fuentes por persona, así que alguien que pertenece a varios comercios recibe la **unión** de sus permisos en todos ellos. El rol que muestra el selector (`GET /me/tenants`) sí sale de `users_tenants.role_id`, y el aislamiento de datos lo garantiza `tenant_id` en cada consulta (sección 15, fila 4).
 
 ## 13. Resumen
 
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 40 | `/me` 1; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 5; `/metrics` 1 |
+| Backoffice (JWT) | 41 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 5; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **59** | |
+| **Total** | **60** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
@@ -1119,7 +1148,7 @@ Para que las tres pistas las resuelvan de forma explícita:
 | 1 | `LoginUseCase` distingue "El email … no se encuentra registrado" de "Las credenciales no son correctas"; RF-005 pide una respuesta uniforme. | Backend unifica ambos casos en 401 `Las credenciales no son correctas`. **Hecho (#21).** |
 | 2 | No existe contexto de tenant: ni middleware, ni columna `slug`, ni el JWT lleva tenant. | Backend agrega `TenantMiddleware` (`X-Tenant-Slug`, sección 1.2), un guard de pertenencia a `users_tenants` y exige `tenant_id` en los repositorios. **Avance (#69):** `TenantMiddleware` hecho. **Avance (#21):** guard de pertenencia hecho (`NOT_A_MEMBER`). **Hecho (#73):** todos los repositorios con alcance de tenant (locales, categorías, productos, contenido, pantallas y órdenes) filtran por `tenant_id` en cada consulta, incluidos los `JOIN`. |
 | 3 | ~~`TenantOrmEntity` mapea `name` como `varchar(320) unique`, mientras `database/scripts/001_schema.sql` define `VARCHAR(150)` sin UNIQUE.~~ | **Resuelto (#69):** `name` es `varchar(150)` sin UNIQUE y el ORM entity agrega `slug` y `last_order_number`. |
-| 4 | `PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant. | En R1 un usuario pertenece a un solo tenant, el resultado es el mismo. Con varios tenants (R2) los permisos deben salir de `users_tenants.role_id`. Los permisos directos de `users_permissions` se guardan **con** `tenant_id` (script 007), pero su lectura sigue siendo global como la de `users_roles`: se consultan por `user_id` sin filtrar el tenant, y el aislamiento de los datos lo da `tenant_id` en cada consulta. |
+| 4 | `PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant. | **Deuda conocida aceptada:** ahora un usuario puede pertenecer a varios comercios y los permisos siguen saliendo de `users_roles` y de `users_permissions` leídos por `user_id` (la unión), sin filtrar el tenant. `users_permissions` guarda `tenant_id` (script 007) pero su lectura es global, igual que `users_roles`; el aislamiento de los datos lo da `tenant_id` en cada consulta. El rol por comercio se lee de `users_tenants.role_id` (sección 3.1). Permisos por comercio quedan fuera de alcance. |
 | 5 | `main.ts` habilita CORS solo para `http://localhost:8081` (llegó desde `main`, PR #68) y no sirve archivos estáticos. | Backend habilita CORS para `http://localhost:8081`, `https://mostrador.io` y `CORS_ORIGINS` con los encabezados `Authorization`, `Content-Type`, `X-Tenant-Slug`, `If-None-Match` y expone `ETag`; sirve `/media` desde `UPLOADS_DIR`. **Hecho (#69, #73):** CORS y encabezados; `/media` se sirve desde `UPLOADS_DIR` con `Cache-Control: public, max-age=31536000, immutable` (sección 11). **Ruteo por ruta:** se quitaron los orígenes comodín `*.localhost` y `*.mostrador.io`. |
 | 6 | `TenantsModule` no tenía controlador. | **Hecho (#76):** ahora tiene `TenantsController` (`GET/POST /tenants`, `PATCH /tenants/:id`, solo `root`, sección 3.1). |
 | 7 | `POST /auth/register` es público y no vincula al usuario a ningún tenant. | Sin cambio fuera del contexto admin; se documenta para que nadie asuma que un usuario registrado ya puede usar el backoffice. **Hecho (#76):** en el contexto admin el primer registro es `root`. |

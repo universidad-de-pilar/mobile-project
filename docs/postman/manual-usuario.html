@@ -112,11 +112,12 @@ psql -h localhost -U postgres -d &lt;base&gt; -f ../database/seeds/dev_local1.sq
   "access_token": "eyJ..."
 }</code></pre>
 <h2>6. Encabezado multi-tenant</h2>
-<p>Cada comercio es un <em>tenant</em> identificado por un slug. En producción el slug va en la ruta de la web (<code>mostrador.io/local1/...</code>); la API no mira el Host y recibe siempre el tenant en el encabezado <strong>X-Tenant-Slug</strong>:</p>
+<p>Cada comercio es un <em>tenant</em> identificado por un slug. En la web pública el slug va en la ruta (<code>mostrador.io/local1/...</code>); el backoffice es uno solo, en <code>/admin</code> (login en <code>/admin/login</code>), y no lleva slug en la URL. La API no mira el Host y recibe siempre el tenant en el encabezado <strong>X-Tenant-Slug</strong>:</p>
 <ul>
-<li><code>X-Tenant-Slug: {{tenantSlug}}</code> en las rutas de un tenant (<code>/me</code>, <code>/stores</code>, <code>/products</code>, <code>/public/...</code>, <code>/player/...</code>, etc.).</li>
+<li><code>X-Tenant-Slug: {{tenantSlug}}</code> en las rutas de un tenant (<code>/me</code>, <code>/stores</code>, <code>/products</code>, <code>/public/...</code>, <code>/player/...</code>, etc.). En el backoffice es el comercio activo elegido después del login.</li>
+<li><code>GET /me/tenants</code> se llama <strong>sin</strong> encabezado: lista los comercios del usuario para elegir el activo.</li>
 <li><code>X-Tenant-Slug: admin</code> para el contexto de administración de la plataforma: allí solo responden <code>/auth/*</code>, <code>/me</code> y <code>/tenants</code>.</li>
-<li>Un slug que no existe, está suspendido o tiene formato inválido responde 404 con <code>code: "TENANT_NOT_FOUND"</code>.</li>
+<li>Un slug que no existe o tiene formato inválido responde 404 con <code>code: "TENANT_NOT_FOUND"</code>; un slug de un comercio suspendido responde 503 con <code>code: "TENANT_SUSPENDED"</code>.</li>
 <li>Las rutas <code>/auth/login</code> y <code>/auth/register</code> no necesitan tenant.</li>
 </ul>
 <p>Además del encabezado, el usuario debe ser miembro activo del tenant (si no, 403 <code>NOT_A_MEMBER</code>), salvo el root.</p>

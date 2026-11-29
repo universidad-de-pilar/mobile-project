@@ -80,7 +80,7 @@ flowchart LR
 
 Notas de multi-tenancy:
 
-- Cada tenant se resuelve por ruta: el primer segmento de la URL es su slug (`mostrador.io/local1`, en local `localhost:8081/local1`) y el cliente lo envía en el encabezado `X-Tenant-Slug` (RF-002). El `slug` del tenant es único y no puede ser `www`, `api`, `app`, `admin`, `screen`, `assets`, `inspector`, `manifest`, `public` ni `expo-dev-plugins` (RF-001).
+- Cada tenant se resuelve por ruta en las **rutas públicas**: el primer segmento de la URL es su slug (`mostrador.io/local1`, en local `localhost:8081/local1`) y el cliente lo envía en el encabezado `X-Tenant-Slug` (RF-002). El backoffice es uno solo, en `/admin/*` con login en `/admin/login` para cualquier usuario: la URL no lleva slug y el comercio activo se elige después del login entre los comercios del usuario y viaja en el mismo encabezado. El `slug` del tenant es único y no puede ser `www`, `api`, `app`, `admin`, `screen`, `assets`, `inspector`, `manifest`, `public` ni `expo-dev-plugins` (RF-001).
 - El local viaja en la ruta o en el QR: `mostrador.io/local1/palermo` (RF-004).
 - Un certificado de dominio único sobre `mostrador.io` cubre la web completa; no se usan comodines (RNF-013).
 - Todo acceso a datos se filtra por el tenant resuelto (RNF-012).

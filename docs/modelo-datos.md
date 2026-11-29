@@ -170,7 +170,7 @@ erDiagram
 ## 4. Regla de aislamiento multi-tenant (RNF-012)
 
 1. Toda tabla de negocio nueva lleva `tenant_id UUID NOT NULL REFERENCES tenants(tenant_id)`, también `order_items` (aunque se deduzca de `orders`), para poder filtrar sin joins.
-2. El `tenant_id` de cada consulta sale **únicamente** del tenant resuelto por el backend desde el encabezado `X-Tenant-Slug` (que el sitio web arma con el primer segmento de la ruta; ver `docs/api.md`, sección 1). Nunca del body, de la query ni del JWT (el JWT solo trae `sub` y `email`).
+2. El `tenant_id` de cada consulta sale **únicamente** del tenant resuelto por el backend desde el encabezado `X-Tenant-Slug` (en las rutas públicas lo arma el sitio web con el primer segmento de la ruta; en el backoffice es el comercio activo elegido en la sesión; ver `docs/api.md`, sección 1). Nunca del body, de la query ni del JWT (el JWT solo trae `sub` y `email`).
 3. Toda lectura, actualización o borrado por identificador se escribe con ambos predicados: `WHERE <pk> = :id AND tenant_id = :tenantId`. Un identificador de otro tenant se comporta como inexistente (404).
 4. Toda lista filtra por `tenant_id` y, cuando corresponde, por `store_id`. El `store_id` recibido del cliente se valida antes: `SELECT 1 FROM stores WHERE store_id = :id AND tenant_id = :tenantId`.
 5. Toda inserción toma `tenant_id` del contexto y verifica que las referencias (`store_id`, `category_id`, `product_id`, `source_screen_id`) pertenezcan al mismo tenant.
@@ -187,14 +187,14 @@ erDiagram
 | `tenant_id` | UUID | no | `gen_random_uuid()` | PK | |
 | `name` | VARCHAR(150) | no | | | Ya existe. |
 | `is_active` | BOOLEAN | no | `TRUE` | | Ya existe. `FALSE` = tenant suspendido (RF-035): sus rutas, incluido el login, responden 503 `TENANT_SUSPENDED` hasta reactivarlo. |
-| `slug` | VARCHAR(30) | no | | UNIQUE `uq_tenants_slug`; CHECK `ck_tenants_slug_format`: `slug ~ '^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$'`; CHECK `ck_tenants_slug_reserved` (ver script 006): `slug NOT IN ('www','api','app','admin','screen','assets','inspector','manifest','public','expo-dev-plugins')` | Es el **primer segmento de la URL** del tenant (`mostrador.io/local1`, en local `localhost:8081/local1`) y el cliente lo envía en `X-Tenant-Slug`. El patrón exige 3 a 30 caracteres en minúscula, solo letras, números y guion (RF-001) y además no empieza ni termina en guion. Además de las rutas propias de la web (`screen`, `assets`, `inspector`, `manifest`, `public`) se reservan `expo-dev-plugins` y los nombres de la plataforma (`www`, `api`, `app`, `admin`). |
+| `slug` | VARCHAR(30) | no | | UNIQUE `uq_tenants_slug`; CHECK `ck_tenants_slug_format`: `slug ~ '^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$'`; CHECK `ck_tenants_slug_reserved` (ver script 006): `slug NOT IN ('www','api','app','admin','screen','assets','inspector','manifest','public','expo-dev-plugins')` | Es el **primer segmento de las rutas públicas** del tenant (`mostrador.io/local1`, en local `localhost:8081/local1`); el cliente lo envía en `X-Tenant-Slug` (en el backoffice, que vive en `/admin` sin slug, se envía el comercio activo de la sesión). El patrón exige 3 a 30 caracteres en minúscula, solo letras, números y guion (RF-001) y además no empieza ni termina en guion. Además de las rutas propias de la web (`screen`, `assets`, `inspector`, `manifest`, `public`) se reservan `expo-dev-plugins` y los nombres de la plataforma (`www`, `api`, `app`, `admin`). |
 | `last_order_number` | INTEGER | no | `0` | CHECK `>= 0` | Contador del número público de pedido por tenant; se incrementa con `UPDATE ... RETURNING` dentro de la transacción del pedido. |
 
 Índices:
 
 | Índice | Definición | Por qué existe |
 | --- | --- | --- |
-| `uq_tenants_slug` | UNIQUE (`slug`) | Resuelve el tenant desde el primer segmento de la ruta (`X-Tenant-Slug`) en cada solicitud y garantiza slug único (RF-001, RF-002). |
+| `uq_tenants_slug` | UNIQUE (`slug`) | Resuelve el tenant desde el primer segmento de las rutas públicas (`X-Tenant-Slug`) en cada solicitud y garantiza slug único (RF-001, RF-002). |
 
 ### 5.2 `stores` (cambia)
 

@@ -40,6 +40,6 @@ Requested by the user. It is kept separate from "Órdenes" on purpose: Órdenes 
 ## Files
 - `backend/src/metrics/**`, `backend/src/employees/**`, `backend/src/roles/**`, `backend/src/app.module.ts`.
 - `database/scripts/007_metrics_permissions.sql`.
-- `mobile/src/app/admin/(tabs)/ventas.tsx`, `mobile/src/app/[tenantSlug]/admin/(tabs)/ventas.tsx`, `mobile/src/components/admin/{metric-card,bar-chart,employee-editor}.tsx`, `mobile/src/lib/{admin-api,metrics-rules}.ts`.
+- `mobile/src/app/admin/(tabs)/ventas.tsx`, `mobile/src/components/admin/{metric-card,bar-chart,employee-editor}.tsx`, `mobile/src/lib/{admin-api,metrics-rules}.ts`.
 - `backend/test/metrics/**`, `backend/test/employees/set-metrics.use-case.spec.ts`, `backend/test/roles/*.spec.ts`, `mobile/src/lib/metrics-rules.test.ts`.
 - `docs/api.md`, `docs/modelo-datos.md`, `docs/funcional.md`, `docs/testing.md`.

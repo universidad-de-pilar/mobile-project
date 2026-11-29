@@ -219,7 +219,7 @@ Criterio de salida de R1: los casos de prueba feliz, negativa y de estrés de lo
 | El tiempo de integración baja de 4,0 h a 3,0 h el 02/11 | Alta | Alto | Dos puntos de integración previos (29/10 y 30/10); congelar alcance el 30/10 a las 17:00 |
 | Subida de imagen o video grande en local (RF-012 y RF-018) | Media | Medio | Límites fijos de tamaño validados en el API; probar con el video y las imágenes de la demo desde el 29/10 |
 | QR no legible en el televisor de la demo (RNF-009) | Media | Alto | Verificar el tamaño y el contraste del QR en el televisor real el 28/10 y el 30/10, no solo en el navegador |
-| El hosting del front no aplica el fallback SPA y una recarga directa en `/local1/...` da 404 | Baja | Medio | Configurar el hosting para responder `index.html` a toda ruta; probar una recarga en `/local1/admin` y `/local1/palermo` |
+| El hosting del front no aplica el fallback SPA y una recarga directa en `/local1/...` da 404 | Baja | Medio | Configurar el hosting para responder `index.html` a toda ruta; probar una recarga en `/admin/ordenes` y `/local1/palermo` |
 | La integración del 30/10 descubre desajustes entre pistas | Media | Alto | Dos puntos de integración (29/10 y 30/10); el 02/11 por la mañana queda como colchón, ya consumido en 1,5 h |
 | Las estimaciones con IA son optimistas (no hay histórico; ver R1.7) | Alta | Alto | Medir las horas reales al cierre del 28/10 y recalcular; aplicar el orden de recorte sin esperar al 30/10 |
 | Cambio de alcance durante los cuatro días | Media | Alto | Todo pedido nuevo entra a R2 salvo decisión explícita que desplace algo de R1 |
