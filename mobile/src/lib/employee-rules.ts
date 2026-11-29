@@ -11,6 +11,9 @@ const PASSWORD = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
 export const nameError = (name: string) =>
   name.trim().length < 3 ? 'Ingresá al menos 3 caracteres.' : undefined;
 
+export const passwordError = (password: string) =>
+  PASSWORD.test(password) ? undefined : 'Mínimo 8 caracteres con mayúscula, minúscula, número y carácter especial.';
+
 export const storesError = (ids: string[]) => (ids.length ? undefined : 'Elegí al menos un local.');
 
 export function validateEmployee(form: EmployeeForm): { input?: NewEmployeeInput; errors?: Partial<Record<Field, string>> } {
@@ -21,9 +24,7 @@ export function validateEmployee(form: EmployeeForm): { input?: NewEmployeeInput
     email: /^\S+@\S+\.\S+$/.test(v.email) ? undefined : 'Ingresá un email válido.',
     firstName: nameError(v.firstName),
     lastName: nameError(v.lastName),
-    password: PASSWORD.test(v.password)
-      ? undefined
-      : 'Mínimo 8 caracteres con mayúscula, minúscula, número y carácter especial.',
+    password: passwordError(v.password),
     storeIds: isOwner ? undefined : storesError(v.storeIds),
   };
   const found = Object.fromEntries(Object.entries(errors).filter(([, m]) => m));

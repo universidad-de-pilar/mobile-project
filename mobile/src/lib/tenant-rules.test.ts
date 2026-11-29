@@ -1,12 +1,36 @@
 import { ApiError } from './api';
-import { isTenantSuspended, tenantErrorMessage, validateNewTenant } from './tenant-rules';
+import { isTenantSuspended, tenantErrorMessage, validateNewTenant, type NewTenantForm } from './tenant-rules';
 
-const valid = {
+const valid: NewTenantForm = {
   name: ' Acme ',
   slug: 'acme',
+  ownerMode: 'existing',
   ownerEmail: ' dueno@acme.com ',
+  ownerFirstName: '',
+  ownerLastName: '',
+  ownerPassword: '',
   storeName: 'Centro',
   storeSlug: 'centro',
+};
+
+const withNewOwner: NewTenantForm = {
+  ...valid,
+  ownerMode: 'create',
+  ownerFirstName: ' Juana ',
+  ownerLastName: ' Pérez ',
+  ownerPassword: 'Secreta#1',
+};
+
+const empty: NewTenantForm = {
+  name: '',
+  slug: '',
+  ownerMode: 'existing',
+  ownerEmail: '',
+  ownerFirstName: '',
+  ownerLastName: '',
+  ownerPassword: '',
+  storeName: '',
+  storeSlug: '',
 };
 
 describe('isTenantSuspended', () => {
@@ -37,9 +61,52 @@ describe('validateNewTenant', () => {
     });
   });
 
-  it('requires every field', () => {
-    const { errors } = validateNewTenant({ name: '', slug: '', ownerEmail: '', storeName: '', storeSlug: '' });
+  it('links an existing owner without sending owner data', () => {
+    const { input } = validateNewTenant({ ...valid, ownerFirstName: 'x', ownerPassword: 'x' });
+    expect(input).toBeDefined();
+    expect(input).not.toHaveProperty('owner');
+  });
+
+  it('sends the owner account when creating it', () => {
+    expect(validateNewTenant(withNewOwner)).toEqual({
+      input: {
+        name: 'Acme',
+        slug: 'acme',
+        owner_email: 'dueno@acme.com',
+        owner: { first_name: 'Juana', last_name: 'Pérez', password: 'Secreta#1' },
+        store: { name: 'Centro', slug: 'centro' },
+      },
+    });
+  });
+
+  it('requires every field when linking an existing owner', () => {
+    const { errors } = validateNewTenant(empty);
     expect(Object.keys(errors ?? {}).sort()).toEqual(['name', 'ownerEmail', 'slug', 'storeName', 'storeSlug']);
+  });
+
+  it('also requires the owner names and password when creating the account', () => {
+    const { errors } = validateNewTenant({ ...empty, ownerMode: 'create' });
+    expect(Object.keys(errors ?? {}).sort()).toEqual([
+      'name',
+      'ownerEmail',
+      'ownerFirstName',
+      'ownerLastName',
+      'ownerPassword',
+      'slug',
+      'storeName',
+      'storeSlug',
+    ]);
+  });
+
+  it('rejects owner names under 3 characters', () => {
+    const { errors } = validateNewTenant({ ...withNewOwner, ownerFirstName: ' Jo ', ownerLastName: 'Pe' });
+    expect(errors).toEqual({ ownerFirstName: 'Ingresá al menos 3 caracteres.', ownerLastName: 'Ingresá al menos 3 caracteres.' });
+  });
+
+  it.each(['Corta#1', 'sinmayus#1', 'SINMINUS#1', 'SinNumero#', 'SinEspecial1'])('rejects the weak password %s', (ownerPassword) => {
+    expect(validateNewTenant({ ...withNewOwner, ownerPassword }).errors?.ownerPassword).toBe(
+      'Mínimo 8 caracteres con mayúscula, minúscula, número y carácter especial.',
+    );
   });
 
   it.each([
@@ -73,7 +140,8 @@ describe('tenantErrorMessage', () => {
   it.each([
     [new ApiError(409, 'SLUG_TAKEN', 'x'), 'Ese slug ya está en uso.'],
     [new ApiError(400, 'INVALID_SLUG', 'x'), 'El slug es inválido o está reservado.'],
-    [new ApiError(404, 'USER_NOT_FOUND', 'x'), 'El dueño debe registrarse antes con ese email.'],
+    [new ApiError(404, 'USER_NOT_FOUND', 'x'), 'No hay una cuenta con ese email. Elegí "Crear cuenta del dueño".'],
+    [new ApiError(409, 'EMAIL_TAKEN', 'x'), 'Ese email ya está registrado. Elegí "El dueño ya tiene cuenta" para vincularlo.'],
     [new ApiError(403, null, 'x'), 'Solo el administrador de la plataforma puede hacer esto.'],
     [new ApiError(0, null, 'x'), 'No se pudo conectar con el servidor.'],
     [new Error('x'), 'No se pudo completar la operación.'],

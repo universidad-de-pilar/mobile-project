@@ -8,6 +8,7 @@ import { FieldRow, FormPanel, fieldInRow } from '@/components/admin/form-panel';
 import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
+import { SegmentButton } from '@/components/admin/choice';
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
@@ -18,14 +19,27 @@ import { useSession } from '@/context/SessionContext';
 import { createTenant, listTenants, setTenantActive, type Tenant } from '@/lib/admin-api';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
-import { tenantErrorMessage, validateNewTenant, type NewTenantForm } from '@/lib/tenant-rules';
+import { tenantErrorMessage, validateNewTenant, type NewTenantField, type NewTenantForm } from '@/lib/tenant-rules';
 
-const EMPTY: NewTenantForm = { name: '', slug: '', ownerEmail: '', storeName: '', storeSlug: '' };
+const EMPTY: NewTenantForm = {
+  name: '',
+  slug: '',
+  ownerMode: 'create',
+  ownerEmail: '',
+  ownerFirstName: '',
+  ownerLastName: '',
+  ownerPassword: '',
+  storeName: '',
+  storeSlug: '',
+};
 
-const FIELDS: { key: keyof NewTenantForm; label: string }[] = [
+const FIELDS: { key: NewTenantField; label: string }[] = [
   { key: 'name', label: 'Nombre del comercio' },
   { key: 'slug', label: 'Slug (URL)' },
-  { key: 'ownerEmail', label: 'Email del dueño (ya registrado)' },
+  { key: 'ownerEmail', label: 'Email del dueño' },
+  { key: 'ownerFirstName', label: 'Nombre del dueño' },
+  { key: 'ownerLastName', label: 'Apellido del dueño' },
+  { key: 'ownerPassword', label: 'Contraseña inicial' },
   { key: 'storeName', label: 'Nombre del primer local' },
   { key: 'storeSlug', label: 'Slug del primer local' },
 ];
@@ -45,7 +59,7 @@ export default function TenantsTab() {
   const [loaded, setLoaded] = useState<{ key: string; tenants?: Tenant[] } | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [creating, setCreating] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof NewTenantForm, string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<NewTenantField, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -140,20 +154,27 @@ export default function TenantsTab() {
   }
 
   const total = ready?.tenants?.length ?? 0;
-  const field = (key: keyof NewTenantForm) => {
+  const creatingOwner = form.ownerMode === 'create';
+  const field = (key: NewTenantField) => {
     const f = FIELDS.find((x) => x.key === key)!;
+    const personName = key === 'ownerFirstName' || key === 'ownerLastName';
     return (
       <TextField
-        label={f.label}
+        label={key === 'ownerEmail' && !creatingOwner ? 'Email del dueño (ya registrado)' : f.label}
         value={form[key]}
         onChangeText={(v) => setForm((s) => ({ ...s, [key]: v }))}
         error={fieldErrors[key]}
         editable={!sending}
-        autoCapitalize="none"
+        autoCapitalize={personName ? 'words' : 'none'}
         keyboardType={key === 'ownerEmail' ? 'email-address' : 'default'}
+        secureTextEntry={key === 'ownerPassword'}
         containerStyle={wide && fieldInRow}
       />
     );
+  };
+  const setOwnerMode = (ownerMode: NewTenantForm['ownerMode']) => {
+    setForm((s) => ({ ...s, ownerMode }));
+    setFieldErrors({});
   };
 
   return (
@@ -166,12 +187,12 @@ export default function TenantsTab() {
         {creating ? (
           <FormPanel
             title="Nuevo comercio"
-            description="El dueño tiene que estar registrado. El slug es el segmento de la URL del comercio."
+            description="Podés crear la cuenta del dueño acá o vincular una ya registrada. El slug es el segmento de la URL del comercio."
             error={error}
             style={wide && styles.form}
             actions={
               <>
-                <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setCreating(false)} disabled={sending} />
+                <Button title="Cancelar" variant="secondary" size="compact" onPress={() => { setForm(EMPTY); setFieldErrors({}); setError(null); setCreating(false); }} disabled={sending} />
                 <Button title="Crear comercio" size="compact" onPress={() => void create()} loading={sending} />
               </>
             }
@@ -180,7 +201,30 @@ export default function TenantsTab() {
               {field('name')}
               {field('slug')}
             </FieldRow>
-            {field('ownerEmail')}
+            <View style={styles.owner}>
+              <Text style={styles.ownerLabel}>Dueño</Text>
+              <View style={styles.segments}>
+                <SegmentButton label="Crear cuenta del dueño" selected={creatingOwner} disabled={sending} onPress={() => setOwnerMode('create')} />
+                <SegmentButton label="El dueño ya tiene cuenta" selected={!creatingOwner} disabled={sending} onPress={() => setOwnerMode('existing')} />
+              </View>
+              <Text style={styles.muted}>
+                {creatingOwner ? 'Entra al backoffice con su email y esta contraseña.' : 'Se vincula la cuenta registrada con ese email.'}
+              </Text>
+            </View>
+            {creatingOwner ? (
+              <>
+                <FieldRow wide={wide}>
+                  {field('ownerEmail')}
+                  {field('ownerPassword')}
+                </FieldRow>
+                <FieldRow wide={wide}>
+                  {field('ownerFirstName')}
+                  {field('ownerLastName')}
+                </FieldRow>
+              </>
+            ) : (
+              field('ownerEmail')
+            )}
             <FieldRow wide={wide}>
               {field('storeName')}
               {field('storeSlug')}
@@ -241,6 +285,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   content: { padding: Layout.screenPadding, gap: Spacing.lg },
   form: { maxWidth: 720 },
+  owner: { gap: Spacing.xs },
+  ownerLabel: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  segments: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
