@@ -3,21 +3,27 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { HeaderCell, TableFrame, TableHeader } from '@/components/admin/data-table';
+import { FormPanel } from '@/components/admin/form-panel';
+import { PageHeader } from '@/components/admin/page-header';
+import { PRODUCT_COLUMNS, ProductRow } from '@/components/admin/product-row';
 import { Button } from '@/components/ui/mostrador/button';
-import { Chip } from '@/components/ui/mostrador/chip';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { ListRow } from '@/components/ui/mostrador/list-row';
+import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
+import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
+import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
 import { narrowBlock, useWide, wideGrid } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
-import { createCategory, listCategories, listProducts, type Category, type Product } from '@/lib/admin-api';
-import { formatPrice } from '@/lib/format-price';
-import { categoryErrorMessage, filterAdminProducts } from '@/lib/product-rules';
+import { createCategory, listCategories, listProducts, updateProduct, type Category, type Product } from '@/lib/admin-api';
+import { categoryErrorMessage, filterAdminProducts, productErrorMessage } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 
 type Result = { key: string; data?: { categories: Category[]; products: Product[] } };
+
+// Clave de la pestaña "Todas" (sin filtro de categoría).
+const ALL = 'all';
 
 export default function CatalogTab() {
   const router = useRouter();
@@ -35,11 +41,14 @@ export default function CatalogTab() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
-  const [compact, setCompact] = useState(false);
+  // En pantalla ancha la tabla es la vista inicial; en el celular, las tarjetas.
+  const [compact, setCompact] = useState(wide);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [savingIds, setSavingIds] = useState<string[]>([]);
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const lock = useRef(createSubmitLock()).current;
 
   const can = (code: string) => Boolean(me?.permissions.includes(code));
@@ -77,17 +86,45 @@ export default function CatalogTab() {
     }
   }
 
+  function setAvailableLocally(id: string, isAvailable: boolean) {
+    setResult((r) =>
+      r?.data
+        ? { ...r, data: { ...r.data, products: r.data.products.map((p) => (p.product_id === id ? { ...p, is_available: isAvailable } : p)) } }
+        : r,
+    );
+  }
+
+  // Cambio optimista: se ve al instante y vuelve atrás si el PATCH falla.
+  async function toggleAvailable(product: Product, isAvailable: boolean) {
+    const id = product.product_id;
+    setSavingIds((ids) => [...ids, id]);
+    setRowError(null);
+    setAvailableLocally(id, isAvailable);
+    try {
+      await updateProduct(id, { is_available: isAvailable });
+    } catch (e) {
+      setAvailableLocally(id, !isAvailable);
+      setRowError({ id, message: productErrorMessage(e) });
+    } finally {
+      setSavingIds((ids) => ids.filter((x) => x !== id));
+    }
+  }
+
   const loaded = result?.key === key ? result : null;
   const data = loaded?.data;
   const products = data ? filterAdminProducts(data.products, { categoryId: activeId, query, onlyAvailable }) : [];
   const filtering = Boolean(query.trim()) || onlyAvailable;
+  const categoryName = new Map(data?.categories.map((c) => [c.category_id, c.name]));
+  const total = data?.products.length ?? 0;
+  const noun = (n: number) => (n === 1 ? 'producto' : 'productos');
+  const count = products.length === total ? `${total} ${noun(total)}` : `${products.length} de ${total} ${noun(total)}`;
 
   let body;
   if (!loaded) {
-    body = <FeedbackState type="loading" title="Cargando catálogo..." message="Un momento." />;
+    body = <AdminState type="loading" title="Cargando catálogo..." message="Un momento." />;
   } else if (!data) {
     body = (
-      <FeedbackState
+      <AdminState
         type="error"
         title="No pudimos cargar el catálogo"
         message="Revisá la conexión e intentá nuevamente."
@@ -96,50 +133,44 @@ export default function CatalogTab() {
       />
     );
   } else if (products.length === 0 && filtering) {
-    body = <FeedbackState type="empty" title="Sin resultados" message="Ningún producto coincide con la búsqueda o los filtros." />;
+    body = <AdminState type="empty" title="Sin resultados" message="Ningún producto coincide con la búsqueda o los filtros." />;
   } else if (products.length === 0) {
     body = (
-      <FeedbackState
+      <AdminState
         type="empty"
         title="No hay productos"
-        message={can('products:create') ? 'Agregá el primero con "+ Nuevo producto".' : 'Todavía no hay productos en esta categoría.'}
+        message={can('products:create') ? 'Agregá el primero con "Nuevo producto".' : 'Todavía no hay productos en esta categoría.'}
       />
     );
   } else {
-    body = (
-      <View style={compact ? styles.table : [styles.list, wide && wideGrid(320)]}>
-        {compact ? (
-          <View style={[styles.dense, styles.denseHeader]}>
-            <Text style={[styles.headerText, styles.denseName]}>Producto</Text>
-            {wide ? <Text style={[styles.headerText, styles.denseSku]}>SKU</Text> : null}
-            {wide ? <Text style={[styles.headerText, styles.denseState]}>Estado</Text> : null}
-            <Text style={styles.headerText}>Precio</Text>
-          </View>
-        ) : null}
-        {products.map((p) => {
-          const onPress = can('products:update') ? () => router.push(`/admin/catalogo/${p.product_id}`) : undefined;
-          return compact ? (
-            <Pressable key={p.product_id} accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={styles.dense}>
-              <View style={styles.denseName}>
-                <Text numberOfLines={1} style={styles.denseTitle}>{p.name}</Text>
-                {!wide && p.sku ? <Text numberOfLines={1} style={styles.denseMuted}>{p.sku}</Text> : null}
-              </View>
-              {wide ? <Text numberOfLines={1} style={[styles.denseMuted, styles.denseSku]}>{p.sku ?? '—'}</Text> : null}
-              {wide ? <Text style={[styles.denseMuted, styles.denseState]}>{p.is_available ? 'Disponible' : 'No disponible'}</Text> : null}
-              <Text style={styles.denseTitle}>{formatPrice(p.price)}</Text>
-            </Pressable>
-          ) : (
-          <ListRow
+    const canEdit = can('products:update');
+    const rows = products.map((p) => (
+          <ProductRow
             key={p.product_id}
-            title={p.name}
-            detail={[p.sku, p.is_available ? 'Disponible' : 'No disponible'].filter(Boolean).join(' · ')}
-            value={formatPrice(p.price)}
-            image={p.image_url}
-            onPress={onPress}
+            product={p}
+            category={activeId ? undefined : categoryName.get(p.category_id)}
+            layout={compact ? 'table' : 'card'}
+            showSku={compact && wide}
+            onPress={canEdit ? () => router.push(`/admin/catalogo/${p.product_id}`) : undefined}
+            onToggleAvailable={canEdit ? (value) => toggleAvailable(p, value) : undefined}
+            saving={savingIds.includes(p.product_id)}
+            error={rowError?.id === p.product_id ? rowError.message : null}
           />
-          );
-        })}
-      </View>
+    ));
+    body = compact ? (
+      <TableFrame>
+        <TableHeader>
+          <View style={styles.thumbSpace} />
+          <HeaderCell style={styles.headerName}>Producto</HeaderCell>
+          {wide ? <HeaderCell style={PRODUCT_COLUMNS.sku}>SKU</HeaderCell> : null}
+          <HeaderCell style={PRODUCT_COLUMNS.state}>Estado</HeaderCell>
+          <HeaderCell style={PRODUCT_COLUMNS.price} align="right">Precio</HeaderCell>
+          {canEdit ? <View style={styles.chevronSpace} /> : null}
+        </TableHeader>
+        {rows}
+      </TableFrame>
+    ) : (
+      <View style={[styles.cards, wide && wideGrid(340)]}>{rows}</View>
     );
   }
 
@@ -147,35 +178,59 @@ export default function CatalogTab() {
     <View style={styles.screen}>
       <TopBar title="Catálogo" store={store?.name} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {data && can('products:create') ? (
-          <Button title="+ Nuevo producto" size="sm" onPress={() => router.push('/admin/catalogo/nuevo')} fullWidth style={wide && narrowBlock} />
+        {data ? (
+          <PageHeader summary={count}>
+            {can('categories:create') ? (
+              <Button title="Nueva categoría" variant="secondary" size="compact" onPress={() => setAdding((v) => !v)} />
+            ) : null}
+            {can('products:create') ? (
+              <Button title="Nuevo producto" size="compact" onPress={() => router.push('/admin/catalogo/nuevo')} />
+            ) : null}
+          </PageHeader>
+        ) : null}
+        {adding ? (
+          <FormPanel
+            title="Nueva categoría"
+            error={addError}
+            style={wide && narrowBlock}
+            actions={
+              <>
+                <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setAdding(false)} disabled={sending} />
+                <Button title="Agregar categoría" size="compact" onPress={addCategory} loading={sending} />
+              </>
+            }
+          >
+            <TextField label="Nombre" value={newName} onChangeText={setNewName} editable={!sending} maxLength={80} onSubmitEditing={addCategory} />
+          </FormPanel>
         ) : null}
         {data ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-            <Chip label="Todas" active={!activeId} onPress={() => setActiveId(null)} />
-            {data.categories.map((c) => (
-              <Chip key={c.category_id} label={c.name} active={activeId === c.category_id} onPress={() => setActiveId(c.category_id)} />
-            ))}
-            {can('categories:create') ? <Chip label="+ Categoría" onPress={() => setAdding((v) => !v)} /> : null}
-          </ScrollView>
+          <UnderlineTabs
+            items={[{ key: ALL, label: 'Todas' }, ...data.categories.map((c) => ({ key: c.category_id, label: c.name }))]}
+            activeKey={activeId ?? ALL}
+            onSelect={(k) => setActiveId(k === ALL ? null : k)}
+          />
         ) : null}
         {data ? (
-          <View style={[styles.adding, wide && narrowBlock]}>
-            <View style={styles.filters}>
-              <TextField
-                accessibilityLabel="Buscar por nombre o SKU"
-                placeholder="Buscar por nombre o SKU"
-                value={query}
-                onChangeText={setQuery}
-                autoCapitalize="none"
-                autoCorrect={false}
-                containerStyle={styles.search}
-              />
-              <Chip label="Disponibles" active={onlyAvailable} onPress={() => setOnlyAvailable((v) => !v)} />
+          <View style={styles.toolbar}>
+            <TextField
+              accessibilityLabel="Buscar por nombre o SKU"
+              placeholder="Buscar por nombre o SKU"
+              value={query}
+              onChangeText={setQuery}
+              autoCapitalize="none"
+              autoCorrect={false}
+              containerStyle={[styles.search, wide && styles.searchWide]}
+              inputStyle={styles.searchInput}
+            />
+            <View style={styles.toolbarEnd}>
+              <View style={styles.filter}>
+                <Toggle label="Solo disponibles" value={onlyAvailable} onValueChange={setOnlyAvailable} />
+                <Text style={styles.filterText}>Solo disponibles</Text>
+              </View>
               <View style={styles.viewSwitch}>
                 {([
+                  [true, 'list-outline', 'Vista de tabla'],
                   [false, 'grid-outline', 'Vista de tarjetas'],
-                  [true, 'list-outline', 'Vista compacta'],
                 ] as const).map(([value, icon, label]) => {
                   const selected = compact === value;
                   return (
@@ -185,22 +240,14 @@ export default function CatalogTab() {
                       accessibilityLabel={label}
                       accessibilityState={{ selected }}
                       onPress={() => setCompact(value)}
-                      hitSlop={{ top: 2, bottom: 2 }}
                       style={[styles.viewOption, selected && styles.viewOptionActive]}
                     >
-                      <Ionicons name={icon} size={20} color={selected ? Colors.surface : Colors.muted} />
+                      <Ionicons name={icon} size={18} color={selected ? Colors.ink : Colors.muted} />
                     </Pressable>
                   );
                 })}
               </View>
             </View>
-          </View>
-        ) : null}
-        {adding ? (
-          <View style={[styles.adding, wide && narrowBlock]}>
-            <TextField label="Nueva categoría" value={newName} onChangeText={setNewName} editable={!sending} maxLength={80} onSubmitEditing={addCategory} />
-            {addError ? <Text accessibilityRole="alert" style={styles.error}>{addError}</Text> : null}
-            <Button title="Agregar categoría" onPress={addCategory} loading={sending} fullWidth />
           </View>
         ) : null}
         {body}
@@ -211,36 +258,28 @@ export default function CatalogTab() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md },
-  chips: { gap: Spacing.sm },
-  list: { gap: Spacing.md },
-  adding: { gap: Spacing.sm },
-  filters: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.sm },
-  search: { flex: 1, width: 'auto', minWidth: 160 },
+  content: { padding: Layout.screenPadding, gap: Spacing.lg },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md },
+  search: { flex: 1, width: 'auto', minWidth: 220 },
+  searchWide: { flexGrow: 0, flexBasis: 360 },
+  searchInput: { minHeight: 44, paddingVertical: 10, borderRadius: Radius.sm },
+  toolbarEnd: { flexDirection: 'row', alignItems: 'center', gap: Spacing.lg, marginLeft: 'auto' },
+  filter: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  filterText: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   viewSwitch: {
     flexDirection: 'row',
-    padding: 2,
-    borderRadius: Radius.pill,
+    padding: 3,
+    gap: 2,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.subtle,
     borderWidth: 1,
     borderColor: Colors.border,
-    backgroundColor: Colors.surface,
   },
-  viewOption: {
-    width: Layout.minTouchTarget,
-    height: Layout.minTouchTarget - 4,
-    borderRadius: Radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewOptionActive: { backgroundColor: Colors.ink },
-  table: { backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md, overflow: 'hidden' },
-  dense: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: Colors.border },
-  denseHeader: { backgroundColor: Colors.bg },
-  headerText: { color: Colors.muted, fontFamily: Fonts.bold, fontSize: Typography.micro, textTransform: 'uppercase' },
-  denseName: { flex: 2 },
-  denseSku: { flex: 1 },
-  denseState: { width: 110 },
-  denseTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.caption },
-  denseMuted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
-  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
+  viewOption: { width: 38, height: 36, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  viewOptionActive: { backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
+  // Mismo ancho que la miniatura de ProductRow para alinear las columnas.
+  thumbSpace: { width: 36 },
+  headerName: { flex: 2 },
+  chevronSpace: { width: 16 },
+  cards: { gap: Spacing.sm },
 });

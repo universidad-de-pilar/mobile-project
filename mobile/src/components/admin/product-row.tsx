@@ -1,0 +1,146 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
+import { Toggle } from '@/components/ui/mostrador/toggle';
+import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import type { Product } from '@/lib/admin-api';
+import { formatPrice } from '@/lib/format-price';
+
+type ProductRowProps = {
+  product: Product;
+  category?: string;
+  /** `table`: fila de la tabla; `card`: tarjeta suelta. */
+  layout: 'table' | 'card';
+  /** Muestra la columna de SKU (solo tabla ancha). */
+  showSku?: boolean;
+  onPress?: () => void;
+  /** Sin handler (sin permiso) el estado se muestra como etiqueta. */
+  onToggleAvailable?: (value: boolean) => void;
+  saving?: boolean;
+  error?: string | null;
+};
+
+export function ProductRow({ product, category, layout, showSku, onPress, onToggleAvailable, saving, error }: ProductRowProps) {
+  const { focusProps, ringStyle } = useFocusRing();
+  const table = layout === 'table';
+  const available = product.is_available;
+  const status = available ? 'Disponible' : 'No disponible';
+  const meta = [category, !showSku && product.sku].filter(Boolean).join(' · ');
+
+  return (
+    <Pressable
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={onPress ? `Editar ${product.name}` : undefined}
+      disabled={!onPress}
+      onPress={onPress}
+      {...focusProps}
+      style={({ hovered }) => [table ? styles.row : styles.card, hovered && onPress && styles.hovered, ringStyle]}
+    >
+      <View style={styles.main}>
+        <Thumb uri={product.image_url} />
+        <View style={styles.nameCell}>
+          <Text numberOfLines={1} style={[styles.name, !available && styles.unavailable]}>{product.name}</Text>
+          {table ? (
+            meta ? <Text numberOfLines={1} style={styles.meta}>{meta}</Text> : null
+          ) : (
+            // En tarjeta el precio va debajo del nombre para no recortarlo en el celular.
+            <Text numberOfLines={1} style={styles.meta}>
+              <Text style={[styles.cardPrice, styles.numeric]}>{formatPrice(product.price)}</Text>
+              {meta ? ` · ${meta}` : ''}
+            </Text>
+          )}
+        </View>
+        {showSku ? <Text numberOfLines={1} style={[styles.sku, styles.numeric]}>{product.sku ?? '—'}</Text> : null}
+        <View style={[styles.stateCell, !table && styles.autoWidth]}>
+          {onToggleAvailable ? (
+            <>
+              <Toggle
+                label={`Disponible: ${product.name}`}
+                value={available}
+                disabled={saving}
+                onValueChange={onToggleAvailable}
+              />
+              {table ? <Text style={styles.stateText}>{status}</Text> : null}
+            </>
+          ) : (
+            <View style={[styles.badge, available ? styles.badgeOn : styles.badgeOff]}>
+              <Text style={[styles.badgeText, { color: available ? Colors.success : Colors.muted }]}>{status}</Text>
+            </View>
+          )}
+        </View>
+        {table ? <Text style={[styles.price, styles.numeric]}>{formatPrice(product.price)}</Text> : null}
+        {onPress ? <Ionicons name="chevron-forward" size={16} color={Colors.muted} /> : null}
+      </View>
+      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+    </Pressable>
+  );
+}
+
+function Thumb({ uri }: { uri: string | null }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.thumb}>
+      {uri && !broken ? (
+        <Image source={{ uri }} style={styles.thumbImage} contentFit="cover" onError={() => setBroken(true)} />
+      ) : (
+        <Ionicons name="image-outline" size={16} color={Colors.muted} />
+      )}
+    </View>
+  );
+}
+
+export const PRODUCT_COLUMNS = {
+  sku: { flex: 1 },
+  state: { width: 168 },
+  price: { width: 96 },
+} as const;
+
+const styles = StyleSheet.create({
+  row: {
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    gap: Spacing.xs,
+  },
+  card: {
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
+    gap: Spacing.xs,
+  },
+  hovered: { backgroundColor: Colors.subtle },
+  main: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, minHeight: 40 },
+  thumb: {
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+    backgroundColor: Colors.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  thumbImage: { width: '100%', height: '100%' },
+  nameCell: { flex: 2, minWidth: 0, gap: 1 },
+  name: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  unavailable: { color: Colors.muted },
+  meta: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
+  sku: { ...PRODUCT_COLUMNS.sku, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  stateCell: { ...PRODUCT_COLUMNS.state, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  autoWidth: { width: 'auto' },
+  stateText: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  badge: { paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.pill },
+  badgeOn: { backgroundColor: Colors.successSoft },
+  badgeOff: { backgroundColor: Colors.subtle },
+  badgeText: { fontFamily: Fonts.bold, fontSize: Typography.micro },
+  price: { ...PRODUCT_COLUMNS.price, textAlign: 'right', color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  cardPrice: { color: Colors.ink, fontFamily: Fonts.bold },
+  numeric: { fontVariant: ['tabular-nums'] },
+  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small, paddingLeft: 36 + Spacing.md },
+});
