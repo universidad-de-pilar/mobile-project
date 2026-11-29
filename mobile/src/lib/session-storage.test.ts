@@ -4,7 +4,7 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(),
 }));
 
-// La clave guarda una sesión por tenant: cambiar de comercio no cierra la otra.
+// Una sola sesión guardada: el comercio activo se resuelve aparte (active-tenant).
 const store = new Map<string, string>();
 
 function fakeWindow() {
@@ -17,57 +17,52 @@ function fakeWindow() {
   };
 }
 
-function load(tenant: string | null) {
+function load(os: 'web' | 'ios') {
   jest.resetModules();
-  fakeWindow();
-  jest.doMock('react-native', () => ({ Platform: { OS: 'web' } }));
-  jest.doMock('@/lib/tenant', () => ({ resolveTenantSlug: () => tenant }));
+  if (os === 'web') fakeWindow();
+  else delete (globalThis as { window?: unknown }).window;
+  jest.doMock('react-native', () => ({ Platform: { OS: os } }));
   let storage!: typeof import('./session-storage');
+  let secureStore!: { getItemAsync: jest.Mock; setItemAsync: jest.Mock; deleteItemAsync: jest.Mock };
   jest.isolateModules(() => {
     storage = jest.requireActual<typeof import('./session-storage')>('./session-storage');
+    secureStore = jest.requireMock('expo-secure-store');
   });
-  return storage;
+  return { storage, secureStore };
 }
 
 describe('session-storage', () => {
   beforeEach(() => store.clear());
 
-  it('guarda el token bajo el slug del tenant', async () => {
-    const storage = load('local1');
+  it('guarda el token bajo la clave única', async () => {
+    const { storage } = load('web');
     await storage.saveToken('abc');
-    expect([...store.keys()]).toEqual(['mostrador.token.local1']);
+    expect([...store.keys()]).toEqual(['mostrador.token']);
   });
 
-  it('sin tenant usa el separador con guion', async () => {
-    const storage = load(null);
-    await storage.saveToken('abc');
-    expect([...store.keys()]).toEqual(['mostrador.token.-']);
+  it('lee el token guardado', async () => {
+    store.set('mostrador.token', 'abc');
+    const { storage } = load('web');
+    await expect(storage.loadToken()).resolves.toBe('abc');
   });
 
-  it('lee y borra solo la clave del tenant actual', async () => {
-    store.set('mostrador.token.local1', 'uno');
-    store.set('mostrador.token.local2', 'dos');
-    const storage = load('local1');
-    expect(await storage.loadToken()).toBe('uno');
+  it('borra el token', async () => {
+    store.set('mostrador.token', 'abc');
+    const { storage } = load('web');
     await storage.clearToken();
-    expect([...store.keys()]).toEqual(['mostrador.token.local2']);
+    expect(store.size).toBe(0);
   });
 
-  // El modo soporte guarda el token root bajo el slug del comercio destino
-  // sin tocar la sesión de plataforma.
-  it('guarda el token bajo un slug explícito', async () => {
-    store.set('mostrador.token.admin', 'root');
-    const storage = load('admin');
-    await storage.saveTokenTo('local1', 'root');
-    expect(store.get('mostrador.token.local1')).toBe('root');
-    expect(store.get('mostrador.token.admin')).toBe('root');
-  });
+  it('en nativo usa SecureStore', async () => {
+    const { storage, secureStore } = load('ios');
+    secureStore.getItemAsync.mockResolvedValueOnce('abc');
+    await expect(storage.loadToken()).resolves.toBe('abc');
+    expect(secureStore.getItemAsync).toHaveBeenCalledWith('mostrador.token');
 
-  it('borra solo el slug indicado', async () => {
-    store.set('mostrador.token.local1', 'root');
-    store.set('mostrador.token.admin', 'root');
-    const storage = load('local1');
-    await storage.clearTokenFrom('local1');
-    expect([...store.keys()]).toEqual(['mostrador.token.admin']);
+    await storage.saveToken('otro');
+    expect(secureStore.setItemAsync).toHaveBeenCalledWith('mostrador.token', 'otro');
+
+    await storage.clearToken();
+    expect(secureStore.deleteItemAsync).toHaveBeenCalledWith('mostrador.token');
   });
 });

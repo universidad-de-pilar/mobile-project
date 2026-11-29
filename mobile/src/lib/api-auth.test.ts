@@ -1,4 +1,5 @@
-import { ApiError, authRequest, configureAuth, login } from './api';
+import { setActiveTenant } from './active-tenant';
+import { ApiError, authRequest, configureAuth, getMyTenants, login } from './api';
 
 const respond = (status: number, body: unknown) =>
   jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
@@ -52,5 +53,39 @@ describe('login', () => {
   it('returns the access token', async () => {
     globalThis.fetch = respond(200, { access_token: 't' }) as typeof fetch;
     await expect(login('a@b.co', 'password1')).resolves.toBe('t');
+  });
+});
+
+describe('tenant header', () => {
+  beforeEach(async () => {
+    configureAuth({ getToken: () => 'tok', onUnauthorized: jest.fn() });
+    await setActiveTenant(null);
+  });
+
+  it('authenticated calls send the active tenant', async () => {
+    await setActiveTenant('local1');
+    const fetchMock = respond(200, {});
+    globalThis.fetch = fetchMock as typeof fetch;
+    await authRequest('/x');
+    expect(fetchMock.mock.calls[0][1].headers['X-Tenant-Slug']).toBe('local1');
+  });
+
+  it('omits the header when there is no active tenant', async () => {
+    const fetchMock = respond(200, {});
+    globalThis.fetch = fetchMock as typeof fetch;
+    await authRequest('/x');
+    expect(fetchMock.mock.calls[0][1].headers['X-Tenant-Slug']).toBeUndefined();
+  });
+
+  it('getMyTenants never sends the tenant header', async () => {
+    await setActiveTenant('local1');
+    const body = { is_root: false, tenants: [] };
+    const fetchMock = respond(200, body);
+    globalThis.fetch = fetchMock as typeof fetch;
+    await expect(getMyTenants()).resolves.toEqual(body);
+    expect(fetchMock.mock.calls[0][0]).toContain('/me/tenants');
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers['X-Tenant-Slug']).toBeUndefined();
+    expect(headers.Authorization).toBe('Bearer tok');
   });
 });

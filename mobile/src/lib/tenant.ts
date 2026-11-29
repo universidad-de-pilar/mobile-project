@@ -18,15 +18,13 @@ export function tenantFromPath(pathname: string): string | null {
   return TENANT_SLUG_PATTERN.test(slug) && !RESERVED_TENANT_SLUGS.includes(slug) ? slug : null;
 }
 
+/** En web el tenant vive en la ruta; en nativo no hay ruta pública, así que no hay slug. */
 export function resolveTenantSlug(): string | null {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') return process.env.EXPO_PUBLIC_TENANT_SLUG || null;
-  // En web el tenant vive en la ruta; sin fallback de env para no mezclar locales.
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   return tenantFromPath(window.location.pathname);
 }
 
-/** Prefija `/{tenant}` en la web; la raíz de plataforma y la app nativa usan `/admin`. */
+/** El backoffice es uno solo: el comercio activo viaja en X-Tenant-Slug, no en la URL. */
 export function adminHref(path: string): Href {
-  const tenant = resolveTenantSlug();
-  const prefix = Platform.OS === 'web' && tenant && tenant !== 'admin' ? `/${tenant}/admin` : '/admin';
-  return `${prefix}${path}` as Href;
+  return `/admin${path}` as Href;
 }

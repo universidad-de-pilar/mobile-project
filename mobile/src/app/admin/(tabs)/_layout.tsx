@@ -15,17 +15,17 @@ import { adminHref } from '@/lib/tenant';
 const ALL_TABS = [...TENANT_TABS, ...PLATFORM_TABS];
 
 export default function TabsLayout() {
-  const { status, me, signOut, exitSupport } = useSession();
+  const { status, me, signOut, exitSupport, canSwitchTenant, switchTenant } = useSession();
   const wide = useWide();
   const segments = useSegments() as string[];
   if (status === 'loading') return null;
   if (status === 'out') return <Redirect href={adminHref('/login')} />;
+  if (status === 'pick') return <Redirect href={adminHref('/tenants')} />;
 
   // El root de plataforma no tiene backoffice de comercio: solo sus cuatro pantallas.
   const platformRoot = isPlatformRoot(me);
   const visible = adminTabs(me);
-  // Los segmentos del tenant no cuentan: un slug no debe confundirse con una pestaña.
-  const current = activeTabKey(segments.slice(segments.indexOf('admin') + 1), ALL_TABS);
+  const current = activeTabKey(segments, ALL_TABS);
   if (current && !visible.some((t) => t.key === current)) {
     return <Redirect href={adminHref(`/${platformRoot ? PLATFORM_HOME : (visible[0]?.key ?? PLATFORM_HOME)}`)} />;
   }
@@ -47,7 +47,12 @@ export default function TabsLayout() {
                 onSelect={(key) => navigation.navigate(key)}
                 footer={
                   me ? (
-                    <SessionFooter name={`${me.user.first_name} ${me.user.last_name}`} email={me.user.email} onSignOut={() => void signOut()} />
+                    <SessionFooter
+                      name={`${me.user.first_name} ${me.user.last_name}`}
+                      email={me.user.email}
+                      onSignOut={() => void signOut()}
+                      onSwitchTenant={canSwitchTenant ? () => void switchTenant() : undefined}
+                    />
                   ) : null
                 }
               />

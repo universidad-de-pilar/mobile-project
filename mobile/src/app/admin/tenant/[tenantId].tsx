@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { HeaderCell, TABLE_ROW_PADDING, TableFrame, TableHeader } from '@/components/admin/data-table';
@@ -209,23 +209,19 @@ export default function TenantDetail() {
               title="Soporte"
               description="Entrá al backoffice del comercio con tu usuario root. Para volver, usá el banner superior."
             >
-              {Platform.OS !== 'web' ? (
-                <Text style={styles.hint}>El modo soporte solo está disponible en la web.</Text>
-              ) : (
-                <View style={styles.field}>
-                  <Button
-                    title="Entrar como soporte"
-                    size="compact"
-                    disabled={!summary!.is_active}
-                    onPress={() => void enterAsSupport()}
-                    loading={enteringSupport}
-                    style={styles.inlineAction}
-                  />
-                  {summary!.is_active ? null : (
-                    <Text style={styles.hint}>El comercio está suspendido: reactivalo arriba para entrar como soporte.</Text>
-                  )}
-                </View>
-              )}
+              <View style={styles.field}>
+                <Button
+                  title="Entrar como soporte"
+                  size="compact"
+                  disabled={!summary!.is_active}
+                  onPress={() => void enterAsSupport()}
+                  loading={enteringSupport}
+                  style={styles.inlineAction}
+                />
+                {summary!.is_active ? null : (
+                  <Text style={styles.hint}>El comercio está suspendido: reactivalo arriba para entrar como soporte.</Text>
+                )}
+              </View>
             </FormSection>
 
             <FormSection wide={wide} title="Locales" description={`${summary!.stores.length} ${summary!.stores.length === 1 ? 'local' : 'locales'}`}>

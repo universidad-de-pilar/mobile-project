@@ -10,7 +10,7 @@ import { useSession } from '@/context/SessionContext';
 import { login } from '@/lib/api';
 import { loginErrorMessage, validateLogin } from '@/lib/login-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
-import { adminHref, resolveTenantSlug } from '@/lib/tenant';
+import { adminHref } from '@/lib/tenant';
 
 export default function LoginScreen() {
   const { status, signIn } = useSession();
@@ -22,9 +22,8 @@ export default function LoginScreen() {
   const lock = useRef(createSubmitLock()).current;
 
   if (status === 'loading') return null;
-  if (status === 'in') return <Redirect href={adminHref('/catalogo')} />;
-
-  const tenant = resolveTenantSlug() ?? '';
+  if (status === 'in') return <Redirect href={adminHref('')} />;
+  if (status === 'pick') return <Redirect href={adminHref('/tenants')} />;
 
   async function submit() {
     const errors = validateLogin(email, password);
@@ -81,7 +80,6 @@ export default function LoginScreen() {
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           <Button title="Ingresar" size="compact" onPress={submit} loading={sending} fullWidth style={styles.submit} />
         </View>
-        {tenant ? <Text style={styles.host}>{tenant}</Text> : null}
       </View>
     </ScrollView>
   );
@@ -114,5 +112,4 @@ const styles = StyleSheet.create({
   subtitle: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   submit: { minHeight: 44, marginTop: Spacing.xs },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
-  host: { textAlign: 'center', color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
 });

@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 
+import { getActiveTenant } from '@/lib/active-tenant';
 import { resolveTenantSlug } from '@/lib/tenant';
 
 export type PublicProduct = {
@@ -79,8 +80,13 @@ export function configureAuth(next: Auth | null) {
   auth = next;
 }
 
-async function send<T>(path: string, init: RequestInit | undefined, authenticated: boolean): Promise<T> {
-  const tenant = resolveTenantSlug();
+// `null` omite el header: lo usan los endpoints de plataforma (ej. /me/tenants).
+async function send<T>(
+  path: string,
+  init: RequestInit | undefined,
+  authenticated: boolean,
+  tenant: string | null = authenticated ? getActiveTenant() : resolveTenantSlug(),
+): Promise<T> {
   const token = authenticated ? auth?.getToken() : null;
   let response: Response;
   try {
@@ -123,6 +129,21 @@ export type Me = {
   permissions: string[];
   is_root: boolean;
 };
+
+/** Comercio al que el usuario puede entrar; el rol es el del usuario dentro de él. */
+export type TenantMembership = {
+  tenant_id: string;
+  name: string;
+  slug: string;
+  role: string;
+  is_active: boolean;
+  tenant_active: boolean;
+};
+
+export type MyTenants = { is_root: boolean; tenants: TenantMembership[] };
+
+/** Sin X-Tenant-Slug: lista todos los comercios del usuario, no los del comercio activo. */
+export const getMyTenants = () => send<MyTenants>('/me/tenants', undefined, true, null);
 
 export async function login(email: string, password: string): Promise<string> {
   const { access_token } = await request<{ access_token: string }>('/auth/login', {

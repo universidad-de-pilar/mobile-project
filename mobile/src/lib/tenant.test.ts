@@ -1,4 +1,4 @@
-import { tenantFromPath } from './tenant';
+import { adminHref, tenantFromPath } from './tenant';
 
 describe('tenantFromPath', () => {
   it('toma el primer segmento de la ruta', () => {
@@ -64,29 +64,22 @@ describe('resolveTenantSlug', () => {
     cleanup();
   });
 
-  it('en nativo ignora la ruta', () => {
+  it('en nativo no hay slug: la ruta es de la app, no del comercio', () => {
     const { resolveTenantSlug, cleanup } = withPlatform('ios', '/local9/palermo');
-    expect(resolveTenantSlug()).not.toBe('local9');
+    expect(resolveTenantSlug()).toBeNull();
     cleanup();
   });
 });
 
 describe('adminHref', () => {
-  it('en web con tenant conserva el prefijo', () => {
-    const { adminHref, cleanup } = withPlatform('web', '/local1/admin/catalogo');
-    expect(adminHref('/equipo')).toBe('/local1/admin/equipo');
-    cleanup();
+  it('usa siempre la raíz de plataforma', () => {
+    expect(adminHref('/equipo')).toBe('/admin/equipo');
+    expect(adminHref('')).toBe('/admin');
   });
 
-  it('en web sin tenant usa la raíz de plataforma', () => {
-    const { adminHref, cleanup } = withPlatform('web', '/admin/login');
-    expect(adminHref('/catalogo')).toBe('/admin/catalogo');
-    cleanup();
-  });
-
-  it('en nativo usa la raíz de plataforma', () => {
-    const { adminHref, cleanup } = withPlatform('ios');
-    expect(adminHref('/catalogo')).toBe('/admin/catalogo');
+  it('en web ignora el slug de la ruta', () => {
+    const { adminHref: href, cleanup } = withPlatform('web', '/local1/admin/catalogo');
+    expect(href('/equipo')).toBe('/admin/equipo');
     cleanup();
   });
 });

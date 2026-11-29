@@ -17,7 +17,7 @@ import { createSubmitLock } from '@/lib/submit-lock';
 type Loaded = { key: string; store?: Store };
 
 export default function SettingsTab() {
-  const { store: session, me, signOut, refresh } = useSession();
+  const { store: session, me, signOut, refresh, canSwitchTenant, switchTenant } = useSession();
   const canEdit = Boolean(me?.permissions.includes('stores:update'));
   const wide = useWide();
   const [attempt, setAttempt] = useState(0);
@@ -131,6 +131,9 @@ export default function SettingsTab() {
         {/* En pantalla ancha la sesión se cierra desde el menú lateral. */}
         {wide ? null : (
           <FormSection wide={false} title="Sesión" description={me?.user.email}>
+            {canSwitchTenant ? (
+              <Button title="Cambiar de comercio" variant="secondary" size="compact" onPress={() => void switchTenant()} style={styles.logout} />
+            ) : null}
             <Button title="Cerrar sesión" variant="secondary" size="compact" onPress={() => void signOut()} style={styles.logout} />
           </FormSection>
         )}

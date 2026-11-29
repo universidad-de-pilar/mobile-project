@@ -9,81 +9,115 @@ import {
   type ReactNode,
 } from 'react';
 
-import { Platform } from 'react-native';
+import { router } from 'expo-router';
 
+import { getActiveTenant, hydrateActiveTenant, setActiveTenant } from '@/lib/active-tenant';
 import { listTenants, startSupport } from '@/lib/admin-api';
-import { ApiError, configureAuth, getMe, type Me } from '@/lib/api';
-import { clearToken, clearTokenFrom, loadToken, saveToken, saveTokenTo } from '@/lib/session-storage';
+import { ApiError, configureAuth, getMe, getMyTenants, type Me, type TenantMembership } from '@/lib/api';
+import { clearToken, loadToken, saveToken } from '@/lib/session-storage';
 import { isTokenExpired } from '@/lib/session-token';
-import { resolveTenantSlug } from '@/lib/tenant';
+import { activeMemberships, resolveActiveTenantSlug } from '@/lib/tenant-context';
 
 type Store = Me['stores'][number];
 
 type SessionValue = {
-  status: 'loading' | 'out' | 'in';
+  /** `pick`: hay sesión pero falta elegir comercio (sin activo o con varios). */
+  status: 'loading' | 'out' | 'pick' | 'in';
   me: Me | null;
   /** ponytail: first store from /me; a multi-store owner needs a store switcher here. */
   store: Store | undefined;
-  /** Stores the token and loads /me; throws (and keeps the session out) if either fails. */
+  /** Comercios del usuario, incluidos los suspendidos o inactivos. */
+  memberships: TenantMembership[];
+  /** Solo cuando hay más de un comercio activo: habilita "Cambiar de comercio". */
+  canSwitchTenant: boolean;
+  /** Stores the token and resolves the active tenant; throws (and keeps the session out) if it fails. */
   signIn: (token: string) => Promise<void>;
   signOut: () => Promise<void>;
   /** Reloads /me, e.g. after renaming the store. */
   refresh: () => Promise<void>;
-  /**
-   * Web only (D1): abre el backoffice del comercio con el token root.
-   * Sin `tenantId` lo resuelve contra /tenants.
-   */
+  /** Entra al comercio elegido y carga /me; el error queda para la pantalla. */
+  pickTenant: (slug: string) => Promise<void>;
+  /** Vuelve al selector: limpia el comercio activo sin cerrar la sesión. */
+  switchTenant: () => Promise<void>;
+  /** Root: abre el backoffice del comercio. Sin `tenantId` lo resuelve contra /me/tenants o /tenants. */
   enterSupport: (tenantSlug: string, tenantId?: string) => Promise<void>;
-  /** Borra la clave del comercio actual y vuelve al panel de plataforma. */
+  /** Root: vuelve al panel de plataforma. */
   exitSupport: () => Promise<void>;
 };
 
 const SessionContext = createContext<SessionValue | undefined>(undefined);
 
+// Códigos que invalidan el comercio elegido: el backend lo rechaza al cargar /me.
+const CONTEXT_ERROR_CODES = ['TENANT_SUSPENDED', 'NOT_A_MEMBER', 'TENANT_NOT_FOUND'];
+const isContextError = (error: unknown) =>
+  error instanceof ApiError && error.code !== null && CONTEXT_ERROR_CODES.includes(error.code);
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionValue['status']>('loading');
   const [me, setMe] = useState<Me | null>(null);
+  const [memberships, setMemberships] = useState<TenantMembership[]>([]);
   // Ref: the API client reads it outside React, and a 401 must see the latest token.
   const token = useRef<string | null>(null);
+
+  const loadMe = useCallback(async () => {
+    setMe(await getMe());
+    setStatus('in');
+  }, []);
 
   const signOut = useCallback(async () => {
     token.current = null;
     setMe(null);
+    setMemberships([]);
     setStatus('out');
-    await clearToken();
+    await Promise.all([clearToken(), setActiveTenant(null)]);
   }, []);
 
-  const refresh = useCallback(async () => setMe(await getMe()), []);
+  /**
+   * Rutina compartida por el boot y el login: hidrata el comercio guardado,
+   * pide las membresías y decide entre entrar, pedir comercio o cerrar sesión.
+   */
+  const resolveContext = useCallback(async () => {
+    const persisted = await hydrateActiveTenant();
+    const { is_root, tenants } = await getMyTenants();
+    setMemberships(tenants);
+    // El root sin comercio entra como 'admin'; con uno guardado, retoma el soporte.
+    const slug = resolveActiveTenantSlug({ is_root, memberships: tenants, persisted });
+    await setActiveTenant(slug);
 
-  // El soporte cambia de comercio con recarga completa: la sesión de plataforma
-  // sigue guardada bajo la clave del slug admin.
-  const enterSupport = useCallback(async (tenantSlug: string, tenantId?: string) => {
-    const current = token.current;
-    if (!current) throw new ApiError(401, null, 'Tu sesión no está abierta.');
-    if (Platform.OS !== 'web') {
-      throw new ApiError(0, null, 'El modo soporte solo está disponible en la web.');
+    if (is_root) {
+      try {
+        await loadMe();
+      } catch (error) {
+        // Soporte sobre un comercio que ya no sirve: vuelve al panel de plataforma.
+        if (slug === 'admin' || !isContextError(error)) throw error;
+        await setActiveTenant('admin');
+        await loadMe();
+      }
+      return;
     }
-    const id = tenantId ?? (await listTenants()).find((t) => t.slug === tenantSlug)?.tenant_id;
-    if (!id) throw new ApiError(404, 'TENANT_NOT_FOUND', 'No encontramos el comercio.');
-    await startSupport(id);
-    await saveTokenTo(tenantSlug, current);
-    window.location.assign(`/${tenantSlug}/admin`);
-  }, []);
 
-  const exitSupport = useCallback(async () => {
-    const slug = resolveTenantSlug();
-    if (slug && slug !== 'admin') await clearTokenFrom(slug);
-    if (Platform.OS === 'web') window.location.assign('/admin');
-  }, []);
+    if (!slug) {
+      setMe(null);
+      setStatus('pick');
+      return;
+    }
+    try {
+      await loadMe();
+    } catch (error) {
+      // El comercio guardado quedó suspendido o sin membresía: se elige de nuevo, sin loop.
+      if (!isContextError(error)) throw error;
+      await setActiveTenant(null);
+      setMe(null);
+      setStatus('pick');
+    }
+  }, [loadMe]);
 
   const signIn = useCallback(
     async (next: string) => {
       token.current = next;
       try {
-        const profile = await getMe();
         await saveToken(next);
-        setMe(profile);
-        setStatus('in');
+        await resolveContext();
       } catch (error) {
         // A connection error keeps the stored token so a reload while offline does not log out.
         if (error instanceof ApiError && error.status === 0) {
@@ -93,26 +127,114 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [signOut],
+    [resolveContext, signOut],
   );
+
+  const pickTenant = useCallback(
+    async (slug: string) => {
+      await setActiveTenant(slug);
+      await loadMe();
+    },
+    [loadMe],
+  );
+
+  const switchTenant = useCallback(async () => {
+    await setActiveTenant(null);
+    setMe(null);
+    setStatus('pick');
+  }, []);
+
+  const enterSupport = useCallback(
+    async (tenantSlug: string, tenantId?: string) => {
+      if (!token.current) throw new ApiError(401, null, 'Tu sesión no está abierta.');
+      const id =
+        tenantId ??
+        memberships.find((t) => t.slug === tenantSlug)?.tenant_id ??
+        (await listTenants()).find((t) => t.slug === tenantSlug)?.tenant_id;
+      if (!id) throw new ApiError(404, 'TENANT_NOT_FOUND', 'No encontramos el comercio.');
+      // Queda auditado antes de cambiar el comercio activo.
+      await startSupport(id);
+      const previous = getActiveTenant();
+      await setActiveTenant(tenantSlug);
+      try {
+        await loadMe();
+      } catch (error) {
+        // Un 401 ya cerró la sesión y limpió el comercio: no hay nada que restaurar.
+        if (token.current) {
+          await setActiveTenant(previous);
+          // Recarga el contexto anterior solo ante un error de contexto, sin tapar el original.
+          if (isContextError(error)) await loadMe().catch(() => {});
+        }
+        throw error;
+      }
+      router.replace('/admin');
+    },
+    [loadMe, memberships],
+  );
+
+  const exitSupport = useCallback(async () => {
+    const previous = getActiveTenant();
+    await setActiveTenant('admin');
+    try {
+      await loadMe();
+    } catch {
+      // Sin conexión se queda en soporte; el banner sigue disponible para reintentar.
+      if (token.current) await setActiveTenant(previous);
+      return;
+    }
+    router.replace('/admin');
+  }, [loadMe]);
+
+  const refresh = useCallback(async () => setMe(await getMe()), []);
 
   useEffect(() => {
     configureAuth({ getToken: () => token.current, onUnauthorized: () => void signOut() });
     (async () => {
       const stored = await loadToken();
       if (!stored || isTokenExpired(stored)) return signOut();
+      token.current = stored;
       try {
-        await signIn(stored);
+        await resolveContext();
       } catch {
-        // signIn already left the session out.
+        // Error de red: la sesión queda cerrada y el token guardado se reintenta al recargar.
+        token.current = null;
+        setMe(null);
+        setStatus('out');
       }
     })();
     return () => configureAuth(null);
-  }, [signIn, signOut]);
+  }, [resolveContext, signOut]);
+
+  const switchable = activeMemberships(memberships).length > 1;
 
   const value = useMemo(
-    () => ({ status, me, store: me?.stores[0], signIn, signOut, refresh, enterSupport, exitSupport }),
-    [status, me, signIn, signOut, refresh, enterSupport, exitSupport],
+    () => ({
+      status,
+      me,
+      store: me?.stores[0],
+      memberships,
+      canSwitchTenant: Boolean(me && !me.is_root && switchable),
+      signIn,
+      signOut,
+      refresh,
+      pickTenant,
+      switchTenant,
+      enterSupport,
+      exitSupport,
+    }),
+    [
+      status,
+      me,
+      memberships,
+      switchable,
+      signIn,
+      signOut,
+      refresh,
+      pickTenant,
+      switchTenant,
+      enterSupport,
+      exitSupport,
+    ],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
