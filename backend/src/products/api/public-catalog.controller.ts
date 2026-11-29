@@ -6,8 +6,8 @@ import { CurrentTenant } from 'src/tenants/api/current-tenant.decorator';
 import { Tenant } from 'src/tenants/domain/tenant.entity';
 import { GetPublicCatalogUseCase } from '../application/get-public-catalog.use-case';
 
-// Short TTL: catalog edits reach customers within ~1 min (stale-while-revalidate hides the refetch).
-const CATALOG_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
+// TTL corto y sin stale-while-revalidate: un producto marcado como no disponible deja de verse en segundos.
+const CATALOG_CACHE_CONTROL = 'public, max-age=5';
 
 @Controller('public/stores')
 export class PublicCatalogController {

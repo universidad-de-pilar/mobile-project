@@ -26,7 +26,7 @@ describe('public catalog caching', () => {
   it('returns an ETag and a short public Cache-Control', async () => {
     const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').expect(200);
     expect(res.headers.etag).toBeDefined();
-    expect(res.headers['cache-control']).toBe('public, max-age=60, stale-while-revalidate=300');
+    expect(res.headers['cache-control']).toBe('public, max-age=5');
     expect(res.body).toEqual(catalog);
   });
 
