@@ -3,15 +3,17 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
+import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
+import { SearchSelect } from '@/components/admin/search-select';
 import { Button } from '@/components/ui/mostrador/button';
-import { Chip } from '@/components/ui/mostrador/chip';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
+import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
+import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import {
@@ -63,12 +65,12 @@ export function ProductEditor({ id }: { id?: string }) {
   let body;
   let form;
   if (!allowed) {
-    body = <FeedbackState type="error" title="Sin permiso" message="Tu usuario no puede editar productos." />;
+    body = <AdminState type="error" title="Sin permiso" message="Tu usuario no puede editar productos." />;
   } else if (!ready) {
-    body = <FeedbackState type="loading" title="Cargando..." message="Un momento." />;
+    body = <AdminState type="loading" title="Cargando..." message="Un momento." />;
   } else if (!ready.categories) {
     body = (
-      <FeedbackState
+      <AdminState
         type="error"
         title="No pudimos cargar el producto"
         message="Revisá la conexión e intentá nuevamente."
@@ -77,7 +79,7 @@ export function ProductEditor({ id }: { id?: string }) {
       />
     );
   } else {
-    form = <Form storeId={store!.store_id} categories={ready.categories} product={ready.product} />;
+    form = <Form storeId={store!.store_id} categories={ready.categories} product={ready.product} onCancel={back} />;
   }
 
   return (
@@ -92,8 +94,11 @@ export function ProductEditor({ id }: { id?: string }) {
   );
 }
 
-function Form({ storeId, categories, product }: { storeId: string; categories: Category[]; product?: Product }) {
+type FormProps = { storeId: string; categories: Category[]; product?: Product; onCancel: () => void };
+
+function Form({ storeId, categories, product, onCancel }: FormProps) {
   const router = useRouter();
+  const wide = useWide();
   const [name, setName] = useState(product?.name ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [price, setPrice] = useState(product ? priceToInput(product.price) : '');
@@ -102,7 +107,6 @@ function Form({ storeId, categories, product }: { storeId: string; categories: C
   const [glutenFree, setGlutenFree] = useState(product?.gluten_free ?? false);
   const [available, setAvailable] = useState(product?.is_available ?? true);
   const [image, setImage] = useState<PickedImage | null>(null);
-  const [picking, setPicking] = useState(false);
   const [errors, setErrors] = useState<ProductErrors>({});
   const [imageError, setImageError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -166,91 +170,83 @@ function Form({ storeId, categories, product }: { storeId: string; categories: C
   }
 
   const preview = image?.uri ?? product?.image_url;
-  const categoryName = categories.find((c) => c.category_id === categoryId)?.name;
 
   return (
     <>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Pressable accessibilityRole="button" accessibilityLabel="Imagen del producto" onPress={pickImage} style={styles.image}>
-        {preview ? (
-          <Image source={{ uri: preview }} style={styles.preview} contentFit="cover" />
-        ) : (
-          <>
-            <Text style={styles.imageTitle}>Imagen del producto</Text>
-            <Text style={styles.imageHint}>JPG o PNG · hasta 5 MB</Text>
-          </>
-        )}
-      </Pressable>
-      {imageError ? <Text accessibilityRole="alert" style={styles.error}>{imageError}</Text> : null}
-
-      <TextField label="Nombre" value={name} onChangeText={setName} error={errors.name} editable={!sending} />
-      <TextField label="SKU" value={sku} onChangeText={setSku} error={errors.sku} autoCapitalize="characters" editable={!sending} />
-      <TextField
-        label="Descripción"
-        value={description}
-        onChangeText={setDescription}
-        error={errors.description}
-        editable={!sending}
-        multiline
-      />
-      <View style={styles.pair}>
-        <TextField
-          label="Precio"
-          value={price}
-          onChangeText={setPrice}
-          error={errors.price}
-          keyboardType="decimal-pad"
-          editable={!sending}
-          containerStyle={styles.half}
-        />
-        <View style={styles.half}>
-          <Text style={styles.label}>Categoría</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Categoría"
-            onPress={() => setPicking((v) => !v)}
-            style={styles.select}
-          >
-            <Text numberOfLines={1} style={categoryName ? styles.selectText : styles.selectEmpty}>
-              {categoryName ?? 'Elegir'}
-            </Text>
-            <Ionicons name={picking ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.muted} />
-          </Pressable>
-          {errors.categoryId ? <Text accessibilityRole="alert" style={styles.error}>{errors.categoryId}</Text> : null}
-        </View>
-      </View>
-      {picking ? (
-        <View style={styles.options}>
-          {categories.length === 0 ? <Text style={styles.imageHint}>Creá una categoría desde el catálogo.</Text> : null}
-          {categories.map((c) => (
-            <Chip
-              key={c.category_id}
-              label={c.name}
-              active={c.category_id === categoryId}
-              onPress={() => {
-                setCategoryId(c.category_id);
-                setPicking(false);
-              }}
+      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
+        <FormSection wide={wide} title="Información" description="Cómo aparece el producto en el menú.">
+          <FieldRow wide={wide}>
+            <TextField label="Nombre" value={name} onChangeText={setName} error={errors.name} editable={!sending} containerStyle={wide && fieldInRow} />
+            <TextField label="SKU" value={sku} onChangeText={setSku} error={errors.sku} autoCapitalize="characters" editable={!sending} containerStyle={wide && fieldInRow} />
+          </FieldRow>
+          <TextField
+            label="Descripción"
+            value={description}
+            onChangeText={setDescription}
+            error={errors.description}
+            editable={!sending}
+            multiline
+            inputStyle={styles.multiline}
+          />
+          <FieldRow wide={wide}>
+            <TextField
+              label="Precio"
+              value={price}
+              onChangeText={setPrice}
+              error={errors.price}
+              keyboardType="decimal-pad"
+              editable={!sending}
+              containerStyle={wide && fieldInRow}
             />
-          ))}
-        </View>
-      ) : null}
+            <View style={[styles.field, wide && fieldInRow]}>
+              <SearchSelect
+                label="Categoría"
+                value={categoryId || null}
+                options={categories.map((c) => ({ id: c.category_id, label: c.name }))}
+                onChange={(id) => setCategoryId(id ?? '')}
+                disabled={sending}
+                error={errors.categoryId}
+              />
+              {categories.length === 0 ? <Text style={styles.hint}>Creá una categoría desde el catálogo.</Text> : null}
+            </View>
+          </FieldRow>
+        </FormSection>
 
-      <View style={styles.availability}>
-        <Text style={styles.label}>Disponible para pedir</Text>
-        <Toggle label="Disponible para pedir" value={available} onValueChange={setAvailable} disabled={sending} />
-      </View>
+        <FormSection wide={wide} title="Imagen" description="JPG o PNG, hasta 5 MB.">
+          <View style={styles.imageRow}>
+            <View style={styles.imageFrame}>
+              {preview ? (
+                <Image source={{ uri: preview }} style={styles.preview} contentFit="cover" />
+              ) : (
+                <Ionicons name="image-outline" size={28} color={Colors.muted} />
+              )}
+            </View>
+            <Button
+              title={preview ? 'Cambiar imagen' : 'Subir imagen'}
+              variant="secondary"
+              size="compact"
+              onPress={() => void pickImage()}
+              disabled={sending}
+              accessibilityLabel="Imagen del producto"
+            />
+          </View>
+          {imageError ? <Text accessibilityRole="alert" style={styles.error}>{imageError}</Text> : null}
+        </FormSection>
 
-      <View style={styles.availability}>
-        <Text style={styles.label}>Sin TACC</Text>
-        <Toggle label="Sin TACC" value={glutenFree} onValueChange={setGlutenFree} disabled={sending} />
-      </View>
-
+        <FormSection wide={wide} title="Disponibilidad">
+          <SwitchRow label="Disponible para pedir">
+            <Toggle label="Disponible para pedir" value={available} onValueChange={setAvailable} disabled={sending} />
+          </SwitchRow>
+          <View style={styles.divider} />
+          <SwitchRow label="Sin TACC" hint="Muestra la etiqueta Sin TACC en el menú.">
+            <Toggle label="Sin TACC" value={glutenFree} onValueChange={setGlutenFree} disabled={sending} />
+          </SwitchRow>
+        </FormSection>
       </ScrollView>
-      <StickyFooter safeArea={false}>
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        <Button title={product ? 'Guardar cambios' : 'Crear producto'} onPress={submit} loading={sending} fullWidth />
-      </StickyFooter>
+      <SaveBar message={error}>
+        <Button title="Cancelar" variant="secondary" size="compact" onPress={onCancel} disabled={sending} />
+        <Button title={product ? 'Guardar cambios' : 'Crear producto'} size="compact" onPress={submit} loading={sending} />
+      </SaveBar>
     </>
   );
 }
@@ -258,48 +254,22 @@ function Form({ storeId, categories, product }: { storeId: string; categories: C
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   content: { padding: Layout.screenPadding, gap: Spacing.md, width: '100%', maxWidth: 560 },
-  image: {
-    minHeight: 120,
+  field: { gap: 6 },
+  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  multiline: { minHeight: 96, textAlignVertical: 'top' },
+  imageRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.lg },
+  imageFrame: {
+    width: 120,
+    height: 120,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.subtle,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.xs,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: Colors.primary,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.primarySoft,
     overflow: 'hidden',
   },
-  preview: { width: '100%', height: 160 },
-  imageTitle: { color: Colors.primary, fontFamily: Fonts.bold, fontSize: Typography.caption },
-  imageHint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.micro },
-  pair: { flexDirection: 'row', gap: Spacing.md },
-  half: { flex: 1, gap: 6 },
-  label: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption },
-  select: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-    paddingHorizontal: Spacing.lg,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.surface,
-  },
-  selectText: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
-  selectEmpty: { flex: 1, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.body },
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
-  availability: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: Spacing.md,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.surface,
-  },
+  preview: { width: '100%', height: '100%' },
+  divider: { height: 1, backgroundColor: Colors.border },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
 });
