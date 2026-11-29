@@ -108,6 +108,31 @@ export const getOrder = (id: string) => authRequest<Order>(`/orders/${id}`);
 export const updateOrderStatus = (id: string, status: OrderStatus) =>
   authRequest<Order>(`/orders/${id}/status`, json('PATCH', { status }));
 
+export type SalesMetricsSummary = {
+  orders: number;
+  revenue: string;
+  avg_ticket: string | null;
+  cancelled: number;
+  total_orders: number;
+  cancellation_rate: string | null;
+  delivery_seconds_avg: number | null;
+};
+
+export type SalesMetrics = {
+  period: { from: string; to: string; tz: string };
+  summary: SalesMetricsSummary;
+  previous: SalesMetricsSummary;
+  by_day: { day: string; orders: number; revenue: string }[];
+  by_hour: { hour: number; orders: number; revenue: string }[];
+  by_origin: { origin: 'qr' | 'no_qr'; orders: number; revenue: string }[];
+  top_products: { product_name: string; quantity: number; revenue: string }[];
+};
+
+export function getSalesMetrics(storeId: string, range: { from: string; to: string; tz: string }) {
+  const params = new URLSearchParams({ store_id: storeId, from: range.from, to: range.to, tz: range.tz });
+  return authRequest<SalesMetrics>(`/metrics/orders?${params}`);
+}
+
 export type Store = {
   store_id: string;
   name: string;
@@ -224,6 +249,8 @@ export type Employee = {
   role: string;
   is_active: boolean;
   store_ids: string[];
+  /** Permisos directos del empleado en el comercio (no incluye los del rol). */
+  permissions: string[];
 };
 
 export const listEmployees = () => authRequest<Employee[]>('/employees');
@@ -235,3 +262,6 @@ export const updateEmployee = (id: string, input: { first_name?: string; last_na
 
 export const setEmployeeStores = (id: string, storeIds: string[]) =>
   authRequest<Employee>(`/employees/${id}/stores`, json('PUT', { store_ids: storeIds }));
+
+export const setEmployeeMetrics = (id: string, enabled: boolean) =>
+  authRequest<Employee>(`/employees/${id}/metrics`, json('PUT', { enabled }));

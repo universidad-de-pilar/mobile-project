@@ -16,6 +16,7 @@ const TABS: (TabItem & { permission?: string })[] = [
   { key: 'pantallas', label: 'Pantallas', icon: 'tv-outline', permission: 'screens:read' },
   { key: 'equipo', label: 'Equipo', icon: 'people-outline', permission: 'employees:read' },
   { key: 'ordenes', label: 'Órdenes', icon: 'receipt-outline' },
+  { key: 'ventas', label: 'Ventas', icon: 'bar-chart-outline', permission: 'metrics:read' },
   { key: 'ajustes', label: 'Ajustes', icon: 'settings-outline' },
   ROOT_TAB,
 ];

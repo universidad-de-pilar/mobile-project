@@ -5,14 +5,15 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdminState } from '@/components/admin/admin-state';
 import { Checkbox } from '@/components/admin/checkbox';
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
-import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
+import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
-import { createEmployee, listEmployees, setEmployeeStores, updateEmployee, type Employee } from '@/lib/admin-api';
+import { createEmployee, listEmployees, setEmployeeMetrics, setEmployeeStores, updateEmployee, type Employee } from '@/lib/admin-api';
 import { employeeErrorMessage, nameError, toggleStore, validateEmployee, type EmployeeForm } from '@/lib/employee-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
@@ -88,6 +89,8 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
   const [sending, setSending] = useState(false);
   const lock = useRef(createSubmitLock()).current;
   const set = (patch: Partial<EmployeeForm>) => setForm((s) => ({ ...s, ...patch }));
+  const [metricsEnabled, setMetricsEnabled] = useState((employee?.permissions ?? []).includes('metrics:read'));
+  const [metricsSending, setMetricsSending] = useState(false);
 
   async function save() {
     setError(null);
@@ -120,6 +123,21 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
     } finally {
       lock.release();
       setSending(false);
+    }
+  }
+
+  // El permiso va por su propio endpoint: no espera a "Guardar cambios".
+  async function toggleMetrics(enabled: boolean) {
+    if (!employee) return;
+    setMetricsSending(true);
+    setError(null);
+    try {
+      const updated = await setEmployeeMetrics(employee.user_id, enabled);
+      setMetricsEnabled((updated.permissions ?? []).includes('metrics:read'));
+    } catch (err) {
+      setError(employeeErrorMessage(err));
+    } finally {
+      setMetricsSending(false);
     }
   }
 
@@ -181,6 +199,18 @@ function Form({ employee, onDone }: { employee?: Employee; onDone: () => void })
           </View>
           {fieldErrors.storeIds ? <Text accessibilityRole="alert" style={styles.error}>{fieldErrors.storeIds}</Text> : null}
         </FormSection>
+        {employee ? (
+          <FormSection wide={wide} title="Permisos" description="Además de las órdenes, qué puede ver este empleado.">
+            <SwitchRow label="Ver métricas" hint="Puede abrir la pantalla Ventas y ver los totales del local.">
+              <Toggle
+                label={`Ver métricas de ${employee.first_name}`}
+                value={metricsEnabled}
+                disabled={metricsSending || sending}
+                onValueChange={(enabled) => void toggleMetrics(enabled)}
+              />
+            </SwitchRow>
+          </FormSection>
+        ) : null}
       </ScrollView>
       <SaveBar message={error}>
         <Button title="Cancelar" variant="secondary" size="compact" onPress={onDone} disabled={sending} />

@@ -7,16 +7,21 @@ const UNIQUE_VIOLATION = '23505';
 const UPDATABLE_USER = ['first_name', 'last_name'] as const;
 
 // Solo cuentan los locales activos del propio tenant; el filtro por usuario es opcional.
+// Los permisos directos se agregan por subconsulta para no multiplicar filas con los locales.
 const MEMBERS_SQL = `
     SELECT u.user_id, u.email, u.first_name, u.last_name, r.name AS role, ut.is_active,
-           COALESCE(array_agg(s.store_id::text) FILTER (WHERE s.store_id IS NOT NULL), '{}') AS store_ids
+           COALESCE(array_agg(s.store_id::text) FILTER (WHERE s.store_id IS NOT NULL), '{}') AS store_ids,
+           COALESCE((SELECT array_agg(p.code ORDER BY p.code)
+                     FROM users_permissions up
+                     JOIN permissions p ON p.permission_id = up.permission_id
+                     WHERE up.user_id = u.user_id AND up.tenant_id = ut.tenant_id), '{}') AS permissions
     FROM users_tenants ut
     JOIN users u ON u.user_id = ut.user_id
     JOIN roles r ON r.role_id = ut.role_id
     LEFT JOIN users_stores us ON us.user_id = u.user_id AND us.is_active = true
     LEFT JOIN stores s ON s.store_id = us.store_id AND s.tenant_id = ut.tenant_id AND s.is_active = true
     WHERE ut.tenant_id = $1 AND ($2::uuid IS NULL OR u.user_id = $2::uuid)
-    GROUP BY u.user_id, r.name, ut.is_active
+    GROUP BY u.user_id, r.name, ut.is_active, ut.tenant_id
     ORDER BY u.first_name, u.last_name, u.user_id`;
 
 @Injectable()
@@ -104,6 +109,25 @@ export class PostgreEmployeeRepository implements IEmployeeRepository {
                 [userId, storeIds],
             );
         });
+        return (await this.findMember(tenantId, userId))!;
+    }
+
+    async setMetrics(tenantId: string, userId: string, enabled: boolean): Promise<EmployeeRow> {
+        if (enabled) {
+            await this.db.query(
+                `INSERT INTO users_permissions (user_id, permission_id, tenant_id)
+                 SELECT $2, p.permission_id, $1 FROM permissions p WHERE p.code = 'metrics:read'
+                 ON CONFLICT DO NOTHING`,
+                [tenantId, userId],
+            );
+        } else {
+            await this.db.query(
+                `DELETE FROM users_permissions up USING permissions p
+                 WHERE up.tenant_id = $1 AND up.user_id = $2
+                   AND p.permission_id = up.permission_id AND p.code = 'metrics:read'`,
+                [tenantId, userId],
+            );
+        }
         return (await this.findMember(tenantId, userId))!;
     }
 }

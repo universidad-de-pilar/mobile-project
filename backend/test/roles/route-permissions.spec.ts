@@ -8,6 +8,7 @@ import { StoresController } from 'src/stores/api/stores.controller';
 import { OrdersController } from 'src/orders/api/orders.controller';
 import { TenantsController } from 'src/tenants/api/tenants.controller';
 import { EmployeesController } from 'src/employees/api/employees.controller';
+import { MetricsController } from 'src/metrics/api/metrics.controller';
 
 // Mirrors the employee grants in database/scripts/001_schema.sql.
 const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update'];
@@ -19,7 +20,7 @@ const requiredBy = (controller: any) =>
 
 describe('Permisos requeridos por ruta', () => {
   it.each([
-    ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController,
+    ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
       expect({ name, codes: codes?.length }).toEqual({ name, codes: expect.any(Number) });
@@ -67,5 +68,18 @@ describe('Permisos requeridos por ruta', () => {
 
   it.each(['suspend', 'reactivate'])('TenantsController.%s exige tenants:update (solo root)', (name) => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, TenantsController.prototype[name as 'suspend'])).toEqual(['tenants:update']);
+  });
+
+  it('MetricsController exige metrics:read en todas sus rutas', () => {
+    for (const [, codes] of requiredBy(MetricsController)) {
+      expect(codes).toEqual(['metrics:read']);
+    }
+  });
+
+  it('el empleado no tiene metrics:read: ninguna ruta de /metrics le abre el acceso', () => {
+    expect(EMPLOYEE).not.toContain('metrics:read');
+    for (const [, codes] of requiredBy(MetricsController)) {
+      expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
+    }
   });
 });

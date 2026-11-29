@@ -37,3 +37,8 @@ export class UpdateEmployeeDto {
     @IsBoolean()
     is_active?: boolean;
 }
+
+export class SetEmployeeMetricsDto {
+    @IsBoolean()
+    enabled: boolean;
+}

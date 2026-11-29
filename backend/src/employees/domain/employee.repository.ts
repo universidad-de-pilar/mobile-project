@@ -8,6 +8,8 @@ export interface EmployeeRow {
     role: string;
     is_active: boolean;
     store_ids: string[];
+    // Permisos directos otorgados a la persona en este tenant (no incluye los del rol).
+    permissions: string[];
 }
 
 export interface CreateEmployeeData {
@@ -31,4 +33,5 @@ export interface IEmployeeRepository {
     create(tenantId: string, data: CreateEmployeeData): Promise<EmployeeRow>;
     update(tenantId: string, userId: string, patch: EmployeePatch): Promise<EmployeeRow>;
     replaceStores(tenantId: string, userId: string, storeIds: string[]): Promise<EmployeeRow>;
+    setMetrics(tenantId: string, userId: string, enabled: boolean): Promise<EmployeeRow>;
 }

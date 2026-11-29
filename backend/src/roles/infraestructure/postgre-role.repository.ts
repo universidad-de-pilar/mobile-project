@@ -4,6 +4,7 @@ import { Repository } from "typeorm";
 import { IRoleRepository } from "../domain/role.repository";
 import { Role } from "../domain/role.entity";
 import { Permission } from "../domain/permission.entity";
+import { mergePermissionCodes } from "../domain/merge-permission-codes";
 import { RoleOrmEntity } from "./role.orm-entity";
 import { PermissionOrmEntity } from "./permission.orm-entity";
 
@@ -38,15 +39,24 @@ export class PostgreRoleRepository implements IRoleRepository{
     }
 
     async getPermissionCodesByUserId(userId: string): Promise<string[]> {
-        const rows = await this.permissionDb
-            .createQueryBuilder('p')
-            .select('p.code', 'code')
-            .distinct(true)
-            .innerJoin('roles_permissions', 'rp', 'rp.permission_id = p.permission_id')
-            .innerJoin('users_roles', 'ur', 'ur.role_id = rp.role_id')
-            .where('ur.user_id = :userId', { userId })
-            .getRawMany<{ code: string }>();
-        return rows.map((r) => r.code);
+        const [rows, direct] = await Promise.all([
+            this.permissionDb
+                .createQueryBuilder('p')
+                .select('p.code', 'code')
+                .distinct(true)
+                .innerJoin('roles_permissions', 'rp', 'rp.permission_id = p.permission_id')
+                .innerJoin('users_roles', 'ur', 'ur.role_id = rp.role_id')
+                .where('ur.user_id = :userId', { userId })
+                .getRawMany<{ code: string }>(),
+            this.permissionDb.manager.query(
+                `SELECT p.code FROM users_permissions up
+                 JOIN permissions p ON p.permission_id = up.permission_id
+                 WHERE up.user_id = $1`,
+                [userId],
+            ),
+        ]);
+
+        return mergePermissionCodes(rows.map((r) => r.code), direct.map((r: { code: string }) => r.code));
     }
 
     async isRoot(userId: string): Promise<boolean> {

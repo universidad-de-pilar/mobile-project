@@ -5,6 +5,7 @@ import { EmployeesController } from './api/employees.controller';
 import { CreateEmployeeUseCase } from './application/create.use-case';
 import { ListEmployeesUseCase } from './application/list.use-case';
 import { SetEmployeeStoresUseCase } from './application/set-stores.use-case';
+import { SetEmployeeMetricsUseCase } from './application/set-metrics.use-case';
 import { UpdateEmployeeUseCase } from './application/update.use-case';
 import { EMPLOYEE_REPOSITORY } from './domain/employee.repository';
 import { PostgreEmployeeRepository } from './infraestructure/postgre-employee.repository';
@@ -21,6 +22,7 @@ import { PostgreEmployeeRepository } from './infraestructure/postgre-employee.re
     CreateEmployeeUseCase,
     UpdateEmployeeUseCase,
     SetEmployeeStoresUseCase,
+    SetEmployeeMetricsUseCase,
   ],
 })
 export class EmployeesModule {}
