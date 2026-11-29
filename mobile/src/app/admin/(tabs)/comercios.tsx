@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { HeaderCell, TABLE_ROW_PADDING, TableFrame, TableHeader } from '@/components/admin/data-table';
+import { FieldRow, FormPanel, fieldInRow } from '@/components/admin/form-panel';
+import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
-import { Card } from '@/components/ui/mostrador/card';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { ListRow } from '@/components/ui/mostrador/list-row';
+import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
+import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { createTenant, listTenants, setTenantActive, type Tenant } from '@/lib/admin-api';
@@ -26,6 +28,7 @@ const FIELDS: { key: keyof NewTenantForm; label: string }[] = [
 
 export default function TenantsTab() {
   const { signOut } = useSession();
+  const wide = useWide();
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{ key: number; tenants?: Tenant[] } | null>(null);
   const [form, setForm] = useState(EMPTY);
@@ -83,10 +86,10 @@ export default function TenantsTab() {
   const ready = loaded?.key === attempt ? loaded : null;
   let list;
   if (!ready) {
-    list = <FeedbackState type="loading" title="Cargando comercios..." message="Un momento." />;
+    list = <AdminState type="loading" title="Cargando comercios..." message="Un momento." />;
   } else if (!ready.tenants) {
     list = (
-      <FeedbackState
+      <AdminState
         type="error"
         title="No pudimos cargar los comercios"
         message="Revisá la conexión e intentá nuevamente."
@@ -95,60 +98,94 @@ export default function TenantsTab() {
       />
     );
   } else if (ready.tenants.length === 0) {
-    list = <FeedbackState type="empty" title="Todavía no hay comercios" message="Creá el primero arriba." />;
+    list = <AdminState type="empty" title="Todavía no hay comercios" message="Creá el primero arriba." />;
   } else {
     list = (
-      <Card>
+      <TableFrame>
+        {wide ? (
+          <TableHeader>
+            <HeaderCell style={styles.name}>Comercio</HeaderCell>
+            <HeaderCell style={styles.slug}>Slug</HeaderCell>
+            <HeaderCell style={styles.status}>Estado</HeaderCell>
+          </TableHeader>
+        ) : null}
         {ready.tenants.map((t) => (
-          <ListRow
-            key={t.tenant_id}
-            title={t.name}
-            detail={`${t.slug}${t.is_active ? '' : ' · suspendido'}`}
-            trailing={
+          <View key={t.tenant_id} style={styles.row}>
+            <View style={styles.name}>
+              <Text numberOfLines={1} style={[styles.title, !t.is_active && styles.inactive]}>{t.name}</Text>
+              {wide ? null : <Text numberOfLines={1} style={styles.muted}>{t.slug}</Text>}
+            </View>
+            {wide ? <Text numberOfLines={1} style={[styles.muted, styles.slug]}>{t.slug}</Text> : null}
+            <View style={[styles.statusCell, wide && styles.status]}>
               <Toggle
                 label={`${t.is_active ? 'Suspender' : 'Reactivar'} ${t.name}`}
                 value={t.is_active}
                 disabled={busyId === t.tenant_id}
                 onValueChange={(active) => void toggle(t, active)}
               />
-            }
-          />
+              {wide ? <Text style={styles.muted}>{t.is_active ? 'Activo' : 'Suspendido'}</Text> : null}
+            </View>
+          </View>
         ))}
-      </Card>
+      </TableFrame>
     );
   }
+
+  const total = ready?.tenants?.length ?? 0;
+  const field = (key: keyof NewTenantForm) => {
+    const f = FIELDS.find((x) => x.key === key)!;
+    return (
+      <TextField
+        label={f.label}
+        value={form[key]}
+        onChangeText={(v) => setForm((s) => ({ ...s, [key]: v }))}
+        error={fieldErrors[key]}
+        editable={!sending}
+        autoCapitalize="none"
+        keyboardType={key === 'ownerEmail' ? 'email-address' : 'default'}
+        containerStyle={wide && fieldInRow}
+      />
+    );
+  };
 
   return (
     <View style={styles.screen}>
       <TopBar title="Comercios" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <PageHeader summary={ready?.tenants ? `${total} ${total === 1 ? 'comercio' : 'comercios'}` : undefined}>
+          {creating ? null : <Button title="Nuevo comercio" size="compact" onPress={() => setCreating(true)} />}
+        </PageHeader>
         {creating ? (
-          <>
-            <Text accessibilityRole="header" style={styles.heading}>Nuevo comercio</Text>
-            {FIELDS.map((f) => (
-              <TextField
-                key={f.key}
-                label={f.label}
-                value={form[f.key]}
-                onChangeText={(v) => setForm((s) => ({ ...s, [f.key]: v }))}
-                error={fieldErrors[f.key]}
-                editable={!sending}
-                autoCapitalize="none"
-                keyboardType={f.key === 'ownerEmail' ? 'email-address' : 'default'}
-              />
-            ))}
-            {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-            <Button title="Crear comercio" onPress={() => void create()} loading={sending} fullWidth />
-            <Button title="Cancelar" variant="ghost" onPress={() => setCreating(false)} fullWidth />
-          </>
-        ) : (
-          <>
-            <Button title="+ Nuevo comercio" onPress={() => setCreating(true)} fullWidth />
-            {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          </>
-        )}
+          <FormPanel
+            title="Nuevo comercio"
+            description="El dueño tiene que estar registrado. El slug es el subdominio del comercio."
+            error={error}
+            style={wide && styles.form}
+            actions={
+              <>
+                <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setCreating(false)} disabled={sending} />
+                <Button title="Crear comercio" size="compact" onPress={() => void create()} loading={sending} />
+              </>
+            }
+          >
+            <FieldRow wide={wide}>
+              {field('name')}
+              {field('slug')}
+            </FieldRow>
+            {field('ownerEmail')}
+            <FieldRow wide={wide}>
+              {field('storeName')}
+              {field('storeSlug')}
+            </FieldRow>
+          </FormPanel>
+        ) : error ? (
+          <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+        ) : null}
         {list}
-        <Button title="Cerrar sesión" variant="ghostDanger" onPress={() => void signOut()} fullWidth style={styles.logout} />
+        {/* En pantalla ancha la sesión se cierra desde el menú lateral. */}
+        {wide ? null : (
+          <Button title="Cerrar sesión" variant="secondary" size="compact" onPress={() => void signOut()} style={styles.logout} />
+        )}
       </ScrollView>
     </View>
   );
@@ -156,8 +193,24 @@ export default function TenantsTab() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md, width: '100%', maxWidth: 560 },
-  heading: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.large, marginTop: Spacing.section },
-  logout: { marginTop: Spacing.xxl },
+  content: { padding: Layout.screenPadding, gap: Spacing.lg },
+  form: { maxWidth: 720 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    minHeight: 56,
+    ...TABLE_ROW_PADDING,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+  },
+  name: { flex: 2, minWidth: 0, gap: 1 },
+  slug: { flex: 1 },
+  status: { width: 160 },
+  statusCell: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  title: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  inactive: { color: Colors.muted },
+  muted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  logout: { alignSelf: 'flex-start' },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.caption },
 });
