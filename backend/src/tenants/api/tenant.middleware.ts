@@ -7,6 +7,8 @@ import { ADMIN_SLUG, isValidSlug } from '../domain/tenant-slug';
 // The platform admin context only reaches these routes; /metrics/orders stays tenant-scoped.
 const ADMIN_ROUTES = /^\/(auth|me|tenants|users|audit)(\/|\?|$)|^\/metrics\/platform(\/|\?|$)/;
 const AUTH_ROUTES = /^\/auth(\/|\?|$)/;
+// Rutas propias del usuario que no dependen de un tenant.
+const SELF_ROUTES = /^\/me\/tenants(\/|\?|$)/;
 
 @Injectable()
 export class TenantMiddleware implements NestMiddleware {
@@ -29,8 +31,8 @@ export class TenantMiddleware implements NestMiddleware {
     // A suspended tenant is known but offline, including its login.
     if (tenant && !tenant.is_active) throw tenantSuspended();
     if (!tenant) {
-      // Login and register do not need a tenant.
-      if (AUTH_ROUTES.test(req.originalUrl)) return next();
+      // Login, register y las rutas propias del usuario no necesitan un tenant.
+      if (AUTH_ROUTES.test(req.originalUrl) || SELF_ROUTES.test(req.originalUrl)) return next();
       throw tenantNotFound();
     }
 

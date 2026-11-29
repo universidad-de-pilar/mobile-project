@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from 'src/auth/api/public.decorator';
+import { SKIP_MEMBERSHIP_KEY } from './skip-membership.decorator';
 import { type IRoleRepository, ROLE_REPOSITORY } from 'src/roles/domain/role.repository';
 import { type ITenantRepository, TENANT_REPOSITORY } from '../domain/tenant.repository';
 
@@ -13,7 +14,12 @@ export class MembershipGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [context.getHandler(), context.getClass()])) {
+    const targets = [context.getHandler(), context.getClass()];
+    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, targets)) {
+      return true;
+    }
+    // Tras el guard de JWT: el usuario sigue autenticado, pero no necesita tenant.
+    if (this.reflector.getAllAndOverride<boolean>(SKIP_MEMBERSHIP_KEY, targets)) {
       return true;
     }
 

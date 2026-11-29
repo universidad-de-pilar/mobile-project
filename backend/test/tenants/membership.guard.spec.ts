@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { MembershipGuard } from 'src/tenants/api/membership.guard';
+import { SKIP_MEMBERSHIP_KEY, SkipMembership } from 'src/tenants/api/skip-membership.decorator';
 
 describe('MembershipGuard', () => {
   let guard: MembershipGuard;
@@ -77,5 +78,22 @@ describe('MembershipGuard', () => {
 
   it('debe rechazar con NOT_A_MEMBER a un no-root en el contexto admin', async () => {
     await expectNotAMember(buildContext({ sub: 'u1' }, undefined, true));
+  });
+
+  it('debe permitir una ruta marcada con SkipMembership sin membresia ni tenant', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) => key === SKIP_MEMBERSHIP_KEY);
+    tenantRepository.isActiveMember.mockResolvedValue(false);
+
+    await expect(guard.canActivate(buildContext({ sub: 'u1' }))).resolves.toBe(true);
+    expect(tenantRepository.isActiveMember).not.toHaveBeenCalled();
+    expect(roleRepository.isRoot).not.toHaveBeenCalled();
+  });
+
+  it('SkipMembership publica el metadato en el handler', () => {
+    class Handler {
+      @SkipMembership() run() {}
+    }
+
+    expect(Reflect.getMetadata(SKIP_MEMBERSHIP_KEY, Handler.prototype.run)).toBe(true);
   });
 });

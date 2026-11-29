@@ -20,6 +20,17 @@ export interface TenantPatch {
     is_active?: boolean;
 }
 
+export interface TenantMembershipRow {
+    tenant_id: string;
+    name: string;
+    slug: string;
+    role: string;
+    // Estado del vinculo (users_tenants.is_active).
+    is_active: boolean;
+    // Estado del tenant (tenants.is_active).
+    tenant_active: boolean;
+}
+
 export interface ITenantRepository{
     list():Promise<TenantRow[]>;
     findById(tenantId: string):Promise<TenantRow | null>;
@@ -28,6 +39,8 @@ export interface ITenantRepository{
     createWithOwner(data: CreateTenantData, tx?: SqlExecutor):Promise<{ tenant: TenantRow; store: StoreRow }>;
     findBySlug(slug:string):Promise<Tenant | null>;
     isActiveMember(tenantId:string, userId:string):Promise<boolean>;
+    // Una fila por tenant para las membresias del usuario, incluyendo tenants inactivos.
+    listMemberships(userId:string):Promise<TenantMembershipRow[]>;
     isStoreOfTenant(tenantId:string, storeId:string):Promise<boolean>;
     // null = sin restriccion (owner/root); para un empleado, sus locales activos asignados.
     allowedStoreIds(tenantId:string, userId:string):Promise<string[] | null>;

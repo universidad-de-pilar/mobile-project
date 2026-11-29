@@ -4,7 +4,7 @@ import { Repository } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { Tenant } from "../domain/tenant.entity";
 import { invalidSlug, slugTaken } from "../domain/tenant.errors";
-import { CreateTenantData, ITenantRepository, TenantPatch, TenantRow } from "../domain/tenant.repository";
+import { CreateTenantData, ITenantRepository, TenantMembershipRow, TenantPatch, TenantRow } from "../domain/tenant.repository";
 import { TenantOrmEntity } from "./tenant.orm-entity";
 
 const TENANT_COLUMNS = 'tenant_id, name, slug, is_active, created_at';
@@ -89,6 +89,24 @@ export class PostgreTenantRepository implements ITenantRepository{
             [tenantId, userId],
         );
         return rows.length > 0;
+    }
+    // La PK permite varios roles por tenant: si hay owner, ese gana; si no, el menor nombre.
+    async listMemberships(userId: string): Promise<TenantMembershipRow[]> {
+        return this.tenantDb.manager.query(
+            `SELECT ut.tenant_id,
+                    t.name,
+                    t.slug,
+                    COALESCE(MIN(r.name) FILTER (WHERE r.name = 'owner'), MIN(r.name)) AS role,
+                    bool_or(ut.is_active) AS is_active,
+                    t.is_active AS tenant_active
+             FROM users_tenants ut
+             JOIN tenants t ON t.tenant_id = ut.tenant_id
+             JOIN roles r ON r.role_id = ut.role_id
+             WHERE ut.user_id = $1
+             GROUP BY ut.tenant_id, t.name, t.slug, t.is_active
+             ORDER BY t.name, ut.tenant_id`,
+            [userId],
+        );
     }
     async isStoreOfTenant(tenantId: string, storeId: string): Promise<boolean> {
         const rows = await this.tenantDb.manager.query(

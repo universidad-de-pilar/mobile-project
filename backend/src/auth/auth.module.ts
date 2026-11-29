@@ -18,6 +18,7 @@ import { MembershipGuard } from 'src/tenants/api/membership.guard';
 import { StoresModule } from 'src/stores/stores.module';
 import { MeController } from './api/me.controller';
 import { GetMeUseCase } from './application/get-me.use-case';
+import { ListMyTenantsUseCase } from './application/list-my-tenants.use-case';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { GetMeUseCase } from './application/get-me.use-case';
     RegisterUseCase,
     LoginUseCase,
     GetMeUseCase,
+    ListMyTenantsUseCase,
     {
       provide: PASSWORD_HASHER,
       useClass: BcryptPasswordHasher

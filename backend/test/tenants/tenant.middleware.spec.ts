@@ -103,4 +103,19 @@ describe('TenantMiddleware', () => {
       expect(next).toHaveBeenCalled();
     });
   });
+
+  describe('self routes', () => {
+    it.each(['/me/tenants', '/me/tenants?fresh=1'])('allows %s without a header', async (path) => {
+      const { req, next } = await run({}, path);
+      expect(req.tenant).toBeUndefined();
+      expect(repository.findBySlug).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('404 TENANT_NOT_FOUND on /me without a header', async () => {
+      await expect(run({}, '/me')).rejects.toMatchObject({
+        response: { code: 'TENANT_NOT_FOUND' },
+      });
+    });
+  });
 });
