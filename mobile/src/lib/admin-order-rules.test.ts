@@ -1,5 +1,5 @@
 import { ApiError } from './api';
-import { nextActions, orderErrorMessage, orderSummary, todayRange } from './admin-order-rules';
+import { nextActions, orderErrorMessage, orderSummary, orderTime, todayRange } from './admin-order-rules';
 
 describe('todayRange', () => {
   it('spans the local calendar day, not 24h from now', () => {
@@ -43,6 +43,17 @@ describe('orderSummary', () => {
   });
   it('singular item, no name, no origin', () => {
     expect(orderSummary({ customer_name: null, items_count: 1, source_screen: null })).toBe('Sin nombre · 1 ítem');
+  });
+});
+
+describe('orderTime', () => {
+  const now = new Date(2026, 10, 29, 18, 0);
+  it('shows only the time for an order of the same local day', () => {
+    expect(orderTime(new Date(2026, 10, 29, 9, 5).toISOString(), now)).toBe('09:05');
+  });
+  it('prefixes the date for an order of another day', () => {
+    expect(orderTime(new Date(2026, 10, 28, 23, 59).toISOString(), now)).toBe('28/11 23:59');
+    expect(orderTime(new Date(2025, 10, 29, 12, 0).toISOString(), now)).toBe('29/11 12:00');
   });
 });
 

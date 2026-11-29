@@ -1,12 +1,15 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
-import { OrderCard } from '@/components/order-card';
+import { HeaderCell, TableFrame, TableHeader } from '@/components/admin/data-table';
+import { PageHeader } from '@/components/admin/page-header';
+import { ORDER_COLUMNS, OrderCard } from '@/components/order-card';
 import { Button } from '@/components/ui/mostrador/button';
-import { Chip } from '@/components/ui/mostrador/chip';
-import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
+import { AdminState } from '@/components/admin/admin-state';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
+import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
+import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Layout, Spacing } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { getOrder, listOrders, updateOrderStatus, type Order, type OrderQuery, type OrderSummary } from '@/lib/admin-api';
@@ -29,6 +32,7 @@ function queryFor(filter: Filter, page: number): OrderQuery {
 
 export default function OrdersTab() {
   const { store, me } = useSession();
+  const wide = useWide();
   const [focused, setFocused] = useState(false);
   useFocusEffect(
     useCallback(() => {
@@ -145,10 +149,10 @@ export default function OrdersTab() {
 
   let body;
   if (!loaded) {
-    body = <FeedbackState type="loading" title="Cargando órdenes..." message="Un momento." />;
+    body = <AdminState type="loading" title="Cargando órdenes..." message="Un momento." />;
   } else if (!orders) {
     body = (
-      <FeedbackState
+      <AdminState
         type="error"
         title="No pudimos cargar las órdenes"
         message="Revisá la conexión e intentá nuevamente."
@@ -157,15 +161,17 @@ export default function OrdersTab() {
       />
     );
   } else if (orders.length === 0) {
-    body = <FeedbackState type="empty" title="Aún no hay órdenes" message="Cuando lleguen pedidos los vas a ver acá." />;
+    body = <AdminState type="empty" title="Aún no hay órdenes" message="Cuando lleguen pedidos los vas a ver acá." />;
   } else {
     body = (
       <View style={styles.list}>
+        <OrdersFrame wide={wide}>
         {orders.map((o) => {
           const d = details[o.order_id];
           return (
             <OrderCard
               key={o.order_id}
+              layout={wide ? 'table' : 'card'}
               order={o}
               expanded={expandedId === o.order_id}
               detail={d && d !== 'failed' ? d : undefined}
@@ -180,10 +186,11 @@ export default function OrdersTab() {
             />
           );
         })}
+        </OrdersFrame>
         {orders.length < (loaded?.total ?? 0) ? (
-          <Button title="Ver más" variant="ghost" onPress={() => void loadMore()} loading={loadingMore} fullWidth />
+          <Button title="Ver más" variant="secondary" size="compact" onPress={() => void loadMore()} loading={loadingMore} style={styles.more} />
         ) : null}
-        {rowError?.id === 'more' ? <FeedbackState type="error" title={rowError.message} /> : null}
+        {rowError?.id === 'more' ? <AdminState type="error" title={rowError.message} /> : null}
       </View>
     );
   }
@@ -195,19 +202,15 @@ export default function OrdersTab() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />}
       >
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          {FILTERS.map((f) => (
-            <Chip
-              key={f.key}
-              label={f.label}
-              active={filter === f.key}
-              onPress={() => {
-                setFilter(f.key);
-                setExpandedId(null);
-              }}
-            />
-          ))}
-        </ScrollView>
+        {orders ? <PageHeader summary={`${loaded?.total ?? 0} ${loaded?.total === 1 ? 'orden' : 'órdenes'}`} /> : null}
+        <UnderlineTabs
+          items={FILTERS}
+          activeKey={filter}
+          onSelect={(k) => {
+            setFilter(k);
+            setExpandedId(null);
+          }}
+        />
         {body}
       </ScrollView>
     </View>
@@ -216,7 +219,27 @@ export default function OrdersTab() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.section, width: '100%', maxWidth: Layout.contentMaxWidth },
-  chips: { gap: Spacing.sm },
+  content: { padding: Layout.screenPadding, gap: Spacing.lg },
   list: { gap: Spacing.md },
+  cards: { gap: Spacing.sm },
+  more: { alignSelf: 'center', paddingHorizontal: Spacing.xl },
 });
+
+function OrdersFrame({ wide, children }: { wide: boolean; children: ReactNode }) {
+  if (!wide) return <View style={styles.cards}>{children}</View>;
+  return (
+    <TableFrame>
+      <TableHeader>
+        <HeaderCell style={ORDER_COLUMNS.number}>Nº</HeaderCell>
+        <HeaderCell style={ORDER_COLUMNS.time}>Hora</HeaderCell>
+        <HeaderCell style={ORDER_COLUMNS.customer}>Cliente</HeaderCell>
+        <HeaderCell style={ORDER_COLUMNS.origin}>Origen</HeaderCell>
+        <HeaderCell style={ORDER_COLUMNS.items} align="right">Ítems</HeaderCell>
+        <HeaderCell style={ORDER_COLUMNS.status}>Estado</HeaderCell>
+        <HeaderCell style={ORDER_COLUMNS.total} align="right">Total</HeaderCell>
+        <View style={ORDER_COLUMNS.chevron} />
+      </TableHeader>
+      {children}
+    </TableFrame>
+  );
+}

@@ -28,6 +28,16 @@ export function orderSummary(o: { customer_name: string | null; items_count: num
   return [o.customer_name || 'Sin nombre', items, ...(o.source_screen ? ['QR'] : [])].join(' · ');
 }
 
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Hora local de la orden; si no es del día de `now`, antepone dd/mm. */
+export function orderTime(createdAt: string, now: Date): string {
+  const d = new Date(createdAt);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return sameDay ? time : `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${time}`;
+}
+
 export function orderErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_STATUS_TRANSITION') return 'La orden ya cambió de estado. Actualizamos la lista.';

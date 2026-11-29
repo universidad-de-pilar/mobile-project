@@ -1,14 +1,18 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Badge } from '@/components/ui/mostrador/badge';
 import { Button } from '@/components/ui/mostrador/button';
+import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import type { Order, OrderSummary } from '@/lib/admin-api';
-import { nextActions, orderSummary } from '@/lib/admin-order-rules';
+import { nextActions, orderSummary, orderTime } from '@/lib/admin-order-rules';
 import { formatPrice } from '@/lib/format-price';
 
 type OrderCardProps = {
   order: OrderSummary;
+  /** `table`: fila de la tabla (web ancho); `card`: tarjeta (celular). */
+  layout: 'table' | 'card';
   expanded: boolean;
   /** Loaded detail; undefined while loading or if it failed. */
   detail?: Order;
@@ -22,56 +26,111 @@ type OrderCardProps = {
   onConfirmCancel: (confirming: boolean) => void;
 };
 
+export const ORDER_COLUMNS = {
+  number: { width: 64 },
+  time: { width: 96 },
+  customer: { flex: 2 },
+  origin: { flex: 1.5 },
+  items: { width: 56 },
+  status: { width: 132 },
+  total: { width: 104 },
+  chevron: { width: 16 },
+} as const;
+
 export function OrderCard({
-  order, expanded, detail, detailFailed, confirmingCancel, sending, error, canUpdate, onToggle, onAction, onConfirmCancel,
+  order, layout, expanded, detail, detailFailed, confirmingCancel, sending, error, canUpdate, onToggle, onAction, onConfirmCancel,
 }: OrderCardProps) {
+  const { focusProps, ringStyle } = useFocusRing();
   const actions = canUpdate ? nextActions(order.status) : [];
+  const table = layout === 'table';
+  const time = orderTime(order.created_at, new Date());
+
   return (
-    <View style={styles.card}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggle} style={styles.head}>
-        <View style={styles.line}>
-          <Text style={styles.title}>Pedido #{order.order_number}</Text>
-          <Badge status={order.status} />
-        </View>
-        <View style={styles.line}>
-          <Text numberOfLines={1} style={styles.detail}>{orderSummary(order)}</Text>
-          <Text style={styles.total}>{formatPrice(order.total)}</Text>
-        </View>
+    <View style={table ? styles.row : styles.card}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Pedido ${order.order_number}`}
+        accessibilityState={{ expanded }}
+        onPress={onToggle}
+        {...focusProps}
+        style={({ hovered }) => [styles.head, table && styles.headTable, hovered && styles.hovered, ringStyle]}
+      >
+        {table ? (
+          <>
+            <Text style={[styles.strong, styles.numeric, ORDER_COLUMNS.number]}>#{order.order_number}</Text>
+            <Text style={[styles.muted, styles.numeric, ORDER_COLUMNS.time]}>{time}</Text>
+            <Text numberOfLines={1} style={[styles.text, ORDER_COLUMNS.customer]}>{order.customer_name || 'Sin nombre'}</Text>
+            <Text numberOfLines={1} style={[styles.muted, ORDER_COLUMNS.origin]}>
+              {order.source_screen ? `QR · ${order.source_screen.name}` : '—'}
+            </Text>
+            <Text style={[styles.muted, styles.numeric, styles.right, ORDER_COLUMNS.items]}>{order.items_count}</Text>
+            <View style={[styles.statusCell, ORDER_COLUMNS.status]}>
+              <Badge status={order.status} />
+            </View>
+            <Text style={[styles.strong, styles.numeric, styles.right, ORDER_COLUMNS.total]}>{formatPrice(order.total)}</Text>
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.muted} />
+          </>
+        ) : (
+          <View style={styles.cardHead}>
+            <View style={styles.line}>
+              <Text style={styles.strong}>
+                Pedido #{order.order_number}
+                <Text style={[styles.muted, styles.numeric]}>{`  ${time}`}</Text>
+              </Text>
+              <Badge status={order.status} />
+            </View>
+            <View style={styles.line}>
+              <Text numberOfLines={1} style={[styles.muted, styles.shrink]}>{orderSummary(order)}</Text>
+              <Text style={[styles.strong, styles.numeric]}>{formatPrice(order.total)}</Text>
+            </View>
+          </View>
+        )}
       </Pressable>
       {expanded ? (
-        <View style={styles.body}>
-          {detail ? (
-            detail.items.map((i) => (
-              <View key={i.line_number} style={styles.line}>
-                <Text style={styles.item}>{i.quantity} × {i.product_name}</Text>
-                <Text style={styles.item}>{formatPrice(i.line_total)}</Text>
-              </View>
-            ))
-          ) : (
-            <Text style={styles.detail}>{detailFailed ? 'No pudimos cargar los ítems.' : 'Cargando ítems...'}</Text>
-          )}
-          {order.note ? <Text style={styles.detail}>Nota: {order.note}</Text> : null}
+        <View style={[styles.body, table && styles.bodyTable]}>
+          <View style={styles.items}>
+            {detail ? (
+              detail.items.map((i) => (
+                <View key={i.line_number} style={styles.line}>
+                  <Text style={[styles.text, styles.shrink]}>
+                    <Text style={[styles.muted, styles.numeric]}>{i.quantity} × </Text>
+                    {i.product_name}
+                  </Text>
+                  <Text style={[styles.text, styles.numeric]}>{formatPrice(i.line_total)}</Text>
+                </View>
+              ))
+            ) : (
+              <Text style={styles.muted}>{detailFailed ? 'No pudimos cargar los ítems.' : 'Cargando ítems...'}</Text>
+            )}
+            {order.note ? (
+              <Text style={styles.muted}>
+                <Text style={styles.noteLabel}>Nota: </Text>
+                {order.note}
+              </Text>
+            ) : null}
+          </View>
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           {confirmingCancel ? (
             <View style={styles.actions}>
-              <Text style={styles.item}>¿Cancelar esta orden? No se puede deshacer.</Text>
-              <Button title="Sí, cancelar orden" variant="danger" onPress={() => onAction('cancelada')} disabled={sending} fullWidth />
-              <Button title="No, volver" variant="secondary" onPress={() => onConfirmCancel(false)} disabled={sending} fullWidth />
+              <Text style={[styles.text, styles.confirmText]}>¿Cancelar esta orden? No se puede deshacer.</Text>
+              <Button title="No, volver" variant="secondary" size="compact" onPress={() => onConfirmCancel(false)} disabled={sending} />
+              <Button title="Sí, cancelar orden" variant="danger" size="compact" onPress={() => onAction('cancelada')} disabled={sending} />
             </View>
-          ) : (
+          ) : actions.length ? (
             <View style={styles.actions}>
-              {actions.map((a) => (
+              {/* Cancelar primero: la acción principal queda a la derecha. */}
+              {[...actions].reverse().map((a) => (
                 <Button
                   key={a.to}
                   title={a.label}
-                  variant={a.to === 'cancelada' ? 'ghostDanger' : 'primary'}
+                  variant={a.to === 'cancelada' ? 'secondary' : 'primary'}
+                  size="compact"
                   disabled={sending}
                   onPress={() => (a.to === 'cancelada' ? onConfirmCancel(true) : onAction(a.to))}
-                  fullWidth
                 />
               ))}
             </View>
-          )}
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -79,20 +138,33 @@ export function OrderCard({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.lg,
-    overflow: 'hidden',
+  row: { backgroundColor: Colors.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: Colors.border },
+  card: { backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
+  head: { padding: Spacing.md },
+  headTable: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    minHeight: 52,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
   },
-  head: { padding: Spacing.md, gap: Spacing.sm },
+  hovered: { backgroundColor: Colors.subtle },
+  cardHead: { gap: Spacing.xs },
   line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  title: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.regular },
-  detail: { flexShrink: 1, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
-  total: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.regular },
-  body: { padding: Spacing.md, gap: Spacing.sm, borderTopWidth: 1, borderTopColor: Colors.border },
-  item: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.caption },
-  actions: { gap: Spacing.sm, marginTop: Spacing.xs },
+  statusCell: { alignItems: 'flex-start' },
+  text: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.body },
+  strong: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  muted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  shrink: { flexShrink: 1 },
+  right: { textAlign: 'right' },
+  numeric: { fontVariant: ['tabular-nums'] },
+  body: { padding: Spacing.md, gap: Spacing.md, borderTopWidth: 1, borderTopColor: Colors.border, backgroundColor: Colors.subtle },
+  // Alinea el detalle con la columna Cliente (Nº + Hora + separaciones).
+  bodyTable: { paddingHorizontal: Spacing.lg, paddingLeft: Spacing.lg + 64 + 96 + Spacing.md * 2 },
+  items: { gap: Spacing.xs, maxWidth: 480 },
+  noteLabel: { color: Colors.ink, fontFamily: Fonts.medium },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: Spacing.sm },
+  confirmText: { flexGrow: 1 },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
 });
