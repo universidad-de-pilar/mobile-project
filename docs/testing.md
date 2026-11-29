@@ -147,7 +147,7 @@ En un equipo chico una persona puede cumplir varios roles, salvo que quien revis
 
 ## Casos de prueba
 
-Se definieron **237 casos**: cada escenario Gherkin de `docs/funcional.md` tiene su caso (en el mismo orden dentro de cada historia), más casos de reglas de negocio, casos para los RNF y, desde la revisión de cobertura, los casos que completan el mínimo de tres por requerimiento (feliz, negativa y estrés). Los casos TC-129 en adelante se agregaron sin renumerar los anteriores. TC-228 a TC-237 cubren RF-037 (pedido solo dentro del local, GPS).
+Se definieron **244 casos**: cada escenario Gherkin de `docs/funcional.md` tiene su caso (en el mismo orden dentro de cada historia), más casos de reglas de negocio, casos para los RNF y, desde la revisión de cobertura, los casos que completan el mínimo de tres por requerimiento (feliz, negativa y estrés). Los casos TC-129 en adelante se agregaron sin renumerar los anteriores. TC-228 a TC-237 cubren RF-037 (pedido solo dentro del local, GPS). TC-245 a TC-251 cubren las métricas de ventas (HU-26), que todavía no tienen RF asignado.
 
 Convenciones: los pasos se numeran; "Automatizado" indica herramienta; "No (manual)" se usa cuando se necesita hardware real o juicio humano. Los datos de la semilla están en la sección Plan de pruebas. Los casos de tipo Límite prueban el valor exacto y el siguiente fuera del límite.
 
@@ -415,32 +415,39 @@ Los casos de estrés usan, salvo que se indique "meta propuesta", las metas de `
 | TC-242 | HU-13 | RF-020 | Vencimiento del código a los 10 minutos | Código generado; reloj controlado | código con `expires_at` en el pasado | 1. `GET /player/pairings/:claimSecret`<br>2. `POST /screens/:id/pair` con el código<br>3. Generar un código nuevo | Los dos primeros dan 404; al generar uno nuevo se borran los vencidos del tenant. Manual contra la base: la consulta SQL compara con `now()` | Límite | Media | No (manual); Jest cubre solo el mapeo a 404 |
 | TC-243 | HU-13 | RF-020 | Pantalla desactivada no recibe el token | Código vinculado a una pantalla con `is_active = false` | `claim_secret` del televisor | 1. `GET /player/pairings/:claimSecret` | Respuesta `pending` sin token y la fila se conserva; al reactivar la pantalla el televisor recibe el token | Negativa (seguridad) | Media | Sí (Jest; supertest pendiente) |
 | TC-244 | HU-13 | RF-020 | Fuerza bruta y secreto no adivinable | Staging | `claim_secret` de 43 caracteres (256 bits); códigos de 6 caracteres (32^6, cerca de 1.07e9) con vigencia de 10 minutos | 1. Generar 10 000 códigos y secretos<br>2. Probar 1 000 códigos al azar contra `POST /screens/:id/pair` | 0 colisiones de `claim_secret`; los códigos al azar no vinculan nada. Pendiente: limitar la tasa de intentos de vinculación (R2) | Estrés (seguridad) | Media | Sí (Jest para generación; k6 pendiente) |
+| TC-245 | HU-26 | Sin RF (métricas de ventas) | Ventas del período y comparación con el anterior | Sesión del dueño; script 007 aplicado; hoy en palermo 2 pedidos entregados y 1 cancelado; ayer 1 pedido entregado | rango de hoy, `tz=America/Argentina/Buenos_Aires` | 1. `GET /metrics/orders` con `store_id`, `from`/`to` del día y `tz` | 200; `orders` 2, `revenue` es la suma de los entregados como cadena con dos decimales, `cancelled` 1, `total_orders` 3, `cancellation_rate` "0.3333", `delivery_seconds_avg` solo de los entregados; `previous` mide ayer hasta la misma hora; `by_day`/`by_hour`/`by_origin`/`top_products` solo cuentan ventas. Jest: `get-sales-metrics.use-case.spec.ts` y `postgre-metrics.repository.spec.ts`; los agregados contra base quedan para supertest | Funcional feliz | Alta | Sí (Jest); supertest con base pendiente |
+| TC-246 | HU-26 | Sin RF | Zona horaria inválida | Sesión del dueño | `tz` con error de tipeo y `tz` inexistente (`Mars/Olympus`) | 1. `GET /metrics/orders` con cada `tz` | 400 `INVALID_TIME_ZONE` sin consultar la base; un alias IANA válido se acepta. Jest: `get-sales-metrics.use-case.spec.ts` | Negativa | Alta | Sí (Jest) |
+| TC-247 | HU-26 | Sin RF | Rango inválido y fecha sin offset | Sesión del dueño | `from` igual a `to`; `from` posterior a `to`; rango de 367 días; 366 días exactos; `from` sin hora ni offset (`2026-11-29`); `+hh:mm` sin codificar | 1. `GET /metrics/orders` con cada combinación | 400 `INVALID_RANGE` para los tres primeros; 366 días se acepta; la fecha sin instante completo da 400 de validación; el offset con `+` sin codificar también da 400 (debe viajar como `%2B`). Jest: caso de uso y DTO | Negativa | Alta | Sí (Jest) |
+| TC-248 | HU-26 | Sin RF, RNF-012 | Local de otro tenant o no asignado | Empleado de local1 asignado solo a palermo; local1 tiene belgrano; local2 tiene un local | `store_id` de belgrano (no asignado) y de local2 | 1. `GET /metrics/orders` con cada `store_id` | 404 `STORE_NOT_FOUND` en ambos casos, sin cifras de otro local ni de un local no asignado. Jest: caso de uso (`isStoreOfTenant` y `canAccessStore`); el aislamiento en SQL queda para supertest | Seguridad | Alta | Sí (Jest); supertest con base pendiente |
+| TC-249 | HU-26 | Sin RF, RNF-012 | Empleado sin `metrics:read` | Empleado sin habilitación individual; dueño habilitado por rol | token de cada uno | 1. `GET /metrics/orders`<br>2. Abrir el backoffice | Empleado: 403 y sin pestaña Ventas; dueño: 200. Jest: `roles/route-permissions.spec.ts` | Seguridad | Alta | Sí (Jest) |
+| TC-250 | HU-26 | Sin RF | Habilitar y revocar "Ver métricas" | Dueño; empleado Ana con un local | `enabled` true, repetido, false, repetido | 1. `PUT /employees/:id/metrics` con `true`<br>2. Repetir `true`<br>3. `GET /employees`<br>4. `PUT` con `false`<br>5. Login de Ana | 200 en todas; `permissions` de Ana incluye `metrics:read` y luego queda vacío; no se duplican filas (PK compuesta); Ana ve la pestaña solo con el permiso y al volver a iniciar sesión. Jest: `employees/set-metrics.use-case.spec.ts`; la UI queda manual | Funcional feliz | Media | Sí (Jest); UI manual |
+| TC-251 | HU-26 | Sin RF, RNF-003 | Agregados bajo carga | Staging con un local y 100 000 pedidos repartidos en 366 días | k6: 100 VUs durante 5 min sobre `GET /metrics/orders` con una ventana de 30 días | 1. Ejecutar el script<br>2. Revisar las respuestas | p95 < 500 ms y errores < 1%; ninguna respuesta con datos de otro tenant. k6 pendiente: no hay staging | Estrés | Media | No (k6 pendiente) |
 
 ### Resumen
 
 | Tipo | Casos |
 | --- | --- |
-| Funcional feliz | 69 |
-| Negativa | 67 |
-| Estrés | 54 |
+| Funcional feliz | 71 |
+| Negativa | 69 |
+| Estrés | 55 |
 | Límite | 24 |
-| Seguridad | 14 |
+| Seguridad | 16 |
 | Performance | 4 |
 | UI | 5 |
-| **Total** | **237** |
+| **Total** | **244** |
 
 Casos por release (según el requerimiento al que pertenece cada caso; un caso que cubre requerimientos de ambos releases cuenta como R1):
 
 | Release | Casos | Funcional feliz | Negativa | Estrés | Límite | Seguridad | Performance | UI |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | 172 | 51 | 49 | 38 | 19 | 11 | 1 | 3 |
-| R2 | 65 | 18 | 18 | 16 | 5 | 3 | 3 | 2 |
-| **Total** | **237** | **69** | **67** | **54** | **24** | **14** | **4** | **5** |
+| R2 | 72 | 20 | 20 | 17 | 5 | 5 | 3 | 2 |
+| **Total** | **244** | **71** | **69** | **55** | **24** | **16** | **4** | **5** |
 
-- Prioridad: Alta 135, Media 94, Baja 8.
-- Automatizados (total o parcialmente): 224 de 237; manuales: 13.
+- Prioridad: Alta 140, Media 96, Baja 8.
+- Automatizados (total o parcialmente): 230 de 244; manuales: 14.
 - Casos por historia: hasta 12 (ver la RTM para el detalle).
-- Cada uno de los 35 RF (RF-001 a RF-035) y los 18 RNF tiene al menos un caso Funcional feliz, uno Negativa y uno Estrés (53 requerimientos, 159 combinaciones mínimas). Ver "Cobertura mínima de tres casos por requerimiento" en la RTM.
+- Cada uno de los 35 RF (RF-001 a RF-035) y los 18 RNF tiene al menos un caso Funcional feliz, uno Negativa y uno Estrés (53 requerimientos, 159 combinaciones mínimas). Ver "Cobertura mínima de tres casos por requerimiento" en la RTM. Los 7 casos de HU-26 quedan fuera de ese conteo porque la historia todavía no tiene RF.
 
 
 ## Matriz de trazabilidad de requisitos (RTM)
@@ -490,9 +497,10 @@ La columna Release (R1 o R2) coincide con la del xlsx de requerimientos. Nota: R
 | HU-23 / RF-034 | Mensaje del pedido y enlace wa.me | R1 | Mensaje completo; caracteres especiales; cliente no envía (HU-23) | TC-106, TC-107, TC-108, TC-109, TC-174, TC-175, TC-176, TC-177, TC-178, TC-179 | Funcional feliz, Negativa, Estrés, Límite | TC-106, TC-174, TC-175 | TC-109, TC-178 | TC-179 | Pendiente | — | — |
 | HU-01 / RF-035 | Administración de tenants por el Root | R2 | Alta exitosa; tenant suspendido (HU-01) | TC-001, TC-005, TC-006, TC-007, TC-075, TC-180 | Funcional feliz, Negativa, Estrés, Seguridad | TC-001, TC-006 | TC-005, TC-075 | TC-180 | Pendiente | — | — |
 | HU-25 / RF-037 | Pedido solo dentro del local (GPS) | R2 | Pedido dentro del radio; fuera del radio; permiso denegado; precisión insuficiente; local sin ubicación; coordenadas manipuladas (HU-25) | TC-228, TC-229, TC-230, TC-231, TC-232, TC-233, TC-234, TC-235, TC-236, TC-237 | Funcional feliz, Negativa, Estrés, Límite, Seguridad | TC-228, TC-233, TC-237 | TC-229, TC-230 | TC-236 | Pendiente | — | — |
+| HU-26 (sin RF) | Métricas de ventas | R2 | Totales y comparación; período vacío; zona y rango inválidos; local ajeno o no asignado; permiso individual (HU-26) | TC-245, TC-246, TC-247, TC-248, TC-249, TC-250, TC-251 | Funcional feliz, Negativa, Estrés, Seguridad | TC-245, TC-250 | TC-246, TC-247 | TC-251 | Parcial: casos de uso, SQL y reglas de UI cubiertos con Jest; supertest con base y verificación contra Neon pendientes | — | — |
 | RNF-001 | Integridad del pedido y del mensaje | R1 | 100% de coincidencia en ítems, cantidades y total en 50 pedidos de prueba automatizados; 0 diferencias de total. Cada parte del mensaje de hasta 1500 caracteres; los pedidos más largos se dividen en partes numeradas sin cortar ítems. | TC-108, TC-110, TC-181, TC-182 | Funcional feliz, Negativa, Estrés, Límite | TC-110 | TC-181 | TC-182 | Pendiente | — | — |
 | RNF-002 | Tiempo de carga del self-order | R2 | carga < 3 s en 4G simulada (Lighthouse); LCP ≤ 2,5 s; puntaje Lighthouse de performance ≥ 80. | TC-111, TC-183, TC-184, TC-185 | Funcional feliz, Negativa, Estrés, Performance | TC-183 | TC-184 | TC-185 | Pendiente | — | — |
-| RNF-003 | Tiempo de respuesta de la API | R2 | p95 < 500 ms con 50 usuarios concurrentes en catálogo y creación de órdenes (k6); tasa de error < 1%. | TC-112, TC-186, TC-187, TC-188 | Funcional feliz, Negativa, Estrés, Performance | TC-186 | TC-187 | TC-188 | Pendiente | — | — |
+| RNF-003 | Tiempo de respuesta de la API | R2 | p95 < 500 ms con 50 usuarios concurrentes en catálogo y creación de órdenes (k6); tasa de error < 1%. | TC-112, TC-186, TC-187, TC-188, TC-251 | Funcional feliz, Negativa, Estrés, Performance | TC-186 | TC-187 | TC-188, TC-251 | Pendiente | — | — |
 | RNF-004 | Latencia de actualización de la pantalla | R1 | consulta cada 30 s; un cambio se refleja en ≤ 60 s en el 95% de las pruebas. | TC-067, TC-113, TC-189, TC-190 | Funcional feliz, Negativa, Estrés, Performance | TC-067 | TC-189 | TC-190 | Pendiente | — | — |
 | RNF-005 | Límites de tamaño del contenido | R2 | imagen ≤ 5 MB, video ≤ 50 MB y ≤ 60 s; archivos mayores se rechazan con error 413 en el 100% de los casos probados. | TC-033, TC-034, TC-054, TC-055, TC-056, TC-114, TC-191, TC-192 | Funcional feliz, Negativa, Estrés, Límite | TC-191 | TC-033, TC-054 | TC-192 | Pendiente | — | — |
 | RNF-006 | Navegadores y sistemas operativos soportados | R2 | Android 10+ y las últimas 2 versiones de Chrome, Edge y Safari; 0 defectos bloqueantes en la matriz de pruebas. | TC-115, TC-193, TC-194, TC-195 | Funcional feliz, Negativa, Estrés, UI | TC-193 | TC-194 | TC-195 | Pendiente | — | — |
@@ -501,7 +509,7 @@ La columna Release (R1 o R2) coincide con la del xlsx de requerimientos. Nota: R
 | RNF-009 | QR legible a distancia | R1 | lectura a 1,5 m con ≥ 95% de éxito en 20 intentos con 3 celulares distintos; lado del QR ≥ 8% del alto de la pantalla. | TC-118, TC-202, TC-203, TC-204 | Funcional feliz, Negativa, Estrés, UI | TC-202 | TC-203 | TC-204 | Pendiente | — | — |
 | RNF-010 | Reproducción sin conexión | R1 | reproduce el último contenido sin interrupciones durante 24 h sin red; recupera la sincronización en ≤ 60 s al volver la red. | TC-069, TC-070, TC-119, TC-205, TC-206 | Funcional feliz, Negativa, Estrés | TC-205 | TC-069, TC-070, TC-119 | TC-206 | Pendiente | — | — |
 | RNF-011 | Copias de seguridad diarias | R2 | backup diario automático, retención de 7 días; RPO ≤ 24 h; restauración probada en ≤ 1 h. | TC-120, TC-207, TC-208 | Funcional feliz, Negativa, Estrés | TC-120 | TC-207 | TC-208 | Pendiente | — | — |
-| RNF-012 | Aislamiento entre tenants | R1 | 0 accesos entre tenants en la batería de pruebas de autorización (todos los endpoints con datos de otro tenant devuelven 403/404). | TC-007, TC-042, TC-095, TC-121, TC-122, TC-209, TC-210, TC-211 | Funcional feliz, Negativa, Estrés, Seguridad | TC-209 | TC-210 | TC-211 | Pendiente | — | — |
+| RNF-012 | Aislamiento entre tenants | R1 | 0 accesos entre tenants en la batería de pruebas de autorización (todos los endpoints con datos de otro tenant devuelven 403/404). | TC-007, TC-042, TC-095, TC-121, TC-122, TC-209, TC-210, TC-211, TC-248, TC-249 | Funcional feliz, Negativa, Estrés, Seguridad | TC-209 | TC-210 | TC-211 | Pendiente | — | — |
 | RNF-013 | HTTPS con certificado de dominio único | R2 | certificado de mostrador.io vigente, TLS 1.2 o superior; 100% de las solicitudes HTTP redirigidas a HTTPS (SSL Labs ≥ A). | TC-123, TC-212, TC-213, TC-214 | Funcional feliz, Negativa, Estrés, Seguridad | TC-212 | TC-213 | TC-214 | Pendiente | — | — |
 | RNF-014 | Contraseñas con hash bcrypt | R1 | 100% de las contraseñas con hash bcrypt de costo ≥ 10; 0 contraseñas en logs. Ya implementado en autenticación (BU-021). | TC-017, TC-124, TC-215, TC-216 | Funcional feliz, Negativa, Estrés, Seguridad | TC-215 | TC-017 | TC-216 | Pendiente | — | — |
 | RNF-015 | Secretos fuera del repositorio | R1 | 0 secretos detectados por gitleaks en el repositorio y su historial; configuración por variables de entorno. | TC-125, TC-217, TC-218, TC-219 | Funcional feliz, Negativa, Estrés, Seguridad | TC-217 | TC-218 | TC-219 | Pendiente | — | — |
@@ -547,6 +555,7 @@ Lectura hacia atrás: BUG-001 → TC-034 → RF-012 → HU-07. Con eso se identi
 | HU-22 | Número de WhatsApp del local | R1 | RF-033 | TC-102, TC-103, TC-104, TC-105, TC-173 |
 | HU-23 | Mensaje de WhatsApp | R1 | RF-034 | TC-106, TC-107, TC-108, TC-109, TC-174, TC-175, TC-176, TC-177, TC-178, TC-179 |
 | HU-25 | Pedir solo desde el local | R2 | RF-037 | TC-228, TC-229, TC-230, TC-231, TC-232, TC-233, TC-234, TC-235, TC-236, TC-237 |
+| HU-26 | Métricas de ventas | R2 | Sin RF (solicitud de cambio) | TC-245, TC-246, TC-247, TC-248, TC-249, TC-250, TC-251 |
 
 ### Cobertura mínima de tres casos por requerimiento
 
@@ -1112,6 +1121,28 @@ Mobile, pestaña Equipo (manual, app web):
 - Pantalla pequeña (390 px): sin scroll horizontal, los locales se acomodan en varias líneas y los botones ocupan todo el ancho. Pendiente: Android y probar contra una base real.
 
 Pending: supertest con base para los casos anteriores (el repositorio ejecuta SQL y no se probó contra una base en esta etapa); no funcionales de volumen (listado con muchos empleados) y bloqueo del token del empleado desactivado bajo carga (k6).
+
+### Métricas de ventas (R2, HU-26, sin RF)
+
+Automatizado (`backend/test` y `mobile/src/lib`):
+- `metrics/get-sales-metrics.use-case.spec.ts`: zona inválida rechazada antes de consultar la base, alias IANA aceptados, `INVALID_RANGE` (`from` igual o posterior a `to`, y más de 366 días), 366 días exactos permitidos, fechas que no son instantes, `STORE_NOT_FOUND` para un local de otro tenant y para un local no asignado al empleado, y la porción anterior (misma duración, recorte con `now` inyectado, sin invertirse en un rango futuro).
+- `metrics/postgre-metrics.repository.spec.ts`: el SQL filtra tenant y local, agrupa los detalles con `AT TIME ZONE`, cuenta solo ventas en los detalles, aplica el `FILTER` del promedio de entrega sobre `AVG` y desempata `top_products` de forma determinista por nombre.
+- `metrics/sales-metrics-query.dto.spec.ts`: exige UUID, ISO 8601 estricto con offset explícito y `tz` no vacío.
+- `employees/set-metrics.use-case.spec.ts`: `EMPLOYEE_NOT_FOUND`, `EMPLOYEE_NOT_EDITABLE`, alta y baja del permiso y resolución dentro del tenant del actor.
+- `employees/postgre-employee.repository.spec.ts`: los permisos se leen como subconsulta correlacionada por tenant (sin multiplicar filas por los locales), la habilitación no duplica filas y la revocación borra solo el permiso de esa persona en ese tenant.
+- `roles/merge-permission-codes.spec.ts` y `roles/postgre-role.repository.spec.ts`: unión de permisos de rol y directos, sin duplicados.
+- `roles/route-permissions.spec.ts`: `GET /metrics/orders` exige `metrics:read`; `PUT /employees/:id/metrics` exige `employees:update`.
+- `mobile/src/lib/metrics-rules.test.ts`: zona del dispositivo con reserva `UTC`, rangos Hoy/7/30 días con cambio de hora, `fillDays`/`fillHours` con ceros, `scaleBars`, `formatPercent`, `formatDuration` y `delta`/`formatDelta` (nulo cuando no hay base).
+
+Manual (pendiente: requiere una base con el script 007 aplicado y datos de varios días). Verificar contra Neon en solo lectura, con autorización del usuario:
+- Totales y comparación: pedidos, ingresos, ticket promedio, cancelación y tiempo de entrega coinciden con una consulta SQL directa sobre `orders` para el mismo rango y zona; la comparación usa la misma porción transcurrida del período anterior.
+- Detalles: barras por hora y por día, origen QR/sin QR y hasta diez productos, solo con ventas y sin rellenar ceros desde el servidor.
+- Habilitar y revocar "Ver métricas" en Equipo: el permiso aparece y desaparece en `permissions` de `GET /employees`; la PK compuesta evita duplicados; el empleado ve la pestaña solo tras volver a iniciar sesión, y la API responde 403 en cuanto se revoca.
+- Aislamiento: un local de otro tenant y un local no asignado responden 404; el empleado sin `metrics:read` recibe 403.
+
+Manual (app web): Hoy/7 días/30 días cambian el rango; "Actualizar" recarga; las tarjetas muestran la variación (o "—"); el período vacío muestra "Aún no hay ventas en este período"; en escritorio las cinco tarjetas van en una fila y los gráficos y las tablas en dos columnas, y en mobile todo va en una columna.
+
+Pending: supertest con base para los agregados SQL, el aislamiento por tenant y la idempotencia del permiso; TC-251 (carga) con k6 en staging.
 
 ### Comercios suspendidos (R2, RF-035)
 

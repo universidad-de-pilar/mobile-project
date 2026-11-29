@@ -70,10 +70,12 @@ Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, 
 
 Códigos de error de R2 para el pedido por ubicación (RF-037): `OUT_OF_RANGE` (403), `LOCATION_REQUIRED` (422), `LOCATION_INACCURATE` (422).
 
+Códigos de error de R2 para métricas de ventas: `INVALID_RANGE` (400), `INVALID_TIME_ZONE` (400).
+
 ### 1.5 Paginación, fechas y dinero
 
 - Solo `GET /orders` pagina: `?page=1&limit=20` (`page` ≥ 1; `limit` de 1 a 100, por defecto 20). Respuesta `{ "data": [...], "meta": { "page", "limit", "total" } }`. Las demás listas devuelven un arreglo JSON simple (catálogo hasta 200 productos por local, playlist y pantallas son pocas filas).
-- Fechas y horas: ISO 8601 en UTC con milisegundos y `Z` (`2026-11-02T15:30:00.000Z`), igual que `toISOString()` del código actual. Los filtros `from` y `to` de `GET /orders` son instantes ISO 8601; `from` es inclusive y `to` exclusivo.
+- Fechas y horas: ISO 8601 en UTC con milisegundos y `Z` (`2026-11-02T15:30:00.000Z`), igual que `toISOString()` del código actual. Los filtros `from` y `to` de `GET /orders` son instantes ISO 8601; `from` es inclusive y `to` exclusivo. `GET /metrics/orders` exige un instante completo con offset explícito, que puede ser `Z` o `±hh:mm` (sección 9.5).
 - Dinero: **cadena decimal con exactamente dos decimales y punto**, tanto en pedidos como en respuestas (`"1500.00"`). En requests se acepta `^[0-9]{1,7}(\.[0-9]{1,2})?$`. No hay campo de moneda (pesos). Nunca `number` en JSON, para no perder precisión.
 - Booleanos y nulos: un campo opcional sin valor se devuelve como `null`, no se omite.
 
@@ -254,10 +256,12 @@ RF-008, HU-05. Solo el dueño (y `root`) gestiona empleados; el rol `employee` n
 
 ```json
 { "user_id": "5b1c…", "email": "ana@local1.test", "first_name": "Ana", "last_name": "Perez",
-  "role": "employee", "is_active": true, "store_ids": ["9d3e…"] }
+  "role": "employee", "is_active": true, "store_ids": ["9d3e…"], "permissions": [] }
 ```
 
 `is_active` es la membresía del usuario en este tenant (`users_tenants.is_active`): al desactivarlo, `MembershipGuard` bloquea sus solicitudes; reactivarlo restaura el acceso. `store_ids` lista solo locales activos del tenant. El listado incluye también al dueño (`role: "owner"`), que no se puede editar.
+
+`permissions` son los permisos **directos** que esta persona tiene en este tenant (`users_permissions`, sección 12), sin incluir los que ya le da su rol; hoy solo puede contener `metrics:read`. Es la fuente que usa el backoffice para mostrar el interruptor "Ver métricas" y es independiente de los permisos efectivos que devuelve `GET /me`.
 
 ### `GET /employees`
 - Permiso: `employees:read`. Respuesta 200: arreglo de `Employee` del tenant, ordenado por nombre.
@@ -285,6 +289,18 @@ RF-008, HU-05. Solo el dueño (y `root`) gestiona empleados; el rol `employee` n
 
 - Respuesta 200: `Employee` con los nuevos `store_ids`. Errores: 400 `INVALID_STORES`; 403 `EMPLOYEE_NOT_EDITABLE`; 404 `EMPLOYEE_NOT_FOUND`.
 - El empleado solo ve y opera los locales asignados en `users_stores` (filas y locales activos): `GET /me`, `GET /stores`, `GET /stores/:storeId`, listados de categorías, productos y órdenes (`store_id`), `GET /orders/:orderId` y `PATCH /orders/:orderId/status`. Un local no asignado responde 404 `STORE_NOT_FOUND` (una orden de un local no asignado, 404 `ORDER_NOT_FOUND`), igual que uno inexistente. Dueño y root no tienen restricción. Las rutas por id de edición o borrado quedan fuera: el empleado no tiene esos permisos.
+
+### `PUT /employees/:id/metrics`
+
+- Permiso: `employees:update`. Habilita o revoca el acceso individual a las métricas de ventas (sección 9.5) sin cambiar el rol de la persona.
+
+```json
+{ "enabled": true }
+```
+
+- `enabled: true` inserta el permiso `metrics:read` en `users_permissions` para esa persona en el tenant; `enabled: false` lo borra. Es idempotente: repetir el mismo valor devuelve 200 sin cambios. Un empleado desactivado conserva la fila (queda inerte hasta reactivarlo).
+- Respuesta 200: `Employee` actualizado, con `permissions` reflejando el nuevo estado.
+- Errores: 400 uuid inválido o cuerpo inválido (`enabled` debe ser booleano); 403 `EMPLOYEE_NOT_EDITABLE` (el objetivo no es `employee`, por ejemplo el dueño); 404 `EMPLOYEE_NOT_FOUND` (no es miembro del tenant).
 
 ## 5. Backoffice: categorías (`/categories`)
 
@@ -626,6 +642,61 @@ Lista vacía: `{ "data": [], "meta": { "page": 1, "limit": 20, "total": 0 } }` (
 
 Etiquetas para mostrar: generada, en preparación, lista, entregada, cancelada. No se permite saltar estados (de `generada` a `lista`) ni volver atrás.
 
+### 9.5 Métricas de ventas (`GET /metrics/orders`)
+
+- Permiso: `metrics:read`. Agrega los pedidos de **un local** en un período, agrupados por la zona horaria indicada. Es analítico: no pagina y no devuelve pedidos individuales.
+- Sin RF asignado todavía: se agregó por solicitud de cambio (ver `docs/funcional.md`, HU-26).
+
+Query:
+
+| Parámetro | Regla |
+| --- | --- |
+| `store_id` | UUID, obligatorio |
+| `from` | instante ISO 8601 **completo y con offset explícito** (`Z` o `±hh:mm`), inclusive. Una fecha sin hora o sin offset (`2026-11-29`) da 400 |
+| `to` | igual que `from`, exclusivo |
+| `tz` | zona IANA, obligatoria (por ejemplo `America/Argentina/Buenos_Aires`). Se valida con `Intl`; los alias IANA válidos se aceptan |
+
+- En la query string, un offset con signo `+` debe ir codificado como `%2B` (`from=2026-11-29T00:00:00%2B01:00`); sin codificar, el `+` se interpreta como espacio y el parámetro llega inválido. Los clientes que usan `URLSearchParams` o `encodeURIComponent` lo codifican solos.
+- Rango máximo: **366 días** entre `from` y `to`. `from` debe ser anterior a `to`.
+- Los días y las horas se calculan con `AT TIME ZONE tz`; `period` devuelve los mismos instantes normalizados a UTC con `Z` y la `tz` recibida.
+- Respuesta 200:
+
+```json
+{
+  "period": { "from": "2026-11-29T03:00:00.000Z", "to": "2026-11-30T03:00:00.000Z", "tz": "America/Argentina/Buenos_Aires" },
+  "summary": { "orders": 42, "revenue": "123450.00", "avg_ticket": "2939.29", "cancelled": 3,
+               "total_orders": 45, "cancellation_rate": "0.0667", "delivery_seconds_avg": 1240 },
+  "previous": { "orders": 38, "revenue": "118000.00", "avg_ticket": "3105.26", "cancelled": 1,
+                "total_orders": 39, "cancellation_rate": "0.0256", "delivery_seconds_avg": 1380 },
+  "by_day": [ { "day": "2026-11-29", "orders": 42, "revenue": "123450.00" } ],
+  "by_hour": [ { "hour": 12, "orders": 20, "revenue": "60000.00" },
+               { "hour": 13, "orders": 22, "revenue": "63450.00" } ],
+  "by_origin": [ { "origin": "no_qr", "orders": 30, "revenue": "90000.00" },
+                 { "origin": "qr", "orders": 12, "revenue": "33450.00" } ],
+  "top_products": [ { "product_name": "Agua 500 ml", "quantity": 120, "revenue": "180000.00" } ]
+}
+```
+
+- `period`: rango consultado (normalizado a UTC) y zona usada para agrupar. `by_day` usa días de calendario de esa zona (`YYYY-MM-DD`) y `by_hour` horas locales de 0 a 23.
+- **Venta** es todo pedido cuyo `status` no es `cancelada`. `summary.orders`, `revenue`, `avg_ticket`, `by_day`, `by_hour`, `by_origin` y `top_products` cuentan solo ventas; `cancelled` y `total_orders` cuentan **todos** los pedidos del período, y `cancellation_rate = cancelled / total_orders`.
+- `delivery_seconds_avg` es el promedio de `status_changed_at - created_at` de los pedidos **entregados** (segundos, redondeado); los demás estados no entran en el promedio.
+- `previous` tiene la misma forma que `summary` y mide la **misma porción transcurrida** del período anterior: `len = to - from`, extremo superior `min(to, ahora)` y nunca anterior a `from`, ventana `[from - len, extremo - len)`. Así "hoy hasta las 11:00" se compara con "ayer hasta las 11:00" y no con el día completo; un rango enteramente futuro deja `previous` vacío en vez de invertido.
+- Dinero y proporciones viajan como **cadena** (`"123450.00"`, `"0.0667"` con 4 decimales); conteos y segundos son números. `avg_ticket` es `null` sin ventas; `cancellation_rate` es `null` si no hay pedidos; `delivery_seconds_avg` es `null` si no hay pedidos entregados. `revenue` siempre lleva dos decimales (`"0.00"` en un período sin ventas).
+- Los arreglos de detalle son **dispersos**: solo traen los días, horas, orígenes y productos con datos (no rellenan ceros). `origin` es `qr` si el pedido se originó en una pantalla y `no_qr` si `source_screen_id` es `null`.
+- `top_products` devuelve hasta **10** productos, ordenados por cantidad descendente; a igual cantidad por ingresos descendentes y, si persiste el empate, por nombre. El nombre es el snapshot de `order_items.product_name`.
+- Período sin ventas:
+
+```json
+{ "period": { "from": "2026-11-29T03:00:00.000Z", "to": "2026-11-30T03:00:00.000Z", "tz": "America/Argentina/Buenos_Aires" },
+  "summary": { "orders": 0, "revenue": "0.00", "avg_ticket": null, "cancelled": 0, "total_orders": 0,
+               "cancellation_rate": null, "delivery_seconds_avg": null },
+  "previous": { "orders": 0, "revenue": "0.00", "avg_ticket": null, "cancelled": 0, "total_orders": 0,
+                "cancellation_rate": null, "delivery_seconds_avg": null },
+  "by_day": [], "by_hour": [], "by_origin": [], "top_products": [] }
+```
+
+- Errores: 400 de validación (`store_id` no UUID, `from`/`to` sin instante completo con offset, `tz` vacío); 400 `INVALID_RANGE` (`from` igual o posterior a `to`, o rango de más de 366 días); 400 `INVALID_TIME_ZONE` (`tz` desconocida); 403 sin `metrics:read`; 404 `STORE_NOT_FOUND` (local de otro tenant o no asignado al empleado, igual que en `GET /orders`). La zona horaria se valida antes que el rango.
+
 ## 10. Pantalla: reproductor (`/player/:token/playlist`)
 
 Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/{tenant}/screen/:token` de la web; esta es la API que consume.
@@ -809,7 +880,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según los roles del usuario en `users_roles`. Se siembran en `database/scripts/001_schema.sql` (RF-007).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según los roles del usuario en `users_roles` **más** los permisos directos de `users_permissions` (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007) y `metrics:read` en `database/scripts/007_metrics_permissions.sql` (R2).
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -834,12 +905,14 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `orders:update` | `PATCH /orders/:id/status` | sí | sí |
 | `employees:read` | `GET /employees` | sí | no |
 | `employees:create` | `POST /employees` | sí | no |
-| `employees:update` | `PATCH /employees/:id`, `PUT /employees/:id/stores` | sí | no |
+| `employees:update` | `PATCH /employees/:id`, `PUT /employees/:id/stores`, `PUT /employees/:id/metrics` | sí | no |
+| `metrics:read` | `GET /metrics/orders` | sí (por rol) | no (solo con habilitación individual) |
 | `tenants:read` | `GET /tenants` | no | no |
 | `tenants:create` | `POST /tenants` | no | no |
 | `tenants:update` | `PATCH /tenants/:id` | no | no |
 
 - Roles sembrados (`roles.name`): `root`, `owner`, `employee` (en el xlsx: Root, Dueño, Empleado). `root` recibe todos los permisos (`001_schema.sql`, para que `/me` lo refleje) y además `PermissionsGuard` le permite **cualquier** permiso en cualquier tenant (administra todo). Un permiso nuevo debe otorgarse también a `root`.
+- `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
 - `GET /me` y `/auth/*` no requieren permiso.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
 - El empleado solo ve los locales asignados en `users_stores` (sección 4.1); dueño y root ven todos los del tenant.
@@ -849,11 +922,13 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 34 | `/me` 1; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3 |
-| Administrador de la plataforma (JWT `root`) | 3 | `/tenants` 3 (sección 3.1) |
+| Backoffice (JWT) | 40 | `/me` 1; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 5; `/metrics` 1 |
+| Administrador de la plataforma (JWT `root`) | 5 | `/tenants` 5 (sección 3.1) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total R1** | **42** | |
+| **Total** | **53** | |
+
+El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos y métricas de ventas); el resto de R2 está en la sección 14.
 
 Trazabilidad RF a endpoint o tabla (los RF de R2 están en la sección 14):
 
@@ -885,7 +960,8 @@ Solo nombres; se definirán en R2:
 - ~~Empleados (RF-008)~~: **hecho en R2** (sección 4.1: `/employees`).
 - Regeneración de token: `POST /screens/:id/regenerate-token`.
 - ~~Tenant suspendido (RF-035)~~: **hecho en R2** (sección 3.1: `POST /tenants/:id/suspend`, `POST /tenants/:id/reactivate`, 503 `TENANT_SUSPENDED`, panel del root en la app).
-- Métricas: `GET /metrics/orders`, `GET /metrics/screens`.
+- ~~Métricas de ventas~~: **hecho en R2** (sección 9.5: `GET /metrics/orders`, `PUT /employees/:id/metrics`, permiso `metrics:read`).
+- Métricas de pantallas: `GET /metrics/screens`.
 - Control de abuso (límite de solicitudes) e idempotencia del alta de pedido.
 - Despliegue de producción (proxy, un solo dominio con fallback SPA, copias de seguridad).
 
@@ -898,10 +974,11 @@ Para que las tres pistas las resuelvan de forma explícita:
 | 1 | `LoginUseCase` distingue "El email … no se encuentra registrado" de "Las credenciales no son correctas"; RF-005 pide una respuesta uniforme. | Backend unifica ambos casos en 401 `Las credenciales no son correctas`. **Hecho (#21).** |
 | 2 | No existe contexto de tenant: ni middleware, ni columna `slug`, ni el JWT lleva tenant. | Backend agrega `TenantMiddleware` (`X-Tenant-Slug`, sección 1.2), un guard de pertenencia a `users_tenants` y exige `tenant_id` en los repositorios. **Avance (#69):** `TenantMiddleware` hecho. **Avance (#21):** guard de pertenencia hecho (`NOT_A_MEMBER`). **Hecho (#73):** todos los repositorios con alcance de tenant (locales, categorías, productos, contenido, pantallas y órdenes) filtran por `tenant_id` en cada consulta, incluidos los `JOIN`. |
 | 3 | ~~`TenantOrmEntity` mapea `name` como `varchar(320) unique`, mientras `database/scripts/001_schema.sql` define `VARCHAR(150)` sin UNIQUE.~~ | **Resuelto (#69):** `name` es `varchar(150)` sin UNIQUE y el ORM entity agrega `slug` y `last_order_number`. |
-| 4 | `PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant. | En R1 un usuario pertenece a un solo tenant, el resultado es el mismo. Con varios tenants (R2) los permisos deben salir de `users_tenants.role_id`. |
+| 4 | `PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant. | En R1 un usuario pertenece a un solo tenant, el resultado es el mismo. Con varios tenants (R2) los permisos deben salir de `users_tenants.role_id`. Los permisos directos de `users_permissions` se guardan **con** `tenant_id` (script 007), pero su lectura sigue siendo global como la de `users_roles`: se consultan por `user_id` sin filtrar el tenant, y el aislamiento de los datos lo da `tenant_id` en cada consulta. |
 | 5 | `main.ts` habilita CORS solo para `http://localhost:8081` (llegó desde `main`, PR #68) y no sirve archivos estáticos. | Backend habilita CORS para `http://localhost:8081`, `https://mostrador.io` y `CORS_ORIGINS` con los encabezados `Authorization`, `Content-Type`, `X-Tenant-Slug`, `If-None-Match` y expone `ETag`; sirve `/media` desde `UPLOADS_DIR`. **Hecho (#69, #73):** CORS y encabezados; `/media` se sirve desde `UPLOADS_DIR` con `Cache-Control: public, max-age=31536000, immutable` (sección 11). **Ruteo por ruta:** se quitaron los orígenes comodín `*.localhost` y `*.mostrador.io`. |
 | 6 | `TenantsModule` no tenía controlador. | **Hecho (#76):** ahora tiene `TenantsController` (`GET/POST /tenants`, `PATCH /tenants/:id`, solo `root`, sección 3.1). |
 | 7 | `POST /auth/register` es público y no vincula al usuario a ningún tenant. | Sin cambio fuera del contexto admin; se documenta para que nadie asuma que un usuario registrado ya puede usar el backoffice. **Hecho (#76):** en el contexto admin el primer registro es `root`. |
 | 8 | ~~El versionado SQL (`db:apply`, `database/scripts/001_schema.sql`) estaba solo en `feature/BU-018-db-versioning`.~~ | **Resuelto:** BU-018 integrada en `develop` (squash). El esquema vive en `001_schema.sql`. |
 | 9 | `backend/src/products` (PR #68, EduKit) expone `GET /products` y `GET /products/:id` públicos con datos en memoria (`products.data.ts`), sin tenant ni base. | **Se reemplaza en R1** por los endpoints de productos de este contrato (§9 y §11): con tenant, persistidos y con permisos. El módulo en memoria ya está eliminado (**Hecho (#73)**: `products.data.ts` no existe y `ProductsModule` usa la base). Actualizado en BU-053: la app m?vil incorpora el carrito y env?a pedidos a `POST /public/stores/:storeSlug/orders`, con `X-Tenant-Slug`, productos y cantidades, y nombre y nota opcionales. La validaci?n definitiva de disponibilidad y el c?lculo del total corresponden al backend.|
 | 10 | `database/modelo_relacional.sql` (PR #67, EduKit) define `librerias`, `bibliotecas`, `productos`, `ordenes`, `subpedidos`, `pagos`, `donaciones` y otras tablas del producto anterior. Está fuera de `database/scripts/`, así que el versionado no lo aplica. | **Queda reemplazado** por `001_schema.sql` (ver `docs/modelo-datos.md`, sección 11). No se aplica ni se migra: **Hecho (#73):** el archivo ya no está en el repositorio. |
+| 11 | El backoffice decide qué pestañas y botones mostrar con los permisos que recibió de `GET /me`, que se leen al iniciar la sesión. | **Limitación conocida:** tras habilitar o revocar `metrics:read` en Equipo, el cambio se refleja en el cliente de esa persona recién cuando vuelve a iniciar sesión (o recarga `/me`); el backend lo aplica **de inmediato**, así que hasta entonces una pestaña visible puede responder 403 y una habilitación nueva no muestra la pestaña. El dueño que hace el cambio no necesita re-login. Recargar los permisos en segundo plano queda para R2. |

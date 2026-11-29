@@ -406,6 +406,25 @@ Clave primaria compuesta (`order_id`, `line_number`).
 | --- | --- | --- |
 | `order_items_pkey` | PK (`order_id`, `line_number`) | Garantiza líneas únicas por pedido y sirve la lectura de las líneas de un pedido en orden (también es el índice de la FK a `orders`). |
 
+### 6.7 `users_permissions`
+
+Permisos que el dueño del tenant habilita a una persona puntual, además de los de su rol. Hoy solo se usa para `metrics:read` (métricas de ventas), que es lo que separa al empleado de la pantalla Ventas. Se crea con `database/scripts/007_metrics_permissions.sql` (R2).
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `user_id` | UUID | no | | PK (parte 1), FK `users` `ON DELETE CASCADE` | Persona que recibe el permiso; si se borra el usuario se borra el permiso. |
+| `permission_id` | UUID | no | | PK (parte 2), FK `permissions` `ON DELETE CASCADE` | Permiso otorgado. El código se resuelve por la tabla `permissions`, nunca por un id fijo. |
+| `tenant_id` | UUID | no | | PK (parte 3), FK `tenants` `ON DELETE CASCADE` | Aísla el otorgamiento por comercio. Se guarda por tenant, pero su lectura sigue siendo global como la de `users_roles` (ver `docs/api.md`, sección 15, fila 4); el aislamiento de los datos lo da `tenant_id` en cada consulta. |
+| `granted_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Momento del otorgamiento, para auditoría básica. |
+
+La clave primaria compuesta (`user_id`, `permission_id`, `tenant_id`) impide otorgar dos veces el mismo permiso a la misma persona en el mismo comercio, lo que hace idempotente a `PUT /employees/:id/metrics`.
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_users_permissions_user_tenant` | (`user_id`, `tenant_id`) | Sirve listar los permisos directos de una persona en un tenant (`GET /employees`) y revocarlos. |
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
@@ -418,7 +437,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `006`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `007`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -435,7 +454,7 @@ Quedan para R2 y **no** se crean en `001_schema.sql`:
 - Varios locales con empleados (RF-003 ampliado, RF-008): `users_stores` ya existe; faltan endpoints y el filtro por locales asignados.
 - Regeneración de token de pantalla: `screens.token` se reemplaza; `screen_id` no cambia.
 - ~~Tenant suspendido con mensaje de mantenimiento (RF-035)~~: resuelto en R2 reutilizando `tenants.is_active` (`false` = suspendido); sin columna nueva ni script. El middleware responde 503 `TENANT_SUSPENDED`.
-- Panel root, métricas y despliegue productivo.
+- Panel root, métricas de pantallas (`GET /metrics/screens`) y despliegue productivo. Las métricas de ventas ya están implementadas: `users_permissions` (sección 6.7, script 007) y `GET /metrics/orders` (ver `docs/api.md`, sección 9.5); no se movieron a `001_schema.sql` porque la tabla se agregó en R2.
 - Historial de estados (`order_status_history`), solo si el requerimiento lo exige.
 
 ## 10. Trazabilidad tabla a requerimiento
@@ -457,6 +476,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `screen_playlists` | RF-019, RF-021, RF-023 (la versión incluye la agenda) |
 | `orders` | RF-025, RF-028, RF-029, RF-030, RF-031, RF-032 |
 | `order_items` | RF-027, RF-030, RF-034 |
+| `users_permissions` (R2, script 007) | Sin RF propio: habilita el permiso individual `metrics:read` de las métricas de ventas |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado

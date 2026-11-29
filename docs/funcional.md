@@ -851,6 +851,63 @@ Escenario: Distancia justo en el límite
 Nota: el radio (100 m) es una constante configurable del servidor; valor propuesto. Las coordenadas se usan solo para la verificación y no se guardan en la orden. Limitación conocida: el GPS del cliente puede falsearse; el control disuade pedidos remotos, no garantiza presencia.
 ```
 
+### HU-26 Métricas de ventas
+
+Como dueño del comercio quiero ver las ventas del local por período para entender cuánto vendí, a qué hora se vende más y qué productos salen más, sin revisar pedido por pedido.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`; ver la regla de control en `docs/planificacion.md`, línea 263).
+
+Release: R2
+
+```gherkin
+Escenario: Dueño abre Ventas
+  Dado un dueño con locales y pedidos registrados
+  Cuando abre la pestaña Ventas
+  Entonces ve las ventas, los ingresos, el ticket promedio, la tasa de cancelación y el tiempo de entrega del período
+  Y ve las ventas por hora, por día, por origen (QR o sin QR) y los productos más vendidos
+
+Escenario: Comparación con el período anterior
+  Dado que consulto "Hoy" a las 11:00
+  Cuando se muestra la comparación
+  Entonces se compara contra ayer hasta las 11:00, no contra el día completo de ayer
+
+Escenario: Empleado sin habilitación
+  Dado un empleado sin el permiso individual "Ver métricas"
+  Cuando inicia sesión en el backoffice
+  Entonces no ve la pestaña Ventas
+  Y la API responde 403 si la consulta igual
+
+Escenario: Dueño habilita a un empleado
+  Dado un empleado en la pestaña Equipo
+  Cuando el dueño activa "Ver métricas"
+  Entonces el permiso queda registrado para esa persona en ese comercio
+  Y el empleado ve la pestaña Ventas cuando vuelve a iniciar sesión
+
+Escenario: Dueño revoca el permiso
+  Dado un empleado con "Ver métricas" habilitado
+  Cuando el dueño lo desactiva
+  Entonces la API rechaza la consulta de métricas con 403 en la siguiente solicitud
+  Y el empleado deja de ver la pestaña al volver a iniciar sesión
+
+Escenario: Período sin ventas
+  Dado un local sin pedidos en el período elegido
+  Cuando abro Ventas
+  Entonces veo "Aún no hay ventas en este período"
+  Y los totales quedan en cero, sin importes inventados
+
+Escenario: Rango o zona horaria inválidos
+  Dado una consulta de métricas con un rango mayor a 366 días, un rango invertido o una zona horaria desconocida
+  Cuando se envía a la API
+  Entonces el sistema la rechaza con 400 y no calcula nada
+
+Escenario: Local ajeno o no asignado
+  Dado un empleado asignado a un solo local
+  Cuando consulta las métricas de un local de otro comercio o de un local que no tiene asignado
+  Entonces el sistema responde 404, igual que si el local no existiera
+
+Nota: el permiso se aplica en el servidor de inmediato, pero el backoffice arma sus pestañas con los permisos leídos al iniciar sesión: un cambio de habilitación se refleja en el cliente de esa persona recién al volver a iniciar sesión (limitación conocida, ver `docs/api.md`, sección 15).
+```
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. Los casos de prueba se vincularán en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas) todavía no tiene RF asignado y se registra como solicitud de cambio. Los casos de prueba se vincularán en la matriz de trazabilidad de `docs/testing.md`.
