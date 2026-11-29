@@ -1,6 +1,7 @@
 import { Transform } from "class-transformer";
-import { IsArray, IsBoolean, IsString, IsUUID, MinLength, ValidateIf } from "class-validator";
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MinLength, ValidateIf } from "class-validator";
 import { RegisterUserDto } from "src/auth/api/dto/create-user.dto";
+import { MEMBER_ROLES, type MemberRole } from "src/employees/domain/employee.repository";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -15,9 +16,25 @@ export class StoreIdsDto {
 
 // Mismas reglas de email, contraseña y nombres que el registro.
 export class CreateEmployeeDto extends RegisterUserDto {
+    @IsOptional()
+    @IsIn(MEMBER_ROLES)
+    role?: MemberRole;
+
+    // Requeridos para employee; con owner se ignoran.
+    @ValidateIf((dto: CreateEmployeeDto) => dto.role !== 'owner')
     @IsArray()
     @IsUUID('all', { each: true })
-    store_ids: string[];
+    store_ids?: string[];
+}
+
+export class SetEmployeeRoleDto {
+    @IsIn(MEMBER_ROLES)
+    role: MemberRole;
+
+    @IsOptional()
+    @IsArray()
+    @IsUUID('all', { each: true })
+    store_ids?: string[];
 }
 
 export class UpdateEmployeeDto {

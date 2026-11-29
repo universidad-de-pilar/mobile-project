@@ -7,8 +7,9 @@ import { CreateEmployeeUseCase } from '../application/create.use-case';
 import { ListEmployeesUseCase } from '../application/list.use-case';
 import { SetEmployeeStoresUseCase } from '../application/set-stores.use-case';
 import { SetEmployeeMetricsUseCase } from '../application/set-metrics.use-case';
+import { SetEmployeeRoleUseCase } from '../application/set-role.use-case';
 import { UpdateEmployeeUseCase } from '../application/update.use-case';
-import { CreateEmployeeDto, SetEmployeeMetricsDto, StoreIdsDto, UpdateEmployeeDto } from './dto/employee.dto';
+import { CreateEmployeeDto, SetEmployeeMetricsDto, SetEmployeeRoleDto, StoreIdsDto, UpdateEmployeeDto } from './dto/employee.dto';
 
 @Controller('employees')
 export class EmployeesController {
@@ -18,6 +19,7 @@ export class EmployeesController {
     private readonly updateEmployee: UpdateEmployeeUseCase,
     private readonly setEmployeeStores: SetEmployeeStoresUseCase,
     private readonly setEmployeeMetrics: SetEmployeeMetricsUseCase,
+    private readonly setEmployeeRole: SetEmployeeRoleUseCase,
   ) {}
 
   @Get()
@@ -47,6 +49,17 @@ export class EmployeesController {
   @RequirePermissions('employees:update')
   setStores(@CurrentTenant() tenant: Tenant, @Param('id', ParseUUIDPipe) id: string, @Body() dto: StoreIdsDto) {
     return this.setEmployeeStores.execute(tenant.tenant_id, id, dto.store_ids);
+  }
+
+  @Put(':id/role')
+  @RequirePermissions('employees:update')
+  setRole(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUserId() actorId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetEmployeeRoleDto,
+  ) {
+    return this.setEmployeeRole.execute(tenant.tenant_id, actorId, id, dto);
   }
 
   @Put(':id/metrics')

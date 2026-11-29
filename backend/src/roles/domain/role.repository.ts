@@ -7,6 +7,7 @@ export interface IRoleRepository{
     getAll():Promise<Role[]>;
     getById(id:string):Promise<Role | null>;
     getPermissionsByRoleId(roleId:string):Promise<Permission[]>;
-    getPermissionCodesByUserId(userId:string):Promise<string[]>;
+    // Permisos efectivos en el tenant indicado; null = contexto sin tenant (solo cuentan los de root).
+    getPermissionCodesByUserId(userId:string, tenantId:string | null):Promise<string[]>;
     isRoot(userId:string):Promise<boolean>;
 }

@@ -18,12 +18,16 @@ export class PermissionsGuard implements CanActivate {
     const required = this.reflector.getAllAndOverride<string[]>(PERMISSIONS_KEY, targets);
     if (!required?.length) return true;
 
-    const userId = context.switchToHttp().getRequest().user?.sub;
+    const request = context.switchToHttp().getRequest();
+    const userId = request.user?.sub;
     if (!userId) throw new ForbiddenException();
 
     if (await this.roleRepository.isRoot(userId)) return true;
 
-    const owned = new Set(await this.roleRepository.getPermissionCodesByUserId(userId));
+    // Permisos del rol que la persona tiene en el tenant de la request; sin tenant no tiene ninguno.
+    const tenantId: string | null = request.tenant?.tenant_id ?? null;
+    if (!tenantId) throw new ForbiddenException();
+    const owned = new Set(await this.roleRepository.getPermissionCodesByUserId(userId, tenantId));
     if (!required.every((code) => owned.has(code))) throw new ForbiddenException();
     return true;
   }

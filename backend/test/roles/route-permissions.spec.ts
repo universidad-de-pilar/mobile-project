@@ -74,6 +74,10 @@ describe('Permisos requeridos por ruta', () => {
     }
   });
 
+  it('EmployeesController.setRole exige employees:update (owner y root)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, EmployeesController.prototype.setRole)).toEqual(['employees:update']);
+  });
+
   it.each(['suspend', 'reactivate'])('TenantsController.%s exige tenants:update (solo root)', (name) => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, TenantsController.prototype[name as 'suspend'])).toEqual(['tenants:update']);
   });

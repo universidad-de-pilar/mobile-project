@@ -24,7 +24,7 @@ describe('GetMeUseCase', () => {
     const me = await build().execute(tenant, 'u1');
 
     expect(storeRepository.list).toHaveBeenCalledWith('t1');
-    expect(roleRepository.getPermissionCodesByUserId).toHaveBeenCalledWith('u1');
+    expect(roleRepository.getPermissionCodesByUserId).toHaveBeenCalledWith('u1', 't1');
     expect(me).toEqual({
       user: { user_id: 'u1', email: 'juan@correo.com', first_name: 'Juan', last_name: 'Perez' },
       tenant: { tenant_id: 't1', name: 'Local Uno', slug: 'local1' },
@@ -41,6 +41,7 @@ describe('GetMeUseCase', () => {
     const me = await build().execute(undefined, 'u1');
 
     expect(storeRepository.list).not.toHaveBeenCalled();
+    expect(roleRepository.getPermissionCodesByUserId).toHaveBeenCalledWith('u1', null);
     expect(me).toMatchObject({ tenant: null, stores: [], permissions: ['tenants:read'], is_root: true });
   });
 

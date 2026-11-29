@@ -1,7 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import { DataSource } from "typeorm";
+import type { SqlExecutor } from "src/db/unit-of-work";
 import { emailTaken } from "../domain/employee.errors";
-import { CreateEmployeeData, EmployeePatch, EmployeeRow, IEmployeeRepository } from "../domain/employee.repository";
+import { CreateEmployeeData, EmployeePatch, EmployeeRow, IEmployeeRepository, MemberRole } from "../domain/employee.repository";
 
 const UNIQUE_VIOLATION = '23505';
 const UPDATABLE_USER = ['first_name', 'last_name'] as const;
@@ -33,8 +34,8 @@ export class PostgreEmployeeRepository implements IEmployeeRepository {
         return this.db.query(MEMBERS_SQL, [tenantId, null]);
     }
 
-    async findMember(tenantId: string, userId: string): Promise<EmployeeRow | null> {
-        const rows = await this.db.query(MEMBERS_SQL, [tenantId, userId]);
+    async findMember(tenantId: string, userId: string, tx?: SqlExecutor): Promise<EmployeeRow | null> {
+        const rows = await (tx ?? this.db).query(MEMBERS_SQL, [tenantId, userId]);
         return rows[0] ?? null;
     }
 
@@ -54,19 +55,18 @@ export class PostgreEmployeeRepository implements IEmployeeRepository {
                     'INSERT INTO users (email, password_hash, first_name, last_name) VALUES ($1, $2, $3, $4) RETURNING user_id',
                     [data.email, data.password_hash, data.first_name, data.last_name],
                 );
-                const granted = await tx.query(
-                    "INSERT INTO users_roles (user_id, role_id) SELECT $1, role_id FROM roles WHERE name = 'employee' RETURNING role_id",
-                    [user.user_id],
-                );
-                if (granted.length === 0) throw new Error("Role 'employee' is missing; run db:apply");
+                await this.grantGlobalRole(tx, user.user_id, data.role);
                 await tx.query(
-                    "INSERT INTO users_tenants (user_id, tenant_id, role_id) SELECT $1, $2, role_id FROM roles WHERE name = 'employee'",
-                    [user.user_id, tenantId],
+                    'INSERT INTO users_tenants (user_id, tenant_id, role_id) SELECT $1, $2, role_id FROM roles WHERE name = $3',
+                    [user.user_id, tenantId, data.role],
                 );
-                await tx.query(
-                    'INSERT INTO users_stores (user_id, store_id) SELECT $1, unnest($2::uuid[])',
-                    [user.user_id, data.store_ids],
-                );
+                // El owner ve todos los locales: no se le asignan.
+                if (data.role === 'employee') {
+                    await tx.query(
+                        'INSERT INTO users_stores (user_id, store_id) SELECT $1, unnest($2::uuid[])',
+                        [user.user_id, data.store_ids],
+                    );
+                }
                 return user.user_id;
             });
         } catch (error: any) {
@@ -95,21 +95,63 @@ export class PostgreEmployeeRepository implements IEmployeeRepository {
     }
 
     async replaceStores(tenantId: string, userId: string, storeIds: string[]): Promise<EmployeeRow> {
-        await this.db.transaction(async (tx) => {
-            // Baja logica de los locales del tenant que ya no estan en la lista.
-            await tx.query(
-                `UPDATE users_stores SET is_active = false
-                 WHERE user_id = $1 AND store_id <> ALL($3::uuid[])
-                   AND store_id IN (SELECT store_id FROM stores WHERE tenant_id = $2)`,
-                [userId, tenantId, storeIds],
-            );
-            await tx.query(
-                `INSERT INTO users_stores (user_id, store_id) SELECT $1, unnest($2::uuid[])
-                 ON CONFLICT (user_id, store_id) DO UPDATE SET is_active = true`,
-                [userId, storeIds],
-            );
-        });
+        await this.db.transaction((tx) => this.writeStores(tx, tenantId, userId, storeIds));
         return (await this.findMember(tenantId, userId))!;
+    }
+
+    async lockTenantOwners(tenantId: string, tx: SqlExecutor): Promise<void> {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtext('mostrador.tenant-owners:' || $1::text))", [tenantId]);
+    }
+
+    async countActiveOwners(tenantId: string, excludeUserId: string, tx: SqlExecutor): Promise<number> {
+        const [{ count }]: { count: number }[] = await tx.query(
+            `SELECT count(DISTINCT ut.user_id)::int AS count
+             FROM users_tenants ut JOIN roles r ON r.role_id = ut.role_id
+             WHERE ut.tenant_id = $1 AND r.name = 'owner' AND ut.is_active = true AND ut.user_id <> $2`,
+            [tenantId, excludeUserId],
+        );
+        return count;
+    }
+
+    async setRole(tenantId: string, userId: string, role: MemberRole, storeIds: string[] | null, tx: SqlExecutor): Promise<void> {
+        // Reemplaza la fila de membresia conservando su estado activo.
+        // Sin DELETE ... RETURNING: TypeORM devuelve [rows, count] en DELETE y UPDATE.
+        const [{ is_active: isActive }]: { is_active: boolean }[] = await tx.query(
+            'SELECT COALESCE(bool_or(is_active), true) AS is_active FROM users_tenants WHERE tenant_id = $1 AND user_id = $2',
+            [tenantId, userId],
+        );
+        await tx.query('DELETE FROM users_tenants WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId]);
+        await tx.query(
+            'INSERT INTO users_tenants (user_id, tenant_id, role_id, is_active) SELECT $1, $2, role_id, $4 FROM roles WHERE name = $3',
+            [userId, tenantId, role, isActive],
+        );
+        await this.grantGlobalRole(tx, userId, role);
+        if (storeIds) await this.writeStores(tx, tenantId, userId, storeIds);
+    }
+
+    // users_roles se sigue escribiendo por compatibilidad; los permisos se leen de users_tenants.
+    private async grantGlobalRole(tx: SqlExecutor, userId: string, role: MemberRole): Promise<void> {
+        const roles: { role_id: string }[] = await tx.query('SELECT role_id FROM roles WHERE name = $1', [role]);
+        if (roles.length === 0) throw new Error(`Role '${role}' is missing; run db:apply`);
+        await tx.query(
+            'INSERT INTO users_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            [userId, roles[0].role_id],
+        );
+    }
+
+    private async writeStores(tx: SqlExecutor, tenantId: string, userId: string, storeIds: string[]): Promise<void> {
+        // Baja logica de los locales del tenant que ya no estan en la lista.
+        await tx.query(
+            `UPDATE users_stores SET is_active = false
+             WHERE user_id = $1 AND store_id <> ALL($3::uuid[])
+               AND store_id IN (SELECT store_id FROM stores WHERE tenant_id = $2)`,
+            [userId, tenantId, storeIds],
+        );
+        await tx.query(
+            `INSERT INTO users_stores (user_id, store_id) SELECT $1, unnest($2::uuid[])
+             ON CONFLICT (user_id, store_id) DO UPDATE SET is_active = true`,
+            [userId, storeIds],
+        );
     }
 
     async setMetrics(tenantId: string, userId: string, enabled: boolean): Promise<EmployeeRow> {

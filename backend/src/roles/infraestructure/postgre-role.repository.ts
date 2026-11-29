@@ -8,6 +8,25 @@ import { mergePermissionCodes } from "../domain/merge-permission-codes";
 import { RoleOrmEntity } from "./role.orm-entity";
 import { PermissionOrmEntity } from "./permission.orm-entity";
 
+// Sin tenant ($2 null) las comparaciones por tenant no matchean: solo quedan los permisos de root.
+const ROLE_CODES_SQL = `
+    SELECT DISTINCT p.code
+    FROM permissions p
+    JOIN roles_permissions rp ON rp.permission_id = p.permission_id
+    WHERE rp.role_id IN (
+        SELECT ur.role_id FROM users_roles ur
+        JOIN roles r ON r.role_id = ur.role_id
+        WHERE ur.user_id = $1 AND r.name = 'root'
+        UNION
+        SELECT ut.role_id FROM users_tenants ut
+        WHERE ut.user_id = $1 AND ut.tenant_id = $2::uuid AND ut.is_active = true
+    )`;
+
+const DIRECT_CODES_SQL = `
+    SELECT p.code FROM users_permissions up
+    JOIN permissions p ON p.permission_id = up.permission_id
+    WHERE up.user_id = $1 AND up.tenant_id = $2::uuid`;
+
 @Injectable()
 export class PostgreRoleRepository implements IRoleRepository{
 
@@ -38,25 +57,14 @@ export class PostgreRoleRepository implements IRoleRepository{
             .getMany();
     }
 
-    async getPermissionCodesByUserId(userId: string): Promise<string[]> {
-        const [rows, direct] = await Promise.all([
-            this.permissionDb
-                .createQueryBuilder('p')
-                .select('p.code', 'code')
-                .distinct(true)
-                .innerJoin('roles_permissions', 'rp', 'rp.permission_id = p.permission_id')
-                .innerJoin('users_roles', 'ur', 'ur.role_id = rp.role_id')
-                .where('ur.user_id = :userId', { userId })
-                .getRawMany<{ code: string }>(),
-            this.permissionDb.manager.query(
-                `SELECT p.code FROM users_permissions up
-                 JOIN permissions p ON p.permission_id = up.permission_id
-                 WHERE up.user_id = $1`,
-                [userId],
-            ),
+    // Root conserva sus permisos globales; owner/employee solo valen por su membresia activa en el tenant.
+    async getPermissionCodesByUserId(userId: string, tenantId: string | null): Promise<string[]> {
+        const [rows, direct]: { code: string }[][] = await Promise.all([
+            this.permissionDb.manager.query(ROLE_CODES_SQL, [userId, tenantId]),
+            this.permissionDb.manager.query(DIRECT_CODES_SQL, [userId, tenantId]),
         ]);
 
-        return mergePermissionCodes(rows.map((r) => r.code), direct.map((r: { code: string }) => r.code));
+        return mergePermissionCodes(rows.map((r) => r.code), direct.map((r) => r.code));
     }
 
     async isRoot(userId: string): Promise<boolean> {

@@ -14,3 +14,9 @@ export const emailTaken = () =>
 
 export const invalidStores = () =>
     new BadRequestException({ statusCode: 400, message: 'Stores are required and must be active stores of the tenant', error: 'Bad Request', code: 'INVALID_STORES' });
+
+export const cannotChangeOwnRole = () =>
+    new ConflictException({ statusCode: 409, message: 'You cannot change your own role', error: 'Conflict', code: 'CANNOT_CHANGE_OWN_ROLE' });
+
+export const lastOwner = () =>
+    new ConflictException({ statusCode: 409, message: 'The tenant must keep at least one active owner', error: 'Conflict', code: 'LAST_OWNER' });

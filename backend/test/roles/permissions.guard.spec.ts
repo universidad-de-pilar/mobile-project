@@ -7,8 +7,8 @@ describe('PermissionsGuard', () => {
   const reflector = { getAllAndOverride: jest.fn() };
   const roleRepository = { getPermissionCodesByUserId: jest.fn(), isRoot: jest.fn() };
 
-  const buildContext = (user?: { sub: string }) => {
-    const request: any = { user };
+  const buildContext = (user?: { sub: string }, tenant: { tenant_id: string } | undefined = { tenant_id: 't1' }) => {
+    const request: any = { user, tenant };
     return {
       switchToHttp: () => ({ getRequest: () => request }),
       getHandler: () => 'handler',
@@ -61,7 +61,24 @@ describe('PermissionsGuard', () => {
     roleRepository.getPermissionCodesByUserId.mockResolvedValue(['users.write', 'users.read', 'x']);
 
     await expect(guard.canActivate(buildContext({ sub: 'u1' }))).resolves.toBe(true);
-    expect(roleRepository.getPermissionCodesByUserId).toHaveBeenCalledWith('u1');
+    expect(roleRepository.getPermissionCodesByUserId).toHaveBeenCalledWith('u1', 't1');
+  });
+
+  it('owner en A y employee en B: en B solo valen los permisos de employee', async () => {
+    mockMetadata(false, ['employees:create']);
+    const byTenant: Record<string, string[]> = { tA: ['employees:create', 'orders:read'], tB: ['orders:read'] };
+    roleRepository.getPermissionCodesByUserId.mockImplementation(async (_userId: string, tenantId: string) => byTenant[tenantId]);
+
+    await expect(guard.canActivate(buildContext({ sub: 'u1' }, { tenant_id: 'tA' }))).resolves.toBe(true);
+    await expect(guard.canActivate(buildContext({ sub: 'u1' }, { tenant_id: 'tB' }))).rejects.toThrow(ForbiddenException);
+    expect(roleRepository.getPermissionCodesByUserId).toHaveBeenLastCalledWith('u1', 'tB');
+  });
+
+  it('sin tenant un usuario que no es root no tiene permisos', async () => {
+    mockMetadata(false, ['users.read']);
+
+    await expect(guard.canActivate(buildContext({ sub: 'u1' }, null as any))).rejects.toThrow(ForbiddenException);
+    expect(roleRepository.getPermissionCodesByUserId).not.toHaveBeenCalled();
   });
 
   it('debe permitir a root cualquier permiso sin consultar los codigos', async () => {

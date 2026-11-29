@@ -5,6 +5,7 @@
 @token = {{login.response.body.$.access_token}}
 @storeId = {{stores.response.body.$[0].store_id}}
 @employeeId = {{create.response.body.$.user_id}}
+@ownerId = {{createOwner.response.body.$.user_id}}
 
 ### Login del dueno (guarda el token)
 # @name login
@@ -88,3 +89,36 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "is_active": false }
+
+### Crear otro dueno (role owner, sin locales; guarda user_id)
+# @name createOwner
+POST {{baseUrl}}/employees
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "email": "sofia@local3.test", "first_name": "Sofia", "last_name": "Diaz", "password": "Sofia-dev-2026!", "role": "owner" }
+
+### Promover empleado a dueno
+PUT {{baseUrl}}/employees/{{employeeId}}/role
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "role": "owner" }
+
+### Quitar el rol de dueno (vuelve a empleado con sus locales)
+PUT {{baseUrl}}/employees/{{employeeId}}/role
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "role": "employee", "store_ids": ["{{storeId}}"] }
+
+### Quitar el rol de dueno sin locales (400 INVALID_STORES)
+PUT {{baseUrl}}/employees/{{ownerId}}/role
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "role": "employee", "store_ids": [] }

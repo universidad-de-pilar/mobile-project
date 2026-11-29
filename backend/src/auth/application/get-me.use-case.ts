@@ -25,7 +25,7 @@ export class GetMeUseCase {
             this.userRepository.getById(userId),
             tenant ? this.storeRepository.list(tenant.tenant_id) : ([] as StoreRow[]),
             tenant ? this.tenantRepository.allowedStoreIds(tenant.tenant_id, userId) : null,
-            this.roleRepository.getPermissionCodesByUserId(userId),
+            this.roleRepository.getPermissionCodesByUserId(userId, tenant?.tenant_id ?? null),
             this.roleRepository.isRoot(userId),
         ]);
 

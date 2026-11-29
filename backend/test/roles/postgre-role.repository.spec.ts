@@ -3,54 +3,78 @@ jest.mock('@nestjs/typeorm', () => ({ InjectRepository: () => () => undefined })
 
 import { PostgreRoleRepository } from 'src/roles/infraestructure/postgre-role.repository';
 
-// Sin base real: se verifica que el permiso directo se consulta y que ambas consultas corren en paralelo.
+// Sin base real: se verifica el contrato del SQL, los parametros y que ambas consultas corren en paralelo.
 const build = () => {
-  const getRawMany = jest.fn();
-  const queryBuilder: any = {};
-  for (const name of ['select', 'distinct', 'innerJoin', 'where']) queryBuilder[name] = jest.fn(() => queryBuilder);
-  queryBuilder.getRawMany = getRawMany;
-
-  const directQuery = { query: jest.fn() };
-  const permissionDb = { createQueryBuilder: jest.fn(() => queryBuilder), manager: directQuery };
+  const manager = { query: jest.fn() };
+  const permissionDb = { manager };
   const repository = new PostgreRoleRepository({} as any, permissionDb as any);
+  const roleCall = () => manager.query.mock.calls.find(([sql]) => sql.includes('roles_permissions')) as [string, unknown[]];
+  const directCall = () => manager.query.mock.calls.find(([sql]) => sql.includes('FROM users_permissions up')) as [string, unknown[]];
 
-  return { repository, directQuery, getRawMany };
+  return { repository, manager, roleCall, directCall };
 };
 
 describe('PostgreRoleRepository.getPermissionCodesByUserId', () => {
   it('une los codigos del rol con los directos sin repetir', async () => {
-    const { repository, directQuery, getRawMany } = build();
-    getRawMany.mockResolvedValue([{ code: 'orders:read' }, { code: 'orders:update' }]);
-    directQuery.query.mockResolvedValue([{ code: 'metrics:read' }, { code: 'orders:read' }]);
+    const { repository, manager } = build();
+    manager.query.mockImplementation(async (sql: string) =>
+      sql.includes('roles_permissions')
+        ? [{ code: 'orders:read' }, { code: 'orders:update' }]
+        : [{ code: 'metrics:read' }, { code: 'orders:read' }],
+    );
 
-    await expect(repository.getPermissionCodesByUserId('u1')).resolves.toEqual(['orders:read', 'orders:update', 'metrics:read']);
+    await expect(repository.getPermissionCodesByUserId('u1', 't1')).resolves.toEqual(['orders:read', 'orders:update', 'metrics:read']);
   });
 
-  it('consulta los permisos directos por usuario', async () => {
-    const { repository, directQuery, getRawMany } = build();
-    getRawMany.mockResolvedValue([]);
-    directQuery.query.mockResolvedValue([]);
+  it('los permisos del rol salen de la membresia activa del tenant, no de users_roles owner/employee', async () => {
+    const { repository, manager, roleCall } = build();
+    manager.query.mockResolvedValue([]);
 
-    await repository.getPermissionCodesByUserId('u1');
+    await repository.getPermissionCodesByUserId('u1', 't1');
 
-    const [sql, params] = directQuery.query.mock.calls[0];
-    expect(sql).toContain('FROM users_permissions up');
+    const [sql, params] = roleCall();
+    expect(sql).toContain('FROM users_tenants ut');
+    expect(sql).toContain('ut.user_id = $1 AND ut.tenant_id = $2::uuid AND ut.is_active = true');
+    // users_roles solo aporta los permisos globales de root.
+    expect(sql).toMatch(/FROM users_roles ur[\s\S]*r\.name = 'root'/);
+    expect(params).toEqual(['u1', 't1']);
+  });
+
+  it('consulta los permisos directos del usuario en ese tenant', async () => {
+    const { repository, manager, directCall } = build();
+    manager.query.mockResolvedValue([]);
+
+    await repository.getPermissionCodesByUserId('u1', 't1');
+
+    const [sql, params] = directCall();
     expect(sql).toContain('JOIN permissions p ON p.permission_id = up.permission_id');
-    expect(sql).toContain('up.user_id = $1');
-    expect(params).toEqual(['u1']);
+    expect(sql).toContain('up.user_id = $1 AND up.tenant_id = $2::uuid');
+    expect(params).toEqual(['u1', 't1']);
+  });
+
+  it('sin tenant pasa null para que solo cuenten los permisos de root', async () => {
+    const { repository, manager } = build();
+    manager.query.mockResolvedValue([]);
+
+    await repository.getPermissionCodesByUserId('u1', null);
+
+    expect(manager.query.mock.calls.map(([, params]) => params)).toEqual([['u1', null], ['u1', null]]);
   });
 
   it('lanza las dos consultas en paralelo', async () => {
-    const { repository, directQuery, getRawMany } = build();
+    const { repository, manager } = build();
     let resolveRoles: (rows: unknown) => void = () => {};
-    getRawMany.mockReturnValue(new Promise((resolve) => (resolveRoles = resolve)));
-    directQuery.query.mockResolvedValue([{ code: 'metrics:read' }]);
+    manager.query.mockImplementation((sql: string) =>
+      sql.includes('roles_permissions')
+        ? new Promise((resolve) => (resolveRoles = resolve))
+        : Promise.resolve([{ code: 'metrics:read' }]),
+    );
 
-    const pending = repository.getPermissionCodesByUserId('u1');
+    const pending = repository.getPermissionCodesByUserId('u1', 't1');
     await Promise.resolve();
 
     // Si esperara la consulta del rol antes de pedir los directos, esta llamada no existiria todavia.
-    expect(directQuery.query).toHaveBeenCalledTimes(1);
+    expect(manager.query).toHaveBeenCalledTimes(2);
 
     resolveRoles([{ code: 'orders:read' }]);
     await expect(pending).resolves.toEqual(['orders:read', 'metrics:read']);
