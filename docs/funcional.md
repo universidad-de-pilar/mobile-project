@@ -52,6 +52,16 @@ Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + 
 - promociones generadas por IA como diapositivas;
 - sugerencias de productos adicionales en el carrito (upselling).
 
+**Tareas pendientes (posteriores al MVP).** Registradas para planificar; todavía no tienen RF, estimación ni release asignado. Cada una tiene su documento en `docs/pendientes/` (`autenticacion-google.md`, `metodos-de-pago.md`, `personalizacion-catalogo.md` y `ordenes-desde-backoffice.md`):
+
+1. **Autenticación con Google.** Iniciar sesión en el backoffice con una cuenta de Google, además del usuario y contraseña actuales.
+2. **Métodos de pago: efectivo y Mercado Pago.** El cliente elige cómo paga y la orden registra el método y si el pago está confirmado:
+   - efectivo: el pago queda confirmado cuando el empleado cobra en caja y lo marca en el backoffice;
+   - Mercado Pago: el pago queda confirmado en el momento del cobro, cuando Mercado Pago lo informa.
+   Reemplaza la exclusión "pagos en línea" de la lista anterior cuando se planifique.
+3. **Personalización del catálogo público.** Componentes para que un admin del comercio arme su propio catálogo: estructura del menú, colores, fuentes, logos, diseño de la tarjeta de producto y demás elementos visuales, con vista previa antes de publicar.
+4. **Creación de órdenes desde el backoffice.** Un cliente sin dispositivo digital no puede quedar excluido: el empleado debe poder crear la orden por él desde el backoffice, con una vista reducida del catálogo (elegir productos y cantidades y confirmar).
+
 **Limitación conocida.** El enlace `wa.me` abre WhatsApp con el texto cargado, pero el sistema no puede confirmar que el cliente efectivamente lo envió. Por eso la orden se guarda en el backend antes de abrir WhatsApp. Un local sin número de WhatsApp igualmente recibe pedidos: se registran como "generada" y se ven en el backoffice; solo se omite el paso de `wa.me`. Cuando el mensaje es largo se divide en partes de hasta 1500 caracteres (valor propuesto y configurable); el cliente debe enviar cada parte y el sistema tampoco puede saber si las envió todas.
 
 ## 4. Actores y roles
