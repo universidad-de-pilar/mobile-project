@@ -863,7 +863,7 @@ Las pruebas del payload (token, claves, versión) están en "Agenda de pantalla"
 ### Sesión: `GET /me` (#21, RF-007, RF-009)
 
 Automated (`backend/test/auth/get-me.use-case.spec.ts`):
-- Devuelve `user`, `tenant`, `stores` y `permissions` con el formato del contrato; los locales se consultan por `tenant_id`, solo se listan los activos y los permisos salen de `getPermissionCodesByUserId` (la misma consulta de `PermissionsGuard`).
+- Devuelve `user`, `tenant`, `stores` y `permissions` con el formato del contrato; los locales se consultan por `tenant_id`, solo se listan los activos y los permisos salen de `getPermissionCodesByUserId` con el `tenant_id` de la solicitud (la misma consulta de `PermissionsGuard`; `null` en el contexto admin).
 
 Manual (contra la base): con el JWT del `owner` de `local1` y el `X-Tenant-Slug` de `local1`, `GET /me` da 200 con todos los permisos y sus locales activos; con el `employee` solo los permisos de lectura de órdenes, productos y categorías; sin JWT da 401; con el JWT de `local1` y el `X-Tenant-Slug` de `local2` da 403 `NOT_A_MEMBER`; desactivar un local lo quita de `stores`.
 
@@ -930,7 +930,10 @@ Automated (`backend/test/roles/permissions.guard.spec.ts`):
 - No `@RequirePermissions` (or empty list) is allowed without querying the DB.
 - Missing `request.user` throws `ForbiddenException`.
 - User lacking one of the required codes throws `ForbiddenException`.
-- User holding all required codes returns true; repository called with `request.user.sub`.
+- User holding all required codes returns true; repository called with `request.user.sub` and the request tenant id.
+- Owner in tenant A and employee in tenant B: in B only the employee codes count (403 on `employees:create`).
+- Without a tenant (admin context) a non-root user gets 403 without querying the codes.
+- `roles/postgre-role.repository.spec.ts`: role codes come from the active `users_tenants` row of the tenant (`users_roles` only contributes `root`), direct codes are filtered by `tenant_id`, `null` tenant is passed through, and both queries run in parallel.
 
 Manual:
 - User without the required permission: 403.
@@ -1095,7 +1098,10 @@ Pending: supertest con base para la concurrencia del primer registro y el alta t
 
 Automated (`backend/test`):
 - `employees/employees.use-cases.spec.ts` (T2): alta (email repetido `EMAIL_TAKEN`, locales vacíos o de otro tenant `INVALID_STORES`, contraseña con hash), edición (`EMPLOYEE_NOT_FOUND`, `EMPLOYEE_NOT_EDITABLE`, `CANNOT_DEACTIVATE_SELF`) y reemplazo de locales validado contra el tenant.
-- `roles/route-permissions.spec.ts`: `EmployeesController` exige `employees:*` en todas sus rutas y el empleado no tiene ninguno, por lo que recibe 403 en `/employees` (seguridad).
+- `roles/route-permissions.spec.ts`: `EmployeesController` exige `employees:*` en todas sus rutas y el empleado no tiene ninguno, por lo que recibe 403 en `/employees` (seguridad); `PUT /employees/:id/role` exige `employees:update`.
+- `employees/employees.use-cases.spec.ts` (roles de dueño): alta con `role: "owner"` sin locales; `PUT /employees/:id/role` promueve sin tocar locales y baja a empleado con locales validados y deduplicados; `CANNOT_CHANGE_OWN_ROLE` sin consultar la base; `EMPLOYEE_NOT_FOUND` fuera del tenant; `INVALID_STORES` al bajar sin locales o con locales inválidos; `LAST_OWNER` sin escribir ni auditar (bajar a un dueño inactivo no consulta el conteo ni da `LAST_OWNER`); mismo rol devuelve el miembro sin transacción ni auditoría (también si otro request ya aplicó el cambio dentro del lock); la auditoría `member.role_change` con `{ from, to }` se registra en la misma transacción y el lock por tenant se toma antes de releer el rol.
+- `employees/employee.dto.spec.ts` (con las mismas opciones de `ValidationPipe` que `main.ts`): con `employee` (por defecto) `store_ids` es obligatorio y deben ser uuids; con `owner` no se exige y se ignora aunque traiga valores inválidos; `role` fuera de `employee`/`owner` da 400; `SetEmployeeRoleDto` valida `role` y los uuids de `store_ids`.
+- `employees/postgre-employee.repository.spec.ts` (roles): el alta de un dueño inserta `users_tenants` con rol `owner` y `users_roles` con `ON CONFLICT DO NOTHING` sin asignar locales; el lock es `pg_advisory_xact_lock` por tenant; el conteo de dueños activos excluye al usuario; `setRole` reemplaza la fila de `users_tenants` conservando `is_active` y solo reemplaza locales al pasar a `employee`.
 
 Manual (backend corriendo, archivo `backend/http/13-employees/employees.http`):
 - Dueño: `POST /employees` con un local del tenant devuelve 201; el empleado inicia sesión y solo ve las pestañas que su rol permite. `GET /employees` lo lista con `store_ids`.
@@ -1103,6 +1109,8 @@ Manual (backend corriendo, archivo `backend/http/13-employees/employees.http`):
 - Dueño: `PATCH /employees/:id` con `is_active: false` devuelve 200 y la siguiente solicitud del empleado (mismo token) es bloqueada por `MembershipGuard`; con `is_active: true` recupera el acceso. Sobre sí mismo da 409 `CANNOT_DEACTIVATE_SELF`; sobre el dueño, 403 `EMPLOYEE_NOT_EDITABLE`; uuid inexistente, 404.
 - Empleado: `GET /employees` y `POST /employees` responden 403.
 - Dueño: `PUT /employees/:id/stores` reemplaza los locales; un local de otro tenant da 400 `INVALID_STORES`.
+- Dueño (pendiente, requiere BD): `POST /employees` con `role: "owner"` y sin `store_ids` da 201; el nuevo dueño inicia sesión y ve la pestaña Equipo y todos los locales. `PUT /employees/:id/role` con `owner` sobre un empleado da 200 y su `GET /me` siguiente incluye `employees:*`; con `employee` y un local da 200 y pierde `employees:*` en la siguiente solicitud; sobre sí mismo, 409 `CANNOT_CHANGE_OWN_ROLE`; sobre el único dueño activo (actuando como root en modo soporte), 409 `LAST_OWNER`; dos bajas cruzadas simultáneas entre los dos únicos dueños dejan uno solo con 409 `LAST_OWNER`; un usuario de otro comercio, 404 `EMPLOYEE_NOT_FOUND`. `GET /audit` muestra `member.role_change` con `{ from, to }`.
+- Permisos por comercio (pendiente, requiere BD): una persona `owner` en A y `employee` en B recibe en B solo los permisos de `employee` (`GET /me` y 403 en `/employees`), y en A los de `owner`.
 
 Filtro por locales asignados (`allowedStoreIds`, T5). Automatizado en `auth/get-me`, `stores`, `categories`, `products` y `orders-admin` (use cases con el repositorio simulado):
 - Empleado: `GET /me` y `GET /stores` devuelven solo los locales asignados; `GET /stores/:id`, `GET /categories?store_id`, `GET /products?store_id` y `GET /orders?store_id` de un local no asignado dan 404 `STORE_NOT_FOUND`.

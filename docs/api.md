@@ -159,6 +159,7 @@ Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No
 }
 ```
 
+- `permissions` son los permisos efectivos **en el tenant de la solicitud**: los del rol que la persona tiene en ese comercio (`users_tenants`) más sus permisos directos en él (sección 12).
 - `is_root` es `true` para el administrador de la plataforma. En el contexto admin la respuesta es `"tenant": null`, `"stores": []`, `permissions` con todos los códigos (los recibe `root`) e `is_root: true`. Un `root` que llama a `/me` con el `X-Tenant-Slug` de un tenant recibe ese tenant y sus locales.
 - Errores: solo los comunes (en el contexto admin, 403 `NOT_A_MEMBER` si el usuario no es `root`).
 
@@ -376,9 +377,11 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 | `tenant.suspend` / `tenant.reactivate` | `POST /tenants/:id/suspend` y `/reactivate` | el comercio | `tenant:<slug>` |
 | `support_session_started` | `POST /tenants/:id/support` | el comercio | `tenant:<slug>` |
 | `user.reset_password` | `POST /users/:id/reset-password` | `null` | `user:<email>` (`metadata.user_id`) |
+| `member.role_change` | `PUT /employees/:id/role` que cambia el rol (dueño del comercio o `root` en modo soporte) | el comercio | `user:<user_id>` (`metadata` `{ "from", "to" }`) |
 | `<MÉTODO> <ruta>` | cualquier escritura (`POST`, `PUT`, `PATCH`, `DELETE`) del `root` **dentro** de un comercio, por ejemplo `PATCH /products/9d3e…` | el comercio | la ruta, sin query string |
 
-- Las acciones de la primera a la quinta las registra el caso de uso de plataforma en la **misma transacción** que la mutación: si la auditoría falla, el cambio no se aplica. Las escrituras dentro de un comercio las registra un interceptor global después de que el controlador responde bien; ahí la mutación ya ocurrió, así que un fallo de la auditoría corta la respuesta con 500 aunque el cambio haya quedado aplicado (sección 15, fila 12). Las lecturas no se auditan.
+- La auditoría ya no es solo de acciones de `root`: también registra acciones de los dueños de un comercio, hoy `member.role_change` (sección 4.1). Se ve en la pantalla de Auditoría del panel root como cualquier otra fila, con el dueño como `actor`. Cuando `root` cambia un rol en modo soporte quedan **dos** filas: la genérica del interceptor (`PUT /employees/:id/role`) y `member.role_change`. Si el rol pedido es el que ya tiene, queda solo la fila del interceptor, porque no hay cambio que auditar. Los comentarios de `root_audit_log` en `database/scripts/008_root_audit.sql` todavía la describen como exclusiva de `root`, y el de `users_permissions.tenant_id` en `database/scripts/007_metrics_permissions.sql` todavía describe la lectura global de permisos: ambos están desactualizados (no se cambian los scripts; sección 15, fila 4).
+- Las acciones de la primera a la sexta las registra su caso de uso en la **misma transacción** que la mutación: si la auditoría falla, el cambio no se aplica. Las escrituras dentro de un comercio las registra un interceptor global después de que el controlador responde bien; ahí la mutación ya ocurrió, así que un fallo de la auditoría corta la respuesta con 500 aunque el cambio haya quedado aplicado (sección 15, fila 12). Las lecturas no se auditan.
 - `metadata` nunca guarda contraseñas ni hashes.
 - Errores: 400 de validación (`page`, `limit` o `tenant_id` inválidos); 403.
 
@@ -420,7 +423,7 @@ Esquema `Store`:
 
 ## 4.1 Backoffice: empleados (`/employees`)
 
-RF-008, HU-05. Solo el dueño (y `root`) gestiona empleados; el rol `employee` no tiene `employees:*` y recibe 403 en todas las rutas. Esquema `Employee`:
+RF-008, HU-05. Solo el dueño (y `root`, incluso en modo soporte) gestiona el equipo; el rol `employee` no tiene `employees:*` y recibe 403 en todas las rutas. El dueño también puede dar de alta a otro dueño y promover o quitar el rol de dueño a miembros **del mismo comercio** (`PUT /employees/:id/role`). Esquema `Employee`:
 
 ```json
 { "user_id": "5b1c…", "email": "ana@local1.test", "first_name": "Ana", "last_name": "Perez",
@@ -435,13 +438,14 @@ RF-008, HU-05. Solo el dueño (y `root`) gestiona empleados; el rol `employee` n
 - Permiso: `employees:read`. Respuesta 200: arreglo de `Employee` del tenant, ordenado por nombre.
 
 ### `POST /employees`
-- Permiso: `employees:create`. El dueño define la contraseña inicial (mismas reglas que `POST /auth/register`) y el rol queda `employee`.
+- Permiso: `employees:create`. El dueño define la contraseña inicial (mismas reglas que `POST /auth/register`) y el rol (`employee` por defecto).
 
 ```json
-{ "email": "ana@local1.test", "first_name": "Ana", "last_name": "Perez", "password": "Ana-dev-2026!", "store_ids": ["9d3e…"] }
+{ "email": "ana@local1.test", "first_name": "Ana", "last_name": "Perez", "password": "Ana-dev-2026!", "role": "employee", "store_ids": ["9d3e…"] }
 ```
 
-- `store_ids`: uuids de locales activos del tenant, al menos uno.
+- `role` (opcional): `employee` (por defecto) u `owner`. Con `owner` el usuario queda vinculado como dueño del comercio (`users_tenants` con rol `owner` y `users_roles` `owner` por compatibilidad) y ve todos los locales.
+- `store_ids`: con `employee`, uuids de locales activos del tenant, al menos uno. Con `owner` no se exige y se ignora.
 - Respuesta 201: `Employee`. Errores: 400 validación; 400 `INVALID_STORES` (vacío, de otro tenant o inactivo); 409 `EMAIL_TAKEN` (el email ya existe: un usuario pertenece a un solo tenant).
 
 ### `PATCH /employees/:id`
@@ -457,6 +461,22 @@ RF-008, HU-05. Solo el dueño (y `root`) gestiona empleados; el rol `employee` n
 
 - Respuesta 200: `Employee` con los nuevos `store_ids`. Errores: 400 `INVALID_STORES`; 403 `EMPLOYEE_NOT_EDITABLE`; 404 `EMPLOYEE_NOT_FOUND`.
 - El empleado solo ve y opera los locales asignados en `users_stores` (filas y locales activos): `GET /me`, `GET /stores`, `GET /stores/:storeId`, listados de categorías, productos y órdenes (`store_id`), `GET /orders/:orderId` y `PATCH /orders/:orderId/status`. Un local no asignado responde 404 `STORE_NOT_FOUND` (una orden de un local no asignado, 404 `ORDER_NOT_FOUND`), igual que uno inexistente. Dueño y root no tienen restricción. Las rutas por id de edición o borrado quedan fuera: el empleado no tiene esos permisos.
+
+### `PUT /employees/:id/role`
+
+- Permiso: `employees:update`. Cambia el rol de un miembro del comercio entre `employee` y `owner`.
+
+```json
+{ "role": "employee", "store_ids": ["9d3e…"] }
+```
+
+- `role`: `employee` u `owner`. `store_ids` (opcional): obligatorio al pasar a `employee` (locales activos del tenant, al menos uno); reemplaza los locales de esa persona en el comercio igual que `PUT /employees/:id/stores`. Al pasar a `owner` se ignora y los locales asignados quedan como estaban (el dueño ve todos).
+- Reemplaza la fila de `users_tenants` de ese comercio con el nuevo rol y conserva `is_active`. Solo afecta a ese comercio: los permisos se leen por tenant (sección 12).
+- Pedir el rol que ya tiene devuelve 200 con el miembro sin cambios ni auditoría.
+- En la misma transacción registra en la auditoría la acción `member.role_change`, con `target` `user:<user_id>` y `metadata` `{ "from": "<rol anterior>", "to": "<rol nuevo>" }`.
+- El último dueño activo no se puede quitar: la validación corre dentro de la transacción con un lock por comercio (`pg_advisory_xact_lock`), así que dos bajas concurrentes no pueden dejar el comercio sin dueños activos. Bajar a un dueño con la membresía inactiva no cambia la cantidad de dueños activos y no da `LAST_OWNER`.
+- Respuesta 200: `Employee` actualizado.
+- Errores: 400 uuid o cuerpo inválido; 400 `INVALID_STORES` (al pasar a `employee` sin locales, o con locales de otro tenant o inactivos); 404 `EMPLOYEE_NOT_FOUND` (no es miembro del tenant); 409 `CANNOT_CHANGE_OWN_ROLE` (el actor intenta cambiar su propio rol); 409 `LAST_OWNER` (quitaría al último dueño activo).
 
 ### `PUT /employees/:id/metrics`
 
@@ -1048,7 +1068,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según los roles del usuario en `users_roles` **más** los permisos directos de `users_permissions` (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql` y `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql` y `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2).
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -1073,7 +1093,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `orders:update` | `PATCH /orders/:id/status` | sí | sí |
 | `employees:read` | `GET /employees` | sí | no |
 | `employees:create` | `POST /employees` | sí | no |
-| `employees:update` | `PATCH /employees/:id`, `PUT /employees/:id/stores`, `PUT /employees/:id/metrics` | sí | no |
+| `employees:update` | `PATCH /employees/:id`, `PUT /employees/:id/stores`, `PUT /employees/:id/metrics`, `PUT /employees/:id/role` | sí | no |
 | `metrics:read` | `GET /metrics/orders` | sí (por rol) | no (solo con habilitación individual) |
 | `tenants:read` | `GET /tenants` | no | no |
 | `tenants:create` | `POST /tenants` | no | no |
@@ -1088,18 +1108,18 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 - `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
 - El empleado solo ve los locales asignados en `users_stores` (sección 4.1); dueño y root ven todos los del tenant.
-- **Deuda conocida (aceptada, fuera de alcance):** los permisos son globales por usuario. `users_roles` no tiene `tenant_id` y `users_permissions` se guarda por comercio pero se lee por `user_id` sin filtrarlo; `PermissionsGuard` combina ambas fuentes por persona, así que alguien que pertenece a varios comercios recibe la **unión** de sus permisos en todos ellos. El rol que muestra el selector (`GET /me/tenants`) sí sale de `users_tenants.role_id`, y el aislamiento de datos lo garantiza `tenant_id` en cada consulta (sección 15, fila 4).
+- **Permisos por comercio:** para quien no es `root`, los permisos efectivos son los del rol que tiene en `users_tenants` para el tenant de la solicitud (fila con `is_active = true`) **más** sus filas de `users_permissions` con ese `tenant_id`. Alguien que es `owner` en un comercio y `employee` en otro recibe solo los permisos de `employee` en el segundo. Sin tenant (contexto admin) un usuario que no es `root` no tiene permisos. `users_roles` solo se usa para detectar a `root`; las altas siguen escribiendo `owner` o `employee` ahí por compatibilidad, pero esas filas ya no otorgan permisos. Aplica a `PermissionsGuard` y a `permissions` de `GET /me` (sección 15, fila 4).
 
 ## 13. Resumen
 
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 41 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 5; `/metrics` 1 |
+| Backoffice (JWT) | 42 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **60** | |
+| **Total** | **61** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
@@ -1148,7 +1168,7 @@ Para que las tres pistas las resuelvan de forma explícita:
 | 1 | `LoginUseCase` distingue "El email … no se encuentra registrado" de "Las credenciales no son correctas"; RF-005 pide una respuesta uniforme. | Backend unifica ambos casos en 401 `Las credenciales no son correctas`. **Hecho (#21).** |
 | 2 | No existe contexto de tenant: ni middleware, ni columna `slug`, ni el JWT lleva tenant. | Backend agrega `TenantMiddleware` (`X-Tenant-Slug`, sección 1.2), un guard de pertenencia a `users_tenants` y exige `tenant_id` en los repositorios. **Avance (#69):** `TenantMiddleware` hecho. **Avance (#21):** guard de pertenencia hecho (`NOT_A_MEMBER`). **Hecho (#73):** todos los repositorios con alcance de tenant (locales, categorías, productos, contenido, pantallas y órdenes) filtran por `tenant_id` en cada consulta, incluidos los `JOIN`. |
 | 3 | ~~`TenantOrmEntity` mapea `name` como `varchar(320) unique`, mientras `database/scripts/001_schema.sql` define `VARCHAR(150)` sin UNIQUE.~~ | **Resuelto (#69):** `name` es `varchar(150)` sin UNIQUE y el ORM entity agrega `slug` y `last_order_number`. |
-| 4 | `PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant. | **Deuda conocida aceptada:** ahora un usuario puede pertenecer a varios comercios y los permisos siguen saliendo de `users_roles` y de `users_permissions` leídos por `user_id` (la unión), sin filtrar el tenant. `users_permissions` guarda `tenant_id` (script 007) pero su lectura es global, igual que `users_roles`; el aislamiento de los datos lo da `tenant_id` en cada consulta. El rol por comercio se lee de `users_tenants.role_id` (sección 3.1). Permisos por comercio quedan fuera de alcance. |
+| 4 | ~~`PermissionsGuard` obtiene los permisos desde `users_roles` (global), mientras `users_tenants` también guarda `role_id` por tenant.~~ | **Resuelto (permisos por comercio):** `PermissionsGuard` y `GET /me` leen el rol de `users_tenants` (fila activa) del tenant de la solicitud y los `users_permissions` con ese `tenant_id`; `users_roles` solo sirve para detectar a `root`, que conserva todos los permisos. Sin tenant, quien no es `root` no tiene permisos (sección 12). El comentario de la columna `users_permissions.tenant_id` en el script 007 todavía describe la lectura global anterior, y el comentario de `root_audit_log` en el script 008 todavía dice que solo audita acciones de `root` (hoy también registra `member.role_change` de los dueños, sección 3.5); ambos están desactualizados y no se modifican los scripts. |
 | 5 | `main.ts` habilita CORS solo para `http://localhost:8081` (llegó desde `main`, PR #68) y no sirve archivos estáticos. | Backend habilita CORS para `http://localhost:8081`, `https://mostrador.io` y `CORS_ORIGINS` con los encabezados `Authorization`, `Content-Type`, `X-Tenant-Slug`, `If-None-Match` y expone `ETag`; sirve `/media` desde `UPLOADS_DIR`. **Hecho (#69, #73):** CORS y encabezados; `/media` se sirve desde `UPLOADS_DIR` con `Cache-Control: public, max-age=31536000, immutable` (sección 11). **Ruteo por ruta:** se quitaron los orígenes comodín `*.localhost` y `*.mostrador.io`. |
 | 6 | `TenantsModule` no tenía controlador. | **Hecho (#76):** ahora tiene `TenantsController` (`GET/POST /tenants`, `PATCH /tenants/:id`, solo `root`, sección 3.1). |
 | 7 | `POST /auth/register` es público y no vincula al usuario a ningún tenant. | Sin cambio fuera del contexto admin; se documenta para que nadie asuma que un usuario registrado ya puede usar el backoffice. **Hecho (#76):** en el contexto admin el primer registro es `root`. |
