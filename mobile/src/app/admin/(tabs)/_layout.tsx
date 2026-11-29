@@ -3,62 +3,61 @@ import { Tabs } from 'expo-router/js-tabs';
 import { View } from 'react-native';
 
 import { SessionFooter } from '@/components/admin/session-footer';
-import { TabBar, type TabItem } from '@/components/ui/mostrador/tab-bar';
+import { SupportBanner } from '@/components/admin/support-banner';
+import { TabBar } from '@/components/ui/mostrador/tab-bar';
 import { Colors } from '@/components/ui/mostrador/tokens';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
+import { PLATFORM_HOME, PLATFORM_TABS, TENANT_TABS, activeTabKey, adminTabs, isPlatformRoot, isSupportMode } from '@/lib/admin-tabs';
 import { adminHref } from '@/lib/tenant';
 
-const ROOT_TAB: TabItem = { key: 'comercios', label: 'Comercios', icon: 'business-outline' };
-
-const TABS: (TabItem & { permission?: string })[] = [
-  { key: 'catalogo', label: 'Catálogo', icon: 'grid-outline' },
-  { key: 'pantallas', label: 'Pantallas', icon: 'tv-outline', permission: 'screens:read' },
-  { key: 'equipo', label: 'Equipo', icon: 'people-outline', permission: 'employees:read' },
-  { key: 'ordenes', label: 'Órdenes', icon: 'receipt-outline' },
-  { key: 'ventas', label: 'Ventas', icon: 'bar-chart-outline', permission: 'metrics:read' },
-  { key: 'ajustes', label: 'Ajustes', icon: 'settings-outline' },
-  ROOT_TAB,
-];
+// Todas las pantallas registradas como pestaña; las que el usuario no ve quedan con href null.
+const ALL_TABS = [...TENANT_TABS, ...PLATFORM_TABS];
 
 export default function TabsLayout() {
-  const { status, me, signOut } = useSession();
+  const { status, me, signOut, exitSupport } = useSession();
   const wide = useWide();
   const segments = useSegments() as string[];
   if (status === 'loading') return null;
   if (status === 'out') return <Redirect href={adminHref('/login')} />;
 
-  // Root on the admin host has no tenant: only the tenants panel applies.
-  const platformRoot = Boolean(me?.is_root && !me.tenant);
-  if (platformRoot && !segments.includes('comercios')) return <Redirect href={adminHref('/comercios')} />;
-
-  const visible = TABS.filter((t) =>
-    t === ROOT_TAB ? platformRoot : !platformRoot && (!t.permission || me?.permissions.includes(t.permission)),
-  );
+  // El root de plataforma no tiene backoffice de comercio: solo sus cuatro pantallas.
+  const platformRoot = isPlatformRoot(me);
+  const visible = adminTabs(me);
+  // Los segmentos del tenant no cuentan: un slug no debe confundirse con una pestaña.
+  const current = activeTabKey(segments.slice(segments.indexOf('admin') + 1), ALL_TABS);
+  if (current && !visible.some((t) => t.key === current)) {
+    return <Redirect href={adminHref(`/${platformRoot ? PLATFORM_HOME : (visible[0]?.key ?? PLATFORM_HOME)}`)} />;
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: Colors.bg }}>
       <View style={{ flex: 1, width: '100%', maxWidth: wide ? undefined : 480, alignSelf: 'center' }}>
-        <Tabs
-          screenOptions={{ headerShown: false, tabBarPosition: wide ? 'left' : 'bottom' }}
-          tabBar={({ state, navigation }) => (
-            <TabBar
-              items={visible}
-              vertical={wide}
-              activeKey={state.routes[state.index].name}
-              onSelect={(key) => navigation.navigate(key)}
-              footer={
-                me ? (
-                  <SessionFooter name={`${me.user.first_name} ${me.user.last_name}`} email={me.user.email} onSignOut={() => void signOut()} />
-                ) : null
-              }
-            />
-          )}
-        >
-          {TABS.map((t) => (
-            <Tabs.Screen key={t.key} name={t.key} options={visible.includes(t) ? {} : { href: null }} />
-          ))}
-        </Tabs>
+        {isSupportMode(me) && me?.tenant ? (
+          <SupportBanner tenantName={me.tenant.name} onExit={() => void exitSupport()} />
+        ) : null}
+        <View style={{ flex: 1 }}>
+          <Tabs
+            screenOptions={{ headerShown: false, tabBarPosition: wide ? 'left' : 'bottom' }}
+            tabBar={({ state, navigation }) => (
+              <TabBar
+                items={visible}
+                vertical={wide}
+                activeKey={state.routes[state.index].name}
+                onSelect={(key) => navigation.navigate(key)}
+                footer={
+                  me ? (
+                    <SessionFooter name={`${me.user.first_name} ${me.user.last_name}`} email={me.user.email} onSignOut={() => void signOut()} />
+                  ) : null
+                }
+              />
+            )}
+          >
+            {ALL_TABS.map((t) => (
+              <Tabs.Screen key={t.key} name={t.key} options={visible.includes(t) ? {} : { href: null }} />
+            ))}
+          </Tabs>
+        </View>
       </View>
     </View>
   );

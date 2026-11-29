@@ -225,6 +225,108 @@ export const createTenant = (input: NewTenantInput) => authRequest<Tenant>('/ten
 export const setTenantActive = (id: string, active: boolean) =>
   authRequest<Tenant>(`/tenants/${id}/${active ? 'reactivate' : 'suspend'}`, { method: 'POST' });
 
+export type TenantSummaryStore = {
+  store_id: string;
+  name: string;
+  slug: string;
+  address: string | null;
+  phone: string | null;
+  whatsapp_number: string | null;
+  is_active: boolean;
+  screens_count: number;
+};
+
+export type TenantSummaryMember = {
+  user_id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  role: string;
+  is_active: boolean;
+};
+
+export type TenantSummary = Tenant & {
+  stores: TenantSummaryStore[];
+  members: TenantSummaryMember[];
+  last_order_at: string | null;
+};
+
+export const getTenantSummary = (id: string) => authRequest<TenantSummary>(`/tenants/${id}/summary`);
+
+export const updateTenant = (id: string, input: { name?: string; is_active?: boolean }) =>
+  authRequest<Tenant>(`/tenants/${id}`, json('PATCH', input));
+
+/** Abre el modo soporte (D1); el token root se guarda desde SessionContext. */
+export const startSupport = (id: string) => authRequest<unknown>(`/tenants/${id}/support`, { method: 'POST' });
+
+export type PlatformUserTenant = { tenant_id: string; name: string; slug: string; role: string; is_active: boolean };
+
+export type PlatformUser = {
+  user_id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  is_active: boolean;
+  is_root: boolean;
+  tenants: PlatformUserTenant[];
+};
+
+export const listUsers = () => authRequest<PlatformUser[]>('/users');
+
+export const resetUserPassword = (id: string, password: string) =>
+  authRequest<{ user_id: string; email: string }>(`/users/${id}/reset-password`, json('POST', { password }));
+
+export type PlatformMetricsSummary = {
+  active_tenants: number;
+  suspended_tenants: number;
+  total_stores: number;
+  orders: number;
+  revenue: string;
+  avg_ticket: string | null;
+};
+
+export type PlatformMetricsTenant = {
+  tenant_id: string;
+  name: string;
+  slug: string;
+  is_active: boolean;
+  stores: number;
+  orders: number;
+  revenue: string;
+  last_order_at: string | null;
+  /** Días desde el último pedido; null si el comercio nunca pidió. */
+  days_since_last_order: number | null;
+};
+
+export type PlatformMetrics = {
+  period: { from: string; to: string };
+  summary: PlatformMetricsSummary;
+  tenants: PlatformMetricsTenant[];
+};
+
+export function getPlatformMetrics(range: { from: string; to: string }) {
+  const params = new URLSearchParams({ from: range.from, to: range.to });
+  return authRequest<PlatformMetrics>(`/metrics/platform?${params}`);
+}
+
+export type AuditEntry = {
+  audit_id: string;
+  actor: { user_id: string; email: string };
+  tenant: { tenant_id: string; slug: string } | null;
+  action: string;
+  target: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
+export const AUDIT_PAGE_SIZE = 20;
+
+export function listAudit(query: { page: number; tenant_id?: string }) {
+  const params = new URLSearchParams({ page: String(query.page), limit: String(AUDIT_PAGE_SIZE) });
+  if (query.tenant_id) params.set('tenant_id', query.tenant_id);
+  return authRequest<{ data: AuditEntry[]; meta: { page: number; limit: number; total: number } }>(`/audit?${params}`);
+}
+
 export type Screen = {
   screen_id: string;
   name: string;

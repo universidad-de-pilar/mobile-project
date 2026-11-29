@@ -52,4 +52,22 @@ describe('session-storage', () => {
     await storage.clearToken();
     expect([...store.keys()]).toEqual(['mostrador.token.local2']);
   });
+
+  // El modo soporte guarda el token root bajo el slug del comercio destino
+  // sin tocar la sesión de plataforma.
+  it('guarda el token bajo un slug explícito', async () => {
+    store.set('mostrador.token.admin', 'root');
+    const storage = load('admin');
+    await storage.saveTokenTo('local1', 'root');
+    expect(store.get('mostrador.token.local1')).toBe('root');
+    expect(store.get('mostrador.token.admin')).toBe('root');
+  });
+
+  it('borra solo el slug indicado', async () => {
+    store.set('mostrador.token.local1', 'root');
+    store.set('mostrador.token.admin', 'root');
+    const storage = load('local1');
+    await storage.clearTokenFrom('local1');
+    expect([...store.keys()]).toEqual(['mostrador.token.admin']);
+  });
 });

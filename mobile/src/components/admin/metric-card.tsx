@@ -8,7 +8,7 @@ type MetricCardProps = {
   title: string;
   value: string;
   /** Variación relativa contra el período anterior; null si no hay con qué comparar. */
-  delta: number | null;
+  delta?: number | null;
   /** En cancelación y tiempo de entrega, subir es malo. */
   inverse?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -16,28 +16,31 @@ type MetricCardProps = {
 
 /** Tarjeta de un total del período, con la variación contra el período anterior. */
 export function MetricCard({ title, value, delta, inverse = false, style }: MetricCardProps) {
-  const up = delta !== null && delta > 0;
-  const good = delta === null || delta === 0 ? null : up !== inverse;
+  const up = delta !== null && delta !== undefined && delta > 0;
+  const good = delta === null || delta === undefined || delta === 0 ? null : up !== inverse;
   const tone = good === null ? Colors.muted : good ? Colors.success : Colors.danger;
 
   return (
     <View style={[styles.card, style]}>
       <Text style={styles.title}>{title}</Text>
       <Text numberOfLines={1} style={styles.value}>{value}</Text>
-      <View style={styles.footer}>
-        {delta === null ? (
-          <>
-            <Text style={styles.missing}>—</Text>
-            <Text style={styles.caption}>sin base de comparación</Text>
-          </>
-        ) : (
-          <>
-            <Ionicons name={up ? 'arrow-up' : delta < 0 ? 'arrow-down' : 'remove'} size={12} color={tone} />
-            <Text style={[styles.delta, { color: tone }]}>{formatDelta(delta)}</Text>
-            <Text style={styles.caption}>vs. anterior</Text>
-          </>
-        )}
-      </View>
+      {/* Sin delta no hay comparación que mostrar (métricas de plataforma). */}
+      {delta === undefined ? null : (
+        <View style={styles.footer}>
+          {delta === null ? (
+            <>
+              <Text style={styles.missing}>—</Text>
+              <Text style={styles.caption}>sin base de comparación</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name={up ? 'arrow-up' : delta < 0 ? 'arrow-down' : 'remove'} size={12} color={tone} />
+              <Text style={[styles.delta, { color: tone }]}>{formatDelta(delta)}</Text>
+              <Text style={styles.caption}>vs. anterior</Text>
+            </>
+          )}
+        </View>
+      )}
     </View>
   );
 }

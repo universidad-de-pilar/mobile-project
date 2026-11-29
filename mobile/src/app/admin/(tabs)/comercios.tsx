@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 import { HeaderCell, TABLE_ROW_PADDING, TableFrame, TableHeader } from '@/components/admin/data-table';
 import { FieldRow, FormPanel, fieldInRow } from '@/components/admin/form-panel';
 import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
+import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
@@ -14,6 +17,7 @@ import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/most
 import { useSession } from '@/context/SessionContext';
 import { createTenant, listTenants, setTenantActive, type Tenant } from '@/lib/admin-api';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 import { tenantErrorMessage, validateNewTenant, type NewTenantForm } from '@/lib/tenant-rules';
 
 const EMPTY: NewTenantForm = { name: '', slug: '', ownerEmail: '', storeName: '', storeSlug: '' };
@@ -27,10 +31,18 @@ const FIELDS: { key: keyof NewTenantForm; label: string }[] = [
 ];
 
 export default function TenantsTab() {
+  const router = useRouter();
   const { signOut } = useSession();
   const wide = useWide();
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<{ key: number; tenants?: Tenant[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; tenants?: Tenant[] } | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [creating, setCreating] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof NewTenantForm, string>>>({});
@@ -38,16 +50,19 @@ export default function TenantsTab() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const lock = useRef(createSubmitLock()).current;
+  // Volver del detalle de un comercio (nombre, estado) recarga la lista.
+  const key = `${attempt}:${focused}`;
 
   useEffect(() => {
+    if (!focused) return;
     let active = true;
     listTenants()
-      .then((tenants) => active && setLoaded({ key: attempt, tenants }))
-      .catch(() => active && setLoaded({ key: attempt }));
+      .then((tenants) => active && setLoaded({ key, tenants }))
+      .catch(() => active && setLoaded({ key }));
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [focused, key]);
 
   const replace = (t: Tenant) =>
     setLoaded((l) => (l ? { ...l, tenants: l.tenants?.map((x) => (x.tenant_id === t.tenant_id ? t : x)) } : l));
@@ -83,7 +98,7 @@ export default function TenantsTab() {
     }
   }
 
-  const ready = loaded?.key === attempt ? loaded : null;
+  const ready = loaded?.key === key ? loaded : null;
   let list;
   if (!ready) {
     list = <AdminState type="loading" title="Cargando comercios..." message="Un momento." />;
@@ -107,25 +122,18 @@ export default function TenantsTab() {
             <HeaderCell style={styles.name}>Comercio</HeaderCell>
             <HeaderCell style={styles.slug}>Slug</HeaderCell>
             <HeaderCell style={styles.status}>Estado</HeaderCell>
+            <View style={styles.chevron} />
           </TableHeader>
         ) : null}
         {ready.tenants.map((t) => (
-          <View key={t.tenant_id} style={styles.row}>
-            <View style={styles.name}>
-              <Text numberOfLines={1} style={[styles.title, !t.is_active && styles.inactive]}>{t.name}</Text>
-              {wide ? null : <Text numberOfLines={1} style={styles.muted}>{t.slug}</Text>}
-            </View>
-            {wide ? <Text numberOfLines={1} style={[styles.muted, styles.slug]}>{t.slug}</Text> : null}
-            <View style={[styles.statusCell, wide && styles.status]}>
-              <Toggle
-                label={`${t.is_active ? 'Suspender' : 'Reactivar'} ${t.name}`}
-                value={t.is_active}
-                disabled={busyId === t.tenant_id}
-                onValueChange={(active) => void toggle(t, active)}
-              />
-              {wide ? <Text style={styles.muted}>{t.is_active ? 'Activo' : 'Suspendido'}</Text> : null}
-            </View>
-          </View>
+          <TenantRow
+            key={t.tenant_id}
+            tenant={t}
+            wide={wide}
+            busy={busyId === t.tenant_id}
+            onOpen={() => router.push(adminHref(`/tenant/${t.tenant_id}`))}
+            onToggle={(active) => void toggle(t, active)}
+          />
         ))}
       </TableFrame>
     );
@@ -191,6 +199,44 @@ export default function TenantsTab() {
   );
 }
 
+type TenantRowProps = {
+  tenant: Tenant;
+  wide: boolean;
+  busy: boolean;
+  onOpen: () => void;
+  onToggle: (active: boolean) => void;
+};
+
+/** Fila que abre el detalle del comercio; el interruptor de estado sigue siendo independiente. */
+function TenantRow({ tenant: t, wide, busy, onOpen, onToggle }: TenantRowProps) {
+  const { focusProps, ringStyle } = useFocusRing();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Abrir ${t.name}`}
+      onPress={onOpen}
+      {...focusProps}
+      style={({ hovered }) => [styles.row, hovered && styles.hovered, ringStyle]}
+    >
+      <View style={styles.name}>
+        <Text numberOfLines={1} style={[styles.title, !t.is_active && styles.inactive]}>{t.name}</Text>
+        {wide ? null : <Text numberOfLines={1} style={styles.muted}>{t.slug}</Text>}
+      </View>
+      {wide ? <Text numberOfLines={1} style={[styles.muted, styles.slug]}>{t.slug}</Text> : null}
+      <View style={[styles.statusCell, wide && styles.status]}>
+        <Toggle
+          label={`${t.is_active ? 'Suspender' : 'Reactivar'} ${t.name}`}
+          value={t.is_active}
+          disabled={busy}
+          onValueChange={onToggle}
+        />
+        {wide ? <Text style={styles.muted}>{t.is_active ? 'Activo' : 'Suspendido'}</Text> : null}
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={Colors.muted} style={styles.chevron} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   content: { padding: Layout.screenPadding, gap: Spacing.lg },
@@ -203,7 +249,9 @@ const styles = StyleSheet.create({
     ...TABLE_ROW_PADDING,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.border,
+    backgroundColor: Colors.surface,
   },
+  hovered: { backgroundColor: Colors.subtle },
   name: { flex: 2, minWidth: 0, gap: 1 },
   slug: { flex: 1 },
   status: { width: 160 },
@@ -211,6 +259,7 @@ const styles = StyleSheet.create({
   title: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   inactive: { color: Colors.muted },
   muted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  chevron: { width: 16 },
   logout: { alignSelf: 'flex-start' },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.caption },
 });
