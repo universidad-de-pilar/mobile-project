@@ -11,7 +11,7 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Existente (no se renombra nada) | `users`, `roles`, `users_roles`, `tenants`, `stores`, `users_tenants`, `users_stores`, `permissions`, `roles_permissions` |
 | Cambia en R1 | `tenants` (columnas `slug`, `last_order_number`), `stores` (columnas `slug`, `whatsapp_number`, `created_at`) |
 | Nuevas en R1 | `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items` |
-| Nuevas en R2 | `users_permissions` (sección 6.7) y `root_audit_log` (sección 6.8) |
+| Nuevas en R2 | `users_permissions` (sección 6.7), `root_audit_log` (sección 6.8) y `catalog_themes` (sección 6.9) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -47,6 +47,7 @@ erDiagram
     products ||--o{ order_items : "referencia"
     users ||--o{ root_audit_log : "acciones root"
     tenants ||--o{ root_audit_log : "afectado"
+    tenants ||--o| catalog_themes : "apariencia del catalogo"
 
     tenants {
         uuid tenant_id PK
@@ -150,6 +151,12 @@ erDiagram
         varchar target "legible: tenant:slug, user:email, ruta"
         jsonb metadata "sin contrasenas ni hashes"
         timestamptz created_at
+    }
+    catalog_themes {
+        uuid tenant_id PK "un tema por comercio"
+        jsonb draft "NULL = tema por defecto"
+        jsonb published "NULL = tema por defecto"
+        timestamptz updated_at
     }
 ```
 
@@ -460,6 +467,21 @@ La tabla es solo de escritura y lectura: no hay `UPDATE` ni `DELETE`, así que l
 | `ix_root_audit_created` | (`created_at` DESC) | Sirve listar las acciones más recientes primero, que es el orden de `GET /audit`. |
 | `ix_root_audit_tenant` | (`tenant_id`) | Sirve filtrar la auditoría por comercio (`GET /audit?tenant_id=...`). |
 
+### 6.9 `catalog_themes`
+
+Tema visual del catálogo público por comercio (HU-31, sin RF). Guarda dos versiones del mismo tema: el `draft` que edita el backoffice y el `published` que lee el catálogo público. Se crea con `database/scripts/009_catalog_theme.sql` (R2), que además siembra el permiso `catalog_theme:update` para `root` y `owner`. Una fila por comercio; **sin fila, o con las columnas en `NULL`, el tema es el actual por defecto**.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `tenant_id` | UUID | no | | PK, FK `tenants` `ON DELETE CASCADE` | Un único tema por comercio; si se borra el comercio se borra su tema. |
+| `draft` | JSONB | sí | `NULL` | | Borrador editable. `NULL` = el tema por defecto (el admin nunca guardó cambios). |
+| `published` | JSONB | sí | `NULL` | | Versión que ve el cliente. `NULL` = el tema por defecto (nunca se publicó). |
+| `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Último cambio del borrador o de la publicación. |
+
+El JSON de cada versión tiene forma cerrada (ver `docs/api.md`, sección 6.1): `palette`, `font`, `categoryStyle`, `cardVariant`, `backgroundType`, `buttonShape`, `cornerStyle`, `headerAlign`, `logoSize`, `title` (texto libre de hasta 40 caracteres) e `images` con las rutas `logo`, `banner` y `background`. Los cinco campos nuevos (`buttonShape`, `cornerStyle`, `headerAlign`, `logoSize`, `title`) no requieren migración: al ser JSONB, un tema guardado sin ellos cae al default campo por campo al leerlo (`rounded`, `soft`, `left`, `small`, `¿Qué vas a pedir?`). Las rutas siguen el patrón `<tenant_id>/themes/<uuid>.webp`, igual que `products.image_path`, para poder cambiar el origen de archivos (disco o Cloudinary) sin migrar datos. Los valores fuera del catálogo se normalizan al default al leerlos.
+
+No agrega índices: la PK por `tenant_id` es la única consulta (buscar el tema del comercio) y el borrador se resuelve al publicar.
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
@@ -472,7 +494,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `008`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `008`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -513,6 +535,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `order_items` | RF-027, RF-030, RF-034 |
 | `users_permissions` (R2, script 007) | Sin RF propio: habilita el permiso individual `metrics:read` de las métricas de ventas |
 | `root_audit_log` (R2, script 008) | Sin RF propio: deja rastro de las acciones del `root` (panel y modo soporte) |
+| `catalog_themes` (R2, script 009) | Sin RF propio: guarda el borrador y el publicado del tema visual del catálogo (HU-31) |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado

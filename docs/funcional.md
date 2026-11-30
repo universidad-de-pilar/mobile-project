@@ -1068,6 +1068,79 @@ Escenario: Falla de auditoría dentro de un comercio
   Y el cambio ya aplicado no se revierte (limitación conocida, ver docs/api.md sección 15)
 ```
 
+### HU-31 Personalización del catálogo público
+
+Como dueño del comercio quiero elegir la apariencia de mi catálogo público y verla antes de publicarla para que se parezca a mi marca sin romper la legibilidad.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`; ver la regla de control en `docs/planificacion.md`, línea 263). El detalle de las decisiones está en `docs/pendientes/personalizacion-catalogo.md`.
+
+Release: R2
+
+```gherkin
+Escenario: Editar y publicar el tema
+  Dado un dueño con el permiso catalog_theme:update
+  Cuando elige título, paleta (8), fuente (4), forma de botones y chips, esquinas, alineación del encabezado, tamaño del logo, estilo de categorías, tarjeta (fila, imagen grande, compacta o grilla) y tipo de fondo y publica
+  Entonces el catálogo público del comercio usa el tema publicado en todos sus locales
+
+Escenario: Título del catálogo
+  Dado un dueño que escribe un título en el editor
+  Cuando el texto supera los 40 caracteres, está vacío o tiene espacios y saltos de línea de más
+  Entonces el editor no deja pasar de 40 caracteres, un título vacío vuelve a "¿Qué vas a pedir?" y los espacios se colapsan
+  Y el catálogo público muestra el título publicado como texto
+
+Escenario: Fuentes con carga diferida
+  Dado un tema con fuente serif (Lora) o rounded (Nunito)
+  Cuando el cliente abre el catálogo
+  Entonces la fuente se descarga recién ahí y la pantalla muestra un indicador de carga neutro hasta que catálogo, tema y fuente están listos
+  Y si la fuente tarda más de 3,5 segundos se usa la fuente clásica
+
+Escenario: Carga del catálogo sin parpadeo
+  Dado un comercio con un tema publicado distinto del default
+  Cuando el cliente abre el catálogo
+  Entonces nunca ve el tema por defecto antes del publicado: ve un indicador neutro y luego el catálogo ya con su tema
+  Y con "reducir movimiento" activo el indicador es estático
+
+Escenario: Vista previa sin afectar a los clientes
+  Dado un borrador con cambios sin publicar
+  Cuando el dueño abre la vista previa
+  Entonces ve los productos reales del local con el borrador
+  Y los clientes siguen viendo el tema publicado
+
+Escenario: Descartar cambios
+  Dado un borrador distinto de lo publicado
+  Cuando el dueño descarta los cambios
+  Entonces el borrador vuelve al tema publicado y no quedan cambios pendientes
+
+Escenario: Restablecer el tema por defecto
+  Dado un comercio con un tema publicado
+  Cuando el dueño restablece el tema por defecto
+  Entonces el catálogo vuelve al diseño actual y se borran las imágenes del tema que ya no se usan
+
+Escenario: Legibilidad en cualquier combinación
+  Dado cualquier combinación de paleta, fuente, formas, encabezado, estilo de categorías, tarjeta y fondo
+  Cuando se muestra el catálogo en un celular
+  Entonces el texto cumple contraste WCAG AA en las 8 paletas
+  Y el nombre, el precio, la descripción, la categoría activa y el botón de carrito se distinguen sin depender solo del color
+  Y las áreas táctiles miden al menos 44 dp
+  Y nunca hay texto directamente sobre una imagen subida
+
+Escenario: Imágenes del tema
+  Dado un archivo JPG, PNG o WebP de hasta 5 MB
+  Cuando se sube como logo, banner o fondo
+  Entonces el servidor lo recorta a la proporción del lugar, lo redimensiona a la medida exacta y lo guarda en WebP
+  Y la imagen se ve en la vista previa antes de publicar
+
+Escenario: Empleado sin permiso
+  Dado un empleado sin catalog_theme:update
+  Cuando intenta editar la apariencia
+  Entonces la API responde 403 y la pestaña de apariencia no aparece
+
+Escenario: Tema sin publicar
+  Dado un comercio que nunca publicó un tema
+  Cuando un cliente abre el catálogo
+  Entonces ve el tema actual por defecto
+```
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas) y HU-27 a HU-30 (panel root) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vincularán en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root) y HU-31 (personalización del catálogo público) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.

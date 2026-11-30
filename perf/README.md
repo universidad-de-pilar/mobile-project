@@ -43,4 +43,4 @@ npx @lhci/cli autorun --config=perf/lighthouse/lighthouserc.json
 # TC-185: lanzar antes k6 (stress.js, 200 VUs) y correr esto durante la carga
 ```
 
-`@lhci/cli` no es dependencia del proyecto: se ejecuta con `npx`. La caché del catálogo (`Cache-Control: public, max-age=60, stale-while-revalidate=300` + `ETag`) hace que las visitas repetidas no vuelvan a descargarlo; a cambio, un cambio en el catálogo puede tardar hasta ~1 min en verse.
+`@lhci/cli` no es dependencia del proyecto: se ejecuta con `npx`. La caché del catálogo (`Cache-Control: public, max-age=5` + `ETag`) hace que las visitas repetidas no vuelvan a descargarlo; a cambio, un cambio en el catálogo o en el tema publicado puede tardar hasta ~5 s en verse. Presupuesto de Lighthouse: las fuentes del tema `serif` (Lora) y `rounded` (Nunito) se cargan de forma diferida y solo en los comercios que las eligen, con tope de 3,5 s. Peso medido: ~520 KB por familia (4 TTF sin comprimir; Lora ~524 KB, Nunito ~516 KB), descargados solo si el comercio elige esa fuente; el tema por defecto no descarga fuentes nuevas, así que el presupuesto de LCP no cambia. La medición con un tema `serif`/`rounded` queda pendiente.

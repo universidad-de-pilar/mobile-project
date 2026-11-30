@@ -77,6 +77,8 @@ Códigos de error de R2 para métricas de ventas: `INVALID_RANGE` (400), `INVALI
 
 Códigos de error de R2 del panel root: `USER_IS_ROOT` (403, no se resetea la contraseña de un `root`).
 
+Códigos de error de R2 de la personalización del catálogo (HU-31): `INVALID_THEME_PLACE` (400); las imágenes del tema reutilizan `MEDIA_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415) y `MEDIA_UNREADABLE` (422).
+
 ### 1.5 Paginación, fechas y dinero
 
 - Solo `GET /orders` pagina: `?page=1&limit=20` (`page` ≥ 1; `limit` de 1 a 100, por defecto 20). Respuesta `{ "data": [...], "meta": { "page", "limit", "total" } }`. Las demás listas devuelven un arreglo JSON simple (catálogo hasta 200 productos por local, playlist y pantallas son pocas filas).
@@ -598,6 +600,80 @@ Esquema `Product`:
 ### `DELETE /products/:productId/image`
 - Permiso: `products:update`. RF-012. Respuesta 200: `Product` con `image_url: null`. Errores: 404.
 
+## 6.1 Backoffice: apariencia del catálogo público (`/catalog-theme`)
+
+HU-31 (sin RF asignado). El tema es **por comercio** y hay dos versiones: el `draft` que edita el backoffice y el `published` que lee el catálogo público. Sin fila en `catalog_themes`, o con la columna en `NULL`, el tema es el actual por defecto.
+
+Esquema `Theme` (contrato compartido con la app; los valores son un catálogo cerrado):
+
+```json
+{
+  "palette": "classic | ocean | berry | violet | sand | forest | indigo | slate",
+  "font": "classic | sans | serif | rounded",
+  "categoryStyle": "chips | list | grid",
+  "cardVariant": "row | large | compact | grid",
+  "backgroundType": "color | image",
+  "buttonShape": "rounded | pill | square",
+  "cornerStyle": "soft | marked | square",
+  "headerAlign": "left | center",
+  "logoSize": "small | large",
+  "title": "texto libre, hasta 40 caracteres",
+  "images": { "logo": "path|null", "banner": "path|null", "background": "path|null" }
+}
+```
+
+`DEFAULT_THEME` = `{ "palette": "classic", "font": "classic", "categoryStyle": "chips", "cardVariant": "row", "backgroundType": "color", "buttonShape": "rounded", "cornerStyle": "soft", "headerAlign": "left", "logoSize": "small", "title": "¿Qué vas a pedir?", "images": todas null }`. Con ese tema el catálogo se ve exactamente como antes de existir la personalización.
+
+- `palette`, `font`, `categoryStyle`, `cardVariant`, `backgroundType`, `buttonShape`, `cornerStyle`, `headerAlign` y `logoSize` son listas cerradas: un valor fuera de la lista se normaliza al default al leer.
+- `title` es el único texto libre: al leer se recortan los extremos, se quitan los caracteres de control (U+0000–U+001F y U+007F, salvo tab y saltos de línea, que cuentan como espacio) y los invisibles (U+200B–U+200D y U+FEFF), se colapsan espacios, tabs y saltos de línea a un espacio y se corta en 40 caracteres; vacío o solo espacios vuelve al default. El texto se pinta como texto (nunca como HTML).
+- Retrocompatibilidad: un tema guardado antes de que existieran estos campos cae al default campo por campo, sin migración (`draft` y `published` son JSONB).
+- En la base las imágenes se guardan como ruta relativa (`<tenant_id>/themes/<uuid>.webp`); en las respuestas HTTP viajan como URL igual que `image_url` de producto (`/media/<ruta>`, o la URL de Cloudinary a la que redirige `/media` según el storage).
+- `backgroundType: "image"` sin `images.background` no es un error: el cliente usa el color de fondo de la paleta.
+- `headerAlign` y `logoSize` rigen solo en el encabezado del catálogo; el carrito, la confirmación y el pedido siguen alineados a la izquierda con el logo de 40 dp. El título admite hasta 3 líneas.
+- `dirty` indica que el borrador resuelto difiere de lo publicado (o de `DEFAULT_THEME` si nunca se publicó) y compara todos los campos, incluidos los nuevos; no se guarda como columna.
+
+Respuesta de los endpoints de administración: `{ "draft": Theme, "published": Theme | null, "dirty": boolean }`. `draft` siempre viene resuelto (si no hay borrador guardado, `DEFAULT_THEME`); `published` es `null` cuando el comercio nunca publicó y el catálogo público usa el tema por defecto.
+
+### `GET /catalog-theme`
+- Permiso: `catalog_theme:update`. Respuesta 200: `{ draft, published, dirty }`.
+
+### `PUT /catalog-theme/draft`
+- Permiso: `catalog_theme:update`.
+- Request: los cinco campos de estilo de siempre, todos obligatorios: `palette`, `font`, `categoryStyle`, `cardVariant`, `backgroundType`. Las imágenes no se aceptan por este endpoint y se conservan las del borrador actual.
+- Campos opcionales: `buttonShape`, `cornerStyle`, `headerAlign`, `logoSize` y `title`. Si no viajan, se conserva el valor actual del borrador (o el default si todavía no hay borrador guardado), así un cliente viejo que manda solo los cinco campos obligatorios no pisa esos valores.
+- `title` acepta hasta 40 caracteres: un valor más largo, o que no sea texto, responde 400. Al guardar se normaliza igual que al leer (recorte, colapso de espacios, sin caracteres de control); vacío vuelve al default.
+- Los campos extra del body (por ejemplo `images`) se descartan con la convención global `whitelist` del `ValidationPipe`: no se rechazan y no modifican el borrador.
+- Respuesta 200: `{ draft, published, dirty }`.
+- Errores: 400 si falta un campo obligatorio, si un valor no pertenece al catálogo cerrado o si `title` supera los 40 caracteres.
+
+### `PUT /catalog-theme/draft/images/:place`
+- Permiso: `catalog_theme:update`.
+- Request: `multipart/form-data` con un único campo `file`. `:place` es `logo`, `banner` o `background`. Formatos JPG, PNG o WebP, **máximo 5 MB** (5 242 880 bytes), validados por el contenido real del archivo. El servidor recorta en el centro a la proporción del lugar, redimensiona a la medida exacta y guarda WebP.
+- Respuesta 200: `{ draft, published, dirty }` con la nueva imagen como URL.
+- Errores: 400 `INVALID_THEME_PLACE` (lugar desconocido) o falta el campo `file`; 413 `MEDIA_TOO_LARGE`; 415 `UNSUPPORTED_MEDIA_TYPE`; 422 `MEDIA_UNREADABLE`.
+
+Medidas por lugar:
+
+| `place` | Proporción | Medida exacta | Calidad WebP | Uso en el catálogo |
+| --- | --- | --- | --- | --- |
+| `logo` | 1:1 | 256 × 256 | 80 | Encabezado del catálogo, 40 dp (64 dp con `logoSize: "large"`; el recorte 1:1 no cambia); carrito, confirmación y pedido siempre 40 dp |
+| `banner` | 3:1 | 1500 × 500 | 78 | Encabezado ancho completo, alto ≤ 160 dp |
+| `background` | 9:16 | 720 × 1280 | 70 | Fondo, solo detrás de superficies sólidas |
+
+### `DELETE /catalog-theme/draft/images/:place`
+- Permiso: `catalog_theme:update`. Quita la imagen del lugar en el borrador. Respuesta 200: `{ draft, published, dirty }`. Errores: 400 `INVALID_THEME_PLACE`.
+
+### `POST /catalog-theme/publish`
+- Permiso: `catalog_theme:update`. Copia el borrador al publicado (si no hay borrador guardado, publica el tema por defecto). Respuesta 200: `{ draft, published, dirty }` con `dirty: false`.
+
+### `POST /catalog-theme/discard`
+- Permiso: `catalog_theme:update`. Vuelve el borrador al publicado (o al tema por defecto si nunca se publicó). Respuesta 200: `{ draft, published, dirty }` con `dirty: false`.
+
+### `POST /catalog-theme/reset`
+- Permiso: `catalog_theme:update`. Deja borrador y publicado en `NULL`: el comercio vuelve al tema por defecto. Respuesta 200.
+
+**Archivos del tema.** Después de cada mutación se borran (best-effort: si falla, queda un aviso en el log y la petición responde bien) los archivos que estaban referenciados por el borrador o el publicado anteriores y ya no lo están por ninguno de los dos nuevos. El conjunto anterior se toma del JSON guardado, así que también incluye lugares que ya no pertenecen al contrato (por ejemplo una `cover` vieja): su archivo se borra en la primera mutación. Un archivo que el publicado sigue usando nunca se borra. Orden: guardar el archivo nuevo, actualizar la fila y recién después borrar los sobrantes; si falla la escritura en la base, se borra el archivo nuevo. Por eso un reemplazo en el borrador no afecta la imagen que ven los clientes hasta publicar.
+
 ## 7. Backoffice: biblioteca de medios y playlists (`/content`, `/playlists`)
 
 La biblioteca y las playlists son **del tenant**, no de un local: un medio se sube una vez y se reutiliza en muchas playlists, y una playlist se asigna a pantallas de cualquier local del tenant (sección 8). Todo se filtra por el `tenant_id` del contexto; un id de otro tenant responde 404.
@@ -976,12 +1052,19 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
         { "product_id": "7c2b…", "name": "Agua 500 ml", "description": "Sin gas",
           "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp", "gluten_free": false }
       ] }
-  ]
+  ],
+  "theme": {
+    "palette": "ocean", "font": "sans", "categoryStyle": "list", "cardVariant": "compact",
+    "backgroundType": "image",
+    "images": { "logo": "/media/c1a2…/themes/1a2b….webp", "banner": null, "background": "/media/c1a2…/themes/3c4d….webp" }
+  }
 }
 ```
 
 `tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `gluten_free` indica "Sin TACC"; el SKU no se expone públicamente. Catálogo vacío: `"categories": []`.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=60, stale-while-revalidate=300`; con `If-None-Match` igual responde 304 sin cuerpo. Un cambio del catálogo tarda hasta ~1 min en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+
+`theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Un cambio del catálogo o del tema publicado tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `POST /public/stores/:storeSlug/orders`
@@ -1079,11 +1162,11 @@ Reglas de división:
 6. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.
 
 ### `GET /media/*`
-- Auth: `@Public()`. Archivos estáticos servidos desde `UPLOADS_DIR`. RF-012, RF-018, RF-024. Las URL `image_url` y `url` de los esquemas son rutas de este tipo (`/media/<tenant_id>/products/<uuid>.<ext>`, `/media/<tenant_id>/content/<uuid>.<ext>`). Encabezados: `Cache-Control: public, max-age=31536000, immutable`. No lista directorios. 404 si no existe. Los nombres son UUID no adivinables; el contenido de un tenant es público para quien conozca la URL.
+- Auth: `@Public()`. Archivos estáticos servidos desde `UPLOADS_DIR`. RF-012, RF-018, RF-024. Las URL `image_url`, `url` y las imágenes del tema son rutas de este tipo (`/media/<tenant_id>/products/<uuid>.<ext>`, `/media/<tenant_id>/content/<uuid>.<ext>`, `/media/<tenant_id>/themes/<uuid>.webp`). Encabezados: `Cache-Control: public, max-age=31536000, immutable`. No lista directorios. 404 si no existe. Los nombres son UUID no adivinables; el contenido de un tenant es público para quien conozca la URL.
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql` y `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2) y `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF).
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -1097,6 +1180,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `products:create` | `POST /products` | sí | no |
 | `products:update` | `PATCH /products/:id`, `PUT` y `DELETE /products/:id/image` | sí | no |
 | `products:delete` | `DELETE /products/:id` | sí | no |
+| `catalog_theme:update` | `GET /catalog-theme`, `PUT /catalog-theme/draft`, `PUT` y `DELETE /catalog-theme/draft/images/:place`, `POST /catalog-theme/publish`, `POST /catalog-theme/discard`, `POST /catalog-theme/reset` | sí | no |
 | `content:read` | `GET /content`, `GET /playlists`, `GET /playlists/:id`, `GET /playlists/:id/screens` | sí | no |
 | `content:create` | `POST /content`, `POST /playlists` | sí | no |
 | `content:update` | `PATCH /playlists/:id`, `PUT /playlists/:id/items` | sí | no |
@@ -1119,6 +1203,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 
 - Roles sembrados (`roles.name`): `root`, `owner`, `employee` (en el xlsx: Root, Dueño, Empleado). `root` recibe todos los permisos (`001_schema.sql`, para que `/me` lo refleje) y además `PermissionsGuard` le permite **cualquier** permiso en cualquier tenant (administra todo). Un permiso nuevo debe otorgarse también a `root`.
 - `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
+- `catalog_theme:update` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 009) y `employee` no lo tiene (la apariencia cambia la imagen de la marca). No está en los permisos directos que admite hoy `PUT /employees/:id/metrics`, que sigue limitado a `metrics:read`.
 - `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
 - `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
@@ -1130,11 +1215,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 42 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 49 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **61** | |
+| **Total** | **68** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
@@ -1159,6 +1244,8 @@ Trazabilidad RF a endpoint o tabla (los RF de R2 están en la sección 14):
 | RF-033 | `PATCH /stores/:id` |
 | RF-034 | 11.1 |
 
+HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11).
+
 ## 14. Fuera de R1
 
 Solo nombres; se definirán en R2:
@@ -1171,6 +1258,7 @@ Solo nombres; se definirán en R2:
 - ~~Métricas de ventas~~: **hecho en R2** (sección 9.5: `GET /metrics/orders`, `PUT /employees/:id/metrics`, permiso `metrics:read`).
 - Métricas de pantallas: `GET /metrics/screens`.
 - ~~Panel root: detalle del comercio, modo soporte, usuarios y auditoría~~: **hecho en R2** (secciones 3.2 a 3.5: `GET /tenants/:id/summary`, `POST /tenants/:id/support`, `GET /users`, `POST /users/:id/reset-password`, `GET /metrics/platform`, `GET /audit` y la tabla `root_audit_log`).
+- ~~Personalización del catálogo público (HU-31, sin RF)~~: **hecho** en backend, base de datos y app (sección 6.1). En el backoffice: pestaña "Apariencia" con permiso `catalog_theme:update`, editor de variantes, recortador de proporción fija con `expo-image-manipulator` y vista previa con los productos reales. En el autopedido: catálogo temático, carrito, confirmación y pedido leen el tema; el fondo con imagen se muestra solo en la pantalla del catálogo (las demás usan el color de fondo de la paleta).
 - Control de abuso (límite de solicitudes) e idempotencia del alta de pedido.
 - Despliegue de producción (proxy, un solo dominio con fallback SPA, copias de seguridad).
 
