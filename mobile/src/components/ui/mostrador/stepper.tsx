@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { useCatalogTokens } from '@/context/CatalogThemeContext';
+
 import { clamp } from './clamp';
-import { Colors, Fonts, Layout, Radius } from './tokens';
+import { Layout, Radius } from './tokens';
 
 type StepperProps = {
   value: number;
@@ -19,17 +21,29 @@ const CIRCLE = 40;
 const SQUARE = 32;
 
 export function Stepper({ value, min = 0, max = 99, onChange, removeLabel, tone = 'brand' }: StepperProps) {
+  const { colors, fonts, shapes } = useCatalogTokens();
   const neutral = tone === 'neutral';
   return (
-    <View style={[styles.pill, neutral && styles.box]}>
+    <View
+      style={[
+        styles.pill,
+        { borderColor: colors.border, backgroundColor: colors.surface, borderRadius: shapes.stepper },
+        neutral && styles.box,
+      ]}
+    >
       <StepButton
         label={value <= 1 && removeLabel ? removeLabel : 'Quitar uno'}
         icon="remove"
         neutral={neutral}
         disabled={value <= min}
+        colors={colors}
+        radius={shapes.stepper}
         onPress={() => onChange(clamp(value - 1, min, max))}
       />
-      <Text accessibilityLabel={`Cantidad ${value}`} style={[styles.value, neutral && styles.valueNeutral]}>
+      <Text
+        accessibilityLabel={`Cantidad ${value}`}
+        style={[styles.value, neutral && styles.valueNeutral, { color: colors.ink, fontFamily: fonts.bold }]}
+      >
         {value}
       </Text>
       <StepButton
@@ -38,6 +52,8 @@ export function Stepper({ value, min = 0, max = 99, onChange, removeLabel, tone 
         primary={!neutral}
         neutral={neutral}
         disabled={value >= max}
+        colors={colors}
+        radius={shapes.stepper}
         onPress={() => onChange(clamp(value + 1, min, max))}
       />
     </View>
@@ -50,10 +66,13 @@ type StepButtonProps = {
   primary?: boolean;
   neutral?: boolean;
   disabled: boolean;
+  colors: ReturnType<typeof useCatalogTokens>['colors'];
+  /** Radio temático del botón de 40 dp (el neutro del backoffice conserva el suyo). */
+  radius: number;
   onPress: () => void;
 };
 
-function StepButton({ label, icon, primary = false, neutral = false, disabled, onPress }: StepButtonProps) {
+function StepButton({ label, icon, primary = false, neutral = false, disabled, colors, radius, onPress }: StepButtonProps) {
   const size = neutral ? SQUARE : CIRCLE;
   return (
     <Pressable
@@ -63,9 +82,17 @@ function StepButton({ label, icon, primary = false, neutral = false, disabled, o
       disabled={disabled}
       onPress={onPress}
       hitSlop={(Layout.minTouchTarget - size) / 2}
-      style={[styles.button, neutral && styles.buttonNeutral, primary && styles.primary, disabled && styles.disabled]}
+      style={[
+        styles.button,
+        neutral
+          ? [styles.buttonNeutral, { backgroundColor: colors.subtle }]
+          : primary
+            ? { backgroundColor: colors.accent, borderRadius: radius }
+            : { backgroundColor: colors.bg, borderRadius: radius },
+        disabled && styles.disabled,
+      ]}
     >
-      <Ionicons name={icon} size={neutral ? 16 : 18} color={primary ? Colors.surface : Colors.ink} />
+      <Ionicons name={icon} size={neutral ? 16 : 18} color={primary ? colors.surface : colors.ink} />
     </Pressable>
   );
 }
@@ -78,26 +105,20 @@ const styles = StyleSheet.create({
     padding: 4,
     borderRadius: Radius.pill,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
   },
   box: { padding: 2, gap: 2, borderRadius: Radius.sm },
   button: {
     width: CIRCLE,
     height: CIRCLE,
     borderRadius: Radius.pill,
-    backgroundColor: Colors.bg,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonNeutral: { width: SQUARE, height: SQUARE, borderRadius: 6, backgroundColor: Colors.subtle },
-  primary: { backgroundColor: Colors.primary },
+  buttonNeutral: { width: SQUARE, height: SQUARE, borderRadius: 6 },
   disabled: { opacity: 0.4 },
   value: {
     minWidth: 24,
     textAlign: 'center',
-    color: Colors.ink,
-    fontFamily: Fonts.bold,
     fontSize: 16,
   },
   valueNeutral: { minWidth: 28, fontSize: 14, fontVariant: ['tabular-nums'] },

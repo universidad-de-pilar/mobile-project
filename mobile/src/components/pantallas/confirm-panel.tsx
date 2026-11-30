@@ -4,13 +4,26 @@ import { Button } from '@/components/ui/mostrador/button';
 import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 
 /** Inline yes/no confirmation (Alert is a no-op on web). */
-export function ConfirmPanel({ message, confirmLabel, onConfirm, onCancel }: { message: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void }) {
+export function ConfirmPanel({
+  message,
+  confirmLabel,
+  confirmVariant = 'danger',
+  onConfirm,
+  onCancel,
+}: {
+  message: string;
+  confirmLabel: string;
+  /** `danger` para acciones destructivas; `primary` para confirmar. */
+  confirmVariant?: 'danger' | 'primary';
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
   return (
     <View accessibilityRole="alert" style={styles.panel}>
       <Text style={styles.message}>{message}</Text>
       <View style={styles.actions}>
         <Button title="No, volver" variant="secondary" size="compact" onPress={onCancel} />
-        <Button title={confirmLabel} variant="danger" size="compact" onPress={onConfirm} />
+        <Button title={confirmLabel} variant={confirmVariant} size="compact" onPress={onConfirm} />
       </View>
     </View>
   );

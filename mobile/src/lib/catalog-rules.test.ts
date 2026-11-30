@@ -1,4 +1,4 @@
-import { productsForCategory, visibleCategories } from './catalog-rules';
+import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from './catalog-rules';
 
 const product = (id: string) => ({
   product_id: id,
@@ -33,5 +33,33 @@ describe('productsForCategory', () => {
 
   it('returns nothing when there are no visible categories', () => {
     expect(productsForCategory([categories[1]], null)).toEqual([]);
+  });
+});
+
+describe('catalogColumns', () => {
+  it.each([
+    ['row', false, false, 1],
+    ['large', false, true, 3],
+    ['compact', false, true, 3],
+    ['row', true, false, 1],
+    ['row', true, true, 1],
+    ['grid', false, false, 2],
+    ['grid', false, true, 4],
+    ['grid', true, false, 2],
+    ['grid', true, true, 2],
+  ])('%s (phoneLayout %s, wide %s) => %i columns', (cardVariant, phoneLayout, wide, expected) => {
+    expect(catalogColumns({ cardVariant, phoneLayout, wide })).toBe(expected);
+  });
+});
+
+describe('chunkRows', () => {
+  it('splits in rows of N and pads the last one with null', () => {
+    expect(chunkRows([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5, null]]);
+    expect(chunkRows([1, 2, 3, 4], 2)).toEqual([[1, 2], [3, 4]]);
+    expect(chunkRows([], 2)).toEqual([]);
+  });
+
+  it('never returns an empty row size', () => {
+    expect(chunkRows([1, 2], 0)).toEqual([[1], [2]]);
   });
 });

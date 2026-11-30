@@ -10,8 +10,10 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { useCatalogTokens, type CatalogColors } from '@/context/CatalogThemeContext';
+
 import { useFocusRing } from './focus-ring';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from './tokens';
+import { Layout, Radius, Spacing, Typography } from './tokens';
 
 type ButtonVariant = 'primary' | 'secondary' | 'whatsapp' | 'danger' | 'ghost' | 'ghostDanger';
 
@@ -29,14 +31,16 @@ type ButtonProps = {
   accessibilityLabel?: string;
 };
 
-const VARIANTS = {
-  primary: { background: Colors.primary, foreground: Colors.surface },
-  secondary: { background: Colors.surface, foreground: Colors.ink },
-  whatsapp: { background: Colors.whatsapp, foreground: Colors.surface },
-  danger: { background: Colors.danger, foreground: Colors.surface },
-  ghost: { background: 'transparent', foreground: Colors.primary },
-  ghostDanger: { background: 'transparent', foreground: Colors.danger },
-} as const;
+// Colores por variante: themed dentro del catálogo, tokens actuales afuera.
+const variantsFor = (colors: CatalogColors) =>
+  ({
+    primary: { background: colors.cta, foreground: colors.onCta },
+    secondary: { background: colors.surface, foreground: colors.ink },
+    whatsapp: { background: colors.whatsapp, foreground: colors.surface },
+    danger: { background: colors.danger, foreground: colors.surface },
+    ghost: { background: 'transparent', foreground: colors.accent },
+    ghostDanger: { background: 'transparent', foreground: colors.danger },
+  }) as const;
 
 export function Button({
   title,
@@ -50,13 +54,14 @@ export function Button({
   textStyle,
   accessibilityLabel,
 }: ButtonProps) {
+  const { colors, fonts, shapes } = useCatalogTokens();
   const isDisabled = disabled || loading;
-  const { focusProps, ringStyle } = useFocusRing();
+  const { focusProps, ringStyle } = useFocusRing(colors.accent);
   // Deshabilitado: color plano en lugar de opacidad para mantener el contraste del texto.
   const transparent = variant === 'ghost' || variant === 'ghostDanger';
   const { background, foreground } = isDisabled
-    ? { background: transparent ? 'transparent' : Colors.border, foreground: Colors.muted }
-    : VARIANTS[variant];
+    ? { background: transparent ? 'transparent' : colors.border, foreground: colors.muted }
+    : variantsFor(colors)[variant];
 
   return (
     <Pressable
@@ -68,10 +73,11 @@ export function Button({
       {...focusProps}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: background },
+        // El compact del backoffice no es temático: conserva su radio de 8.
+        { backgroundColor: background, borderRadius: size === 'compact' ? Radius.sm : shapes.button },
         size === 'sm' && styles.small,
         size === 'compact' && styles.compact,
-        variant === 'secondary' && styles.outlined,
+        variant === 'secondary' && [styles.outlined, { borderColor: colors.border }],
         fullWidth && styles.fullWidth,
         ringStyle,
         pressed && !isDisabled && styles.pressed,
@@ -83,7 +89,9 @@ export function Button({
       ) : (
         <>
           {variant === 'whatsapp' ? <Ionicons name="logo-whatsapp" size={20} color={foreground} /> : null}
-          <Text style={[styles.text, size === 'compact' && styles.compactText, { color: foreground }, textStyle]}>{title}</Text>
+          <Text style={[styles.text, size === 'compact' && styles.compactText, { color: foreground, fontFamily: fonts.bold }, textStyle]}>
+            {title}
+          </Text>
         </>
       )}
     </Pressable>
@@ -101,7 +109,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.sm,
   },
-  outlined: { borderWidth: 1, borderColor: Colors.border },
+  outlined: { borderWidth: 1 },
   small: { minHeight: 44, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm },
   // En nativo se mantiene el mínimo táctil de 44.
   compact: { minHeight: Platform.OS === 'web' ? 40 : Layout.minTouchTarget, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, borderRadius: Radius.sm },
@@ -109,7 +117,6 @@ const styles = StyleSheet.create({
   fullWidth: { width: '100%' },
   pressed: { opacity: 0.85 },
   text: {
-    fontFamily: Fonts.bold,
     fontSize: Typography.regular,
     textAlign: 'center',
   },

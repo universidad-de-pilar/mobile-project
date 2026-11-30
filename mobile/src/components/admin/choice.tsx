@@ -3,10 +3,23 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 
-type SegmentButtonProps = { label: string; selected: boolean; onPress: () => void; disabled?: boolean };
+type SegmentButtonProps = {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  disabled?: boolean;
+  /** Altura táctil mínima; por defecto la compacta histórica, sin cambiar las pantallas existentes. */
+  minHeight?: number;
+};
 
 /** Botón rectangular que se enciende y apaga (días de la semana, atajos). */
-export function SegmentButton({ label, selected, onPress, disabled = false }: SegmentButtonProps) {
+export function SegmentButton({
+  label,
+  selected,
+  onPress,
+  disabled = false,
+  minHeight = Layout.minTouchTarget - 8,
+}: SegmentButtonProps) {
   const { focusProps, ringStyle } = useFocusRing();
   return (
     <Pressable
@@ -15,7 +28,7 @@ export function SegmentButton({ label, selected, onPress, disabled = false }: Se
       disabled={disabled}
       onPress={onPress}
       {...focusProps}
-      style={[styles.segment, selected && styles.segmentOn, ringStyle]}
+      style={[styles.segment, { minHeight }, selected && styles.segmentOn, ringStyle]}
     >
       <Text style={[styles.segmentText, selected && styles.segmentTextOn]}>{label}</Text>
     </Pressable>
@@ -25,7 +38,6 @@ export function SegmentButton({ label, selected, onPress, disabled = false }: Se
 const styles = StyleSheet.create({
   segment: {
     minWidth: 40,
-    minHeight: Layout.minTouchTarget - 8,
     paddingHorizontal: Spacing.md,
     borderRadius: 6,
     borderWidth: 1,

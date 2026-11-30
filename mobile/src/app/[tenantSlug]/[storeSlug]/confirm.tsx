@@ -9,7 +9,8 @@ import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
 import { Card } from '@/components/ui/mostrador/card';
 import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
 import { ApiError, createOrder } from '@/lib/api';
 import { formatCents } from '@/lib/format-price';
@@ -23,6 +24,7 @@ export default function ConfirmScreen() {
   const router = useRouter();
   const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
   const { lines, totalCents, clearCart, storeName, tenantName } = useCart();
+  const { colors, fonts, theme } = useCatalogTokens();
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -65,83 +67,111 @@ export default function ConfirmScreen() {
 
   if (suspended) {
     return (
-      <SafeAreaView edges={['top']} style={styles.screen}>
-        <StoreHeader title="Mantenimiento" tenant={tenantName ?? undefined} store={storeName ?? storeSlug} />
-        <View style={styles.content}>
-          <FeedbackState
-            type="error"
-            title="Estamos en mantenimiento"
-            message="Este local no está disponible por el momento. Volvé a intentar más tarde."
+      <View style={[styles.screen, { backgroundColor: colors.bg }]}>
+        <SafeAreaView edges={['top']} style={styles.safe}>
+          <StoreHeader
+            title="Mantenimiento"
+            tenant={tenantName ?? undefined}
+            store={storeName ?? storeSlug}
+            logo={theme.images.logo}
           />
-        </View>
-      </SafeAreaView>
+          <View style={styles.content}>
+            <FeedbackState
+              type="error"
+              title="Estamos en mantenimiento"
+              message="Este local no está disponible por el momento. Volvé a intentar más tarde."
+            />
+          </View>
+        </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView edges={['top']} style={styles.screen}>
-      <StoreHeader title="Confirmá tu pedido" tenant={tenantName ?? undefined} store={storeName ?? storeSlug} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <TextField
-          label="Tu nombre"
-          value={name}
-          onChangeText={setName}
-          maxLength={MAX_NAME + 1}
-          editable={!sending}
+    <View style={[styles.screen, { backgroundColor: colors.bg }]}>
+      <SafeAreaView edges={['top']} style={styles.safe}>
+        <StoreHeader
+          title="Confirmá tu pedido"
+          tenant={tenantName ?? undefined}
+          store={storeName ?? storeSlug}
+          logo={theme.images.logo}
         />
-        <TextField
-          label="Nota para el local (opcional)"
-          value={note}
-          onChangeText={setNote}
-          maxLength={MAX_NOTE + 1}
-          multiline
-          inputStyle={styles.note}
-          editable={!sending}
-        />
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <TextField
+            label="Tu nombre"
+            value={name}
+            onChangeText={setName}
+            maxLength={MAX_NAME + 1}
+            editable={!sending}
+          />
+          <TextField
+            label="Nota para el local (opcional)"
+            value={note}
+            onChangeText={setNote}
+            maxLength={MAX_NOTE + 1}
+            multiline
+            inputStyle={styles.note}
+            editable={!sending}
+          />
 
-        <Card style={styles.summary}>
-          {lines.map((l) => (
-            <View key={l.productId} style={styles.row}>
-              <Text style={styles.item}>{l.quantity} × {l.name}</Text>
-              <Text style={styles.price}>{formatCents(l.priceCents * l.quantity)}</Text>
+          <Card style={styles.summary}>
+            {lines.map((l) => (
+              <View key={l.productId} style={styles.row}>
+                <Text style={[styles.item, { color: colors.muted, fontFamily: fonts.body }]}>
+                  {l.quantity} × {l.name}
+                </Text>
+                <Text style={[styles.linePrice, { color: colors.ink, fontFamily: fonts.medium }]}>
+                  {formatCents(l.priceCents * l.quantity)}
+                </Text>
+              </View>
+            ))}
+            <View style={styles.row}>
+              <Text style={[styles.totalLabel, { color: colors.ink, fontFamily: fonts.title }]}>Total</Text>
+              <Text style={[styles.total, { color: colors.cta, fontFamily: fonts.title }]}>{formatCents(totalCents)}</Text>
             </View>
-          ))}
-          <View style={styles.row}>
-            <Text style={styles.totalLabel}>Total</Text>
-            <Text style={styles.total}>{formatCents(totalCents)}</Text>
-          </View>
-        </Card>
-        <Text style={styles.hint}>El precio final lo calcula el local al registrar la orden.</Text>
+          </Card>
+          <Text style={[styles.hint, { color: colors.muted, fontFamily: fonts.body }]}>
+            El precio final lo calcula el local al registrar la orden.
+          </Text>
 
-        {error ? (
-          <View style={styles.error}>
-            <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
-            {reviewCart ? (
-              <Link href={`/${tenantSlug}/${storeSlug}/cart`} style={styles.link}>Volver al pedido</Link>
-            ) : null}
-          </View>
-        ) : null}
-      </ScrollView>
+          {error ? (
+            <View style={[styles.error, { backgroundColor: colors.dangerSoft }]}>
+              <Text accessibilityRole="alert" style={[styles.errorText, { color: colors.dangerText, fontFamily: fonts.medium }]}>
+                {error}
+              </Text>
+              {reviewCart ? (
+                <Link
+                  href={`/${tenantSlug}/${storeSlug}/cart`}
+                  style={[styles.link, { color: colors.dangerText, fontFamily: fonts.bold }]}
+                >
+                  Volver al pedido
+                </Link>
+              ) : null}
+            </View>
+          ) : null}
+        </ScrollView>
 
-      <StickyFooter>
-        <Button title="Confirmar pedido" fullWidth loading={sending} onPress={submit} />
-      </StickyFooter>
-    </SafeAreaView>
+        <StickyFooter>
+          <Button title="Confirmar pedido" fullWidth loading={sending} onPress={submit} />
+        </StickyFooter>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.bg },
+  screen: { flex: 1 },
+  safe: { flex: 1 },
   content: { gap: Spacing.md, padding: Layout.screenPadding },
   note: { minHeight: 96, textAlignVertical: 'top' },
   summary: { marginTop: Spacing.xl - Spacing.md },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.md },
-  item: { flex: 1, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.bodyLarge },
-  price: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.bodyLarge },
-  totalLabel: { color: Colors.ink, fontFamily: Fonts.title, fontSize: Typography.large },
-  total: { color: Colors.primary, fontFamily: Fonts.title, fontSize: Typography.large },
-  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
-  error: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: Colors.dangerSoft },
-  errorText: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.body },
-  link: { color: Colors.danger, fontFamily: Fonts.bold, fontSize: Typography.body, textDecorationLine: 'underline' },
+  item: { flex: 1, fontSize: Typography.bodyLarge },
+  linePrice: { fontSize: Typography.bodyLarge },
+  totalLabel: { fontSize: Typography.large },
+  total: { fontSize: Typography.large },
+  hint: { fontSize: Typography.caption },
+  error: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.md },
+  errorText: { fontSize: Typography.body },
+  link: { fontSize: Typography.body, textDecorationLine: 'underline' },
 });

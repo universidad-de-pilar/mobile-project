@@ -3,12 +3,13 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { MAX_QUANTITY } from '@/lib/cart-rules';
 import { formatPrice } from '@/lib/format-price';
 
 import { Button } from './button';
 import { Stepper } from './stepper';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from './tokens';
+import { Layout, Spacing, Typography } from './tokens';
 import { useWide } from './use-wide';
 
 export type DetailProduct = {
@@ -23,11 +24,14 @@ type ProductDetailSheetProps = {
   product: DetailProduct | null;
   /** Units that can still be added; 0 disables the add button. */
   maxQuantity: number;
+  /** Vista previa del backoffice: el botón Agregar queda deshabilitado. */
+  addDisabled?: boolean;
   onClose: () => void;
   onAdd: (quantity: number) => void;
 };
 
-export function ProductDetailSheet({ product, maxQuantity, onClose, onAdd }: ProductDetailSheetProps) {
+export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, onClose, onAdd }: ProductDetailSheetProps) {
+  const { colors, fonts, shapes } = useCatalogTokens();
   const wide = useWide();
   const [quantity, setQuantity] = useState(1);
 
@@ -38,7 +42,7 @@ export function ProductDetailSheet({ product, maxQuantity, onClose, onAdd }: Pro
     if (product) setQuantity(1);
   }
 
-  const atMax = maxQuantity < 1;
+  const atMax = addDisabled || maxQuantity < 1;
   const total = product ? (Number(product.price) * quantity).toFixed(2) : '0';
 
   return (
@@ -51,9 +55,19 @@ export function ProductDetailSheet({ product, maxQuantity, onClose, onAdd }: Pro
       <View style={[styles.overlay, wide && styles.overlayWide]}>
         <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         {product ? (
-          <View style={[styles.sheet, wide && styles.sheetWide]}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surface,
+                borderTopLeftRadius: shapes.sheet,
+                borderTopRightRadius: shapes.sheet,
+              },
+              wide && [styles.sheetWide, { borderRadius: shapes.sheet }],
+            ]}
+          >
             <ScrollView contentContainerStyle={styles.content}>
-              <View style={styles.image}>
+              <View style={[styles.image, { backgroundColor: colors.accentSoft, borderRadius: shapes.cardImage }]}>
                 {product.imageUrl ? (
                   <Image
                     source={{ uri: product.imageUrl }}
@@ -62,12 +76,14 @@ export function ProductDetailSheet({ product, maxQuantity, onClose, onAdd }: Pro
                     contentFit="cover"
                   />
                 ) : (
-                  <Ionicons name="image-outline" size={48} color={Colors.primary} />
+                  <Ionicons name="image-outline" size={48} color={colors.accent} />
                 )}
               </View>
-              <Text style={styles.name}>{product.name}</Text>
-              {product.description ? <Text style={styles.description}>{product.description}</Text> : null}
-              <Text style={styles.price}>{formatPrice(product.price)}</Text>
+              <Text style={[styles.name, { color: colors.ink, fontFamily: fonts.title }]}>{product.name}</Text>
+              {product.description ? (
+                <Text style={[styles.description, { color: colors.muted, fontFamily: fonts.body }]}>{product.description}</Text>
+              ) : null}
+              <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{formatPrice(product.price)}</Text>
               {product.glutenFree ? (
                 <Image
                   source={require('@/assets/images/frontend/sin-tacc.png')}
@@ -78,11 +94,13 @@ export function ProductDetailSheet({ product, maxQuantity, onClose, onAdd }: Pro
                 />
               ) : null}
               {atMax ? (
-                <Text style={styles.max}>Ya tenés el máximo de este producto ({MAX_QUANTITY}).</Text>
+                <Text style={[styles.max, { color: colors.dangerText, fontFamily: fonts.medium }]}>
+                  {addDisabled ? 'Vista previa: el pedido no se modifica.' : `Ya tenés el máximo de este producto (${MAX_QUANTITY}).`}
+                </Text>
               ) : null}
             </ScrollView>
 
-            <View style={styles.footer}>
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
               <Stepper value={quantity} min={1} max={Math.max(1, maxQuantity)} onChange={setQuantity} />
               <Button
                 title={`Agregar · ${formatPrice(total)}`}
@@ -97,9 +115,9 @@ export function ProductDetailSheet({ product, maxQuantity, onClose, onAdd }: Pro
               accessibilityLabel="Cerrar"
               onPress={onClose}
               hitSlop={(Layout.minTouchTarget - CLOSE) / 2}
-              style={styles.close}
+              style={[styles.close, { backgroundColor: colors.surface, borderRadius: shapes.add }]}
             >
-              <Ionicons name="close" size={22} color={Colors.ink} />
+              <Ionicons name="close" size={22} color={colors.ink} />
             </Pressable>
           </View>
         ) : null}
@@ -118,36 +136,30 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
     overflow: 'hidden',
   },
-  sheetWide: { maxWidth: 520, borderRadius: Radius.xl },
+  sheetWide: { maxWidth: 520 },
   content: { padding: Spacing.lg, gap: Spacing.sm },
   image: {
     width: '100%',
     aspectRatio: 4 / 3,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
     marginBottom: Spacing.sm,
   },
   fill: { width: '100%', height: '100%' },
-  name: { color: Colors.ink, fontFamily: Fonts.title, fontSize: Typography.heading },
-  description: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.bodyLarge, lineHeight: 22 },
-  price: { color: Colors.primary, fontFamily: Fonts.bold, fontSize: Typography.subtitle, marginTop: Spacing.xs },
+  name: { fontSize: Typography.heading },
+  description: { fontSize: Typography.bodyLarge, lineHeight: 22 },
+  price: { fontSize: Typography.subtitle, marginTop: Spacing.xs },
   glutenFree: { width: 29, height: 32 },
-  max: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.body },
+  max: { fontSize: Typography.body },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
     padding: Spacing.lg,
     borderTopWidth: 1,
-    borderTopColor: Colors.border,
   },
   add: { flex: 1 },
   close: {
@@ -156,8 +168,6 @@ const styles = StyleSheet.create({
     right: Spacing.md,
     width: CLOSE,
     height: CLOSE,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },

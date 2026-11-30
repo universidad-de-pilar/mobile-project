@@ -1,5 +1,6 @@
 import {
   addLine,
+  cartButtonLabel,
   changeQuantity,
   parseCart,
   removeLine,
@@ -91,6 +92,20 @@ describe('cart rules', () => {
   it('maps to order items', () => {
     const lines = setQuantity(addLine([], product(1)).lines, 'p1', 4);
     expect(toOrderItems(lines)).toEqual([{ product_id: 'p1', quantity: 4 }]);
+  });
+});
+
+describe('cartButtonLabel', () => {
+  it('is just the action when the cart is empty', () => {
+    expect(cartButtonLabel(0, 0)).toBe('Ver carrito');
+  });
+
+  it('uses singular with the total for one product', () => {
+    expect(cartButtonLabel(1, 450050)).toBe('Ver carrito · 1 producto · $4.500,50');
+  });
+
+  it('uses plural for two or more', () => {
+    expect(cartButtonLabel(3, 12000)).toBe('Ver carrito · 3 productos · $120');
   });
 });
 

@@ -1,7 +1,9 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 
+import { useCatalogTokens } from '@/context/CatalogThemeContext';
+
 import { useFocusRing } from './focus-ring';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from './tokens';
+import { Layout, Radius, Spacing, Typography } from './tokens';
 
 type ChipProps = {
   label: string;
@@ -10,16 +12,24 @@ type ChipProps = {
 };
 
 export function Chip({ label, active = false, onPress }: ChipProps) {
-  const { focusProps, ringStyle } = useFocusRing();
+  const { colors, fonts, shapes } = useCatalogTokens();
+  const { focusProps, ringStyle } = useFocusRing(colors.accent);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       onPress={onPress}
       {...focusProps}
-      style={[styles.chip, active && styles.active, ringStyle]}
+      style={[
+        styles.chip,
+        { borderColor: colors.border, backgroundColor: colors.surface, borderRadius: shapes.chip },
+        active && { backgroundColor: colors.ink, borderColor: colors.ink },
+        ringStyle,
+      ]}
     >
-      <Text style={[styles.text, active && styles.activeText]}>{label}</Text>
+      <Text style={[styles.text, { color: colors.ink, fontFamily: fonts.medium }, active && { color: colors.surface }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -30,12 +40,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     borderRadius: Radius.pill,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  active: { backgroundColor: Colors.ink, borderColor: Colors.ink },
-  text: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
-  activeText: { color: Colors.surface },
+  text: { fontSize: Typography.body },
 });

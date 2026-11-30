@@ -2,8 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 
+import { useCatalogTokens } from '@/context/CatalogThemeContext';
+import { shouldAnimateSpinner } from '@/lib/spinner-rules';
+import { useReduceMotion } from '@/lib/use-reduce-motion';
+
 import { Button } from './button';
-import { Colors, Fonts, Radius, Spacing, Typography } from './tokens';
+import { Radius, Spacing, Typography } from './tokens';
 
 type FeedbackStateProps = {
   type: 'loading' | 'empty' | 'error';
@@ -29,9 +33,13 @@ const DEFAULT_CONTENT = {
 };
 
 function Skeleton() {
+  const { colors } = useCatalogTokens();
   const [opacity] = useState(() => new Animated.Value(0.5));
+  // Con "reducir movimiento" (o sin resolver todavía) las filas quedan quietas.
+  const animate = shouldAnimateSpinner(useReduceMotion());
 
   useEffect(() => {
+    if (!animate) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
@@ -40,12 +48,12 @@ function Skeleton() {
     );
     loop.start();
     return () => loop.stop();
-  }, [opacity]);
+  }, [animate, opacity]);
 
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.skeleton}>
       {[0, 1, 2].map((i) => (
-        <Animated.View key={i} style={[styles.skeletonRow, { opacity }]} />
+        <Animated.View key={i} style={[styles.skeletonRow, { opacity, backgroundColor: colors.border }]} />
       ))}
     </View>
   );
@@ -58,6 +66,7 @@ export function FeedbackState({
   actionLabel,
   onAction,
 }: FeedbackStateProps) {
+  const { colors, fonts, shapes } = useCatalogTokens();
   const content = DEFAULT_CONTENT[type];
   const resolvedTitle = title ?? content.title;
   const resolvedMessage = message ?? content.message;
@@ -67,11 +76,11 @@ export function FeedbackState({
       <View
         accessibilityRole="progressbar"
         accessibilityLabel={`${resolvedTitle} ${resolvedMessage}`}
-        style={styles.container}
+        style={[styles.container, { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shapes.feedback }]}
       >
         <Skeleton />
-        <Text style={styles.title}>{resolvedTitle}</Text>
-        <Text style={styles.message}>{resolvedMessage}</Text>
+        <Text style={[styles.title, { color: colors.ink, fontFamily: fonts.bold }]}>{resolvedTitle}</Text>
+        <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{resolvedMessage}</Text>
       </View>
     );
   }
@@ -79,17 +88,20 @@ export function FeedbackState({
   const isError = type === 'error';
 
   return (
-    <View accessibilityRole="summary" style={styles.container}>
-      <View style={[styles.indicator, isError && styles.errorIndicator]}>
+    <View
+      accessibilityRole="summary"
+      style={[styles.container, { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shapes.feedback }]}
+    >
+      <View style={[styles.indicator, { backgroundColor: colors.accentSoft }, isError && { backgroundColor: colors.dangerSoft }]}>
         <Ionicons
           name={isError ? 'alert-circle-outline' : 'file-tray-outline'}
           size={24}
-          color={isError ? Colors.danger : Colors.primary}
+          color={isError ? colors.danger : colors.accent}
         />
       </View>
 
-      <Text style={styles.title}>{resolvedTitle}</Text>
-      <Text style={styles.message}>{resolvedMessage}</Text>
+      <Text style={[styles.title, { color: colors.ink, fontFamily: fonts.bold }]}>{resolvedTitle}</Text>
+      <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{resolvedMessage}</Text>
 
       {actionLabel && onAction ? (
         <Button size="sm" title={actionLabel} onPress={onAction} />
@@ -105,9 +117,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.md,
     padding: Spacing.xxl,
-    backgroundColor: Colors.surface,
     borderWidth: 1,
-    borderColor: Colors.border,
     borderRadius: Radius.lg,
   },
   skeleton: {
@@ -117,27 +127,19 @@ const styles = StyleSheet.create({
   skeletonRow: {
     height: 64,
     borderRadius: Radius.lg,
-    backgroundColor: Colors.border,
   },
   indicator: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: Colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  errorIndicator: {
-    backgroundColor: Colors.dangerSoft,
-  },
   title: {
-    color: Colors.ink,
     fontSize: Typography.regular,
-    fontFamily: Fonts.bold,
     textAlign: 'center',
   },
   message: {
-    color: Colors.muted,
     fontSize: Typography.body,
     lineHeight: 21,
     textAlign: 'center',

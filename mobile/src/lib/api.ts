@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import { getActiveTenant } from '@/lib/active-tenant';
+import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
 
 export type PublicProduct = {
@@ -22,6 +23,8 @@ export type PublicCatalog = {
   tenant: { name: string; slug: string };
   store: { store_id: string; name: string; slug: string };
   categories: CatalogCategory[];
+  /** Tema publicado; null si el comercio nunca publicó uno. */
+  theme: ThemeSpec | null;
 };
 
 export type OrderInput = {
@@ -155,12 +158,31 @@ export async function login(email: string, password: string): Promise<string> {
 
 export const getMe = () => authRequest<Me>('/me');
 
-export async function getPublicCatalog(storeSlug: string): Promise<PublicCatalog> {
-  const catalog = await request<PublicCatalog>(
+/** Las imágenes del tema llegan como path (o URL de Cloudinary); se resuelven igual que las de producto. */
+function resolveThemeImages(images: ThemeImages): ThemeImages {
+  return {
+    logo: resolveImageUrl(images.logo),
+    banner: resolveImageUrl(images.banner),
+    background: resolveImageUrl(images.background),
+  };
+}
+
+/**
+ * `tenantSlug` lo pasa la vista previa del backoffice: ahí la URL es `/admin/...`
+ * y el comercio sale de la sesión, no de la ruta.
+ */
+export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | null): Promise<PublicCatalog> {
+  // `theme` viaja como JSON crudo: se normaliza campo por campo (desconocidos => default).
+  const catalog = await send<PublicCatalog & { theme: unknown }>(
     `/public/stores/${encodeURIComponent(storeSlug)}/catalog`,
+    undefined,
+    false,
+    tenantSlug ?? resolveTenantSlug(),
   );
+  const theme = catalog.theme ? resolveTheme(catalog.theme) : null;
   return {
     ...catalog,
+    theme: theme ? { ...theme, images: resolveThemeImages(theme.images) } : null,
     categories: catalog.categories.map((c) => ({
       ...c,
       products: c.products.map((p) => ({ ...p, image_url: resolveImageUrl(p.image_url) })),

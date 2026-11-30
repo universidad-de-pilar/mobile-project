@@ -5,6 +5,7 @@ import { authRequest, resolveImageUrl } from '@/lib/api';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
+import { resolveTheme, type ThemeDraftValues, type ThemePlace, type ThemeSpec } from '@/lib/theme';
 
 export type Category = { category_id: string; name: string; sort_order: number };
 
@@ -34,6 +35,9 @@ export type PickedImage = {
   uri: string;
   fileName?: string | null;
   mimeType?: string | null;
+  /** Dimensiones en px; las usa el recortador del tema. */
+  width?: number;
+  height?: number;
   file?: File;
 };
 
@@ -144,6 +148,66 @@ export const getStore = (id: string) => authRequest<Store>(`/stores/${id}`);
 
 export const updateStore = (id: string, input: { name?: string; whatsapp_number?: string | null }) =>
   authRequest<Store>(`/stores/${id}`, json('PATCH', input));
+
+// --- Tema del catálogo público (draft/published según el contrato) ---
+
+/** Valores del borrador que se mandan por JSON; las imágenes van por su endpoint. */
+export type ThemeDraftInput = ThemeDraftValues;
+
+export type CatalogThemeState = {
+  /** Siempre resuelto: DEFAULT_THEME si no hay borrador. */
+  draft: ThemeSpec;
+  published: ThemeSpec | null;
+  dirty: boolean;
+};
+
+type RawThemeState = { draft: unknown; published: unknown; dirty: boolean };
+
+/** Imágenes del tema: mismas URLs que las de producto. */
+function withThemeUrls(theme: ThemeSpec): ThemeSpec {
+  return {
+    ...theme,
+    images: {
+      logo: resolveImageUrl(theme.images.logo),
+      banner: resolveImageUrl(theme.images.banner),
+      background: resolveImageUrl(theme.images.background),
+    },
+  };
+}
+
+function mapThemeState(state: RawThemeState): CatalogThemeState {
+  return {
+    draft: withThemeUrls(resolveTheme(state.draft)),
+    published: state.published ? withThemeUrls(resolveTheme(state.published)) : null,
+    dirty: state.dirty,
+  };
+}
+
+export const getCatalogTheme = async () =>
+  mapThemeState(await authRequest<RawThemeState>('/catalog-theme'));
+
+export const updateThemeDraft = async (input: ThemeDraftInput) =>
+  mapThemeState(await authRequest<RawThemeState>('/catalog-theme/draft', json('PUT', input)));
+
+export const uploadThemeImage = async (place: ThemePlace, image: PickedImage) =>
+  mapThemeState(
+    await authRequest<RawThemeState>(`/catalog-theme/draft/images/${place}`, {
+      method: 'PUT',
+      body: await buildImageForm(image),
+    }),
+  );
+
+export const deleteThemeImage = async (place: ThemePlace) =>
+  mapThemeState(await authRequest<RawThemeState>(`/catalog-theme/draft/images/${place}`, { method: 'DELETE' }));
+
+export const publishTheme = async () =>
+  mapThemeState(await authRequest<RawThemeState>('/catalog-theme/publish', { method: 'POST' }));
+
+export const discardThemeDraft = async () =>
+  mapThemeState(await authRequest<RawThemeState>('/catalog-theme/discard', { method: 'POST' }));
+
+export const resetTheme = async () =>
+  mapThemeState(await authRequest<RawThemeState>('/catalog-theme/reset', { method: 'POST' }));
 
 export type Media = {
   media_id: string;

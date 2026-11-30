@@ -1,4 +1,5 @@
 import { clamp } from '@/components/ui/mostrador/clamp';
+import { formatCents } from '@/lib/format-price';
 
 export const MAX_QUANTITY = 50;
 export const MAX_LINES = 50;
@@ -17,6 +18,13 @@ type CatalogProduct = {
   price: string;
   image_url: string | null;
 };
+
+/** Etiqueta del CTA de carrito: vacío, singular o plural con total. */
+export function cartButtonLabel(itemCount: number, totalCents: number): string {
+  if (itemCount === 0) return 'Ver carrito';
+  const plural = itemCount === 1 ? 'producto' : 'productos';
+  return `Ver carrito · ${itemCount} ${plural} · ${formatCents(totalCents)}`;
+}
 
 export function addLine(
   lines: CartLine[],

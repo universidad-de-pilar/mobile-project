@@ -10,7 +10,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { Colors, Fonts, Radius, Spacing } from './tokens';
+import { useCatalogTokens } from '@/context/CatalogThemeContext';
+
+import { Radius, Spacing } from './tokens';
 
 type TextFieldProps = Omit<TextInputProps, 'style'> & {
   label?: string;
@@ -30,10 +32,11 @@ export function TextField({
   onBlur,
   ...inputProps
 }: TextFieldProps) {
+  const { colors, fonts } = useCatalogTokens();
   const [focused, setFocused] = useState(false);
   return (
     <View style={[styles.container, containerStyle]}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {label ? <Text style={[styles.label, { color: colors.muted, fontFamily: fonts.medium }]}>{label}</Text> : null}
 
       <TextInput
         {...inputProps}
@@ -48,18 +51,20 @@ export function TextField({
         }}
         accessibilityLabel={accessibilityLabel ?? label ?? inputProps.placeholder}
         accessibilityState={{ disabled: !editable }}
-        placeholderTextColor={Colors.muted}
+        placeholderTextColor={colors.muted}
         style={[
           styles.input,
-          focused && styles.inputFocused,
-          Boolean(error) && styles.inputError,
-          !editable && styles.inputDisabled,
+          { borderColor: colors.border, backgroundColor: colors.surface, color: colors.ink, fontFamily: fonts.body },
+          focused && { borderColor: colors.accent },
+          Boolean(error) && { borderColor: colors.danger },
+          // Deshabilitado: mismo look actual (fondo bg + opacidad plana).
+          !editable && { backgroundColor: colors.bg, opacity: 0.65 },
           inputStyle,
         ]}
       />
 
       {error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
+        <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, fontFamily: fonts.body }]}>
           {error}
         </Text>
       ) : null}
@@ -70,28 +75,17 @@ export function TextField({
 const styles = StyleSheet.create({
   container: { width: '100%', gap: 6 },
   label: {
-    color: Colors.muted,
-    fontFamily: Fonts.medium,
     fontSize: 13,
   },
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: Colors.border,
     borderRadius: Radius.md,
-    backgroundColor: Colors.surface,
-    color: Colors.ink,
-    fontFamily: Fonts.body,
-    fontSize: 16,
     paddingHorizontal: Spacing.lg,
     paddingVertical: 14,
+    fontSize: 16,
   },
-  inputFocused: { borderColor: Colors.primary },
-  inputError: { borderColor: Colors.danger },
-  inputDisabled: { backgroundColor: Colors.bg, opacity: 0.65 },
   error: {
-    color: Colors.danger,
-    fontFamily: Fonts.body,
     fontSize: 12,
   },
 });
