@@ -107,6 +107,35 @@ export function listOrders(storeId: string, { status, from, to, page }: OrderQue
   return authRequest<{ data: OrderSummary[]; meta: { page: number; limit: number; total: number } }>(`/orders?${params}`);
 }
 
+export type CreateOrderInput = {
+  items: { product_id: string; quantity: number }[];
+  customer_name?: string;
+  note?: string;
+};
+
+export type CreatedOrder = {
+  order_id: string;
+  order_number: number;
+  status: OrderStatus;
+  store: { name: string; slug: string };
+  customer_name: string | null;
+  note: string | null;
+  /** Total calculado por el servidor. */
+  total: string;
+  created_at: string;
+  items: {
+    line_number: number;
+    product_id: string;
+    product_name: string;
+    unit_price: string;
+    quantity: number;
+    line_total: string;
+  }[];
+};
+
+export const createOrder = (storeId: string, input: CreateOrderInput) =>
+  authRequest<CreatedOrder>('/orders', json('POST', { store_id: storeId, ...input }));
+
 export const getOrder = (id: string) => authRequest<Order>(`/orders/${id}`);
 
 export const updateOrderStatus = (id: string, status: OrderStatus) =>
@@ -128,7 +157,7 @@ export type SalesMetrics = {
   previous: SalesMetricsSummary;
   by_day: { day: string; orders: number; revenue: string }[];
   by_hour: { hour: number; orders: number; revenue: string }[];
-  by_origin: { origin: 'qr' | 'no_qr'; orders: number; revenue: string }[];
+  by_origin: { origin: 'qr' | 'no_qr' | 'backoffice'; orders: number; revenue: string }[];
   top_products: { product_name: string; quantity: number; revenue: string }[];
 };
 

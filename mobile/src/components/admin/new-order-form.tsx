@@ -1,0 +1,233 @@
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+
+import { AdminState } from '@/components/admin/admin-state';
+import { NewOrderCatalog } from '@/components/admin/new-order-catalog';
+import { NewOrderSheet } from '@/components/admin/new-order-sheet';
+import { NewOrderSummary } from '@/components/admin/new-order-summary';
+import { Button } from '@/components/ui/mostrador/button';
+import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
+import { TopBar } from '@/components/ui/mostrador/top-bar';
+import { Colors, Fonts, Layout, Typography, Spacing } from '@/components/ui/mostrador/tokens';
+import { useWide } from '@/components/ui/mostrador/use-wide';
+import { useSession } from '@/context/SessionContext';
+import {
+  createOrder,
+  listCategories,
+  listProducts,
+  type Category,
+  type CreatedOrder,
+  type Product,
+} from '@/lib/admin-api';
+import { buildOrderableCatalog, createOrderErrorMessage, orderBarLabel } from '@/lib/admin-order-rules';
+import { quantityByProduct, toOrderItems, totalCents } from '@/lib/cart-rules';
+import { formatPrice } from '@/lib/format-price';
+import { initialNewOrder, newOrderReducer } from '@/lib/new-order-reducer';
+import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
+
+type Loaded = { key: string; data?: { categories: Category[]; products: Product[] } };
+
+const PANEL_WIDTH = 340;
+// Entre 900 y 1000 px de ventana el área útil es chica (menú lateral): panel más angosto.
+const PANEL_NARROW = 300;
+
+/** Alta de una orden desde el backoffice: catálogo virtualizado, resumen de la orden y pantalla con el número de pedido. */
+export function NewOrderForm() {
+  const router = useRouter();
+  const wide = useWide();
+  const { width: windowWidth } = useWindowDimensions();
+  const { store } = useSession();
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [{ lines, error }, dispatch] = useReducer(newOrderReducer, initialNewOrder);
+  const [customerName, setCustomerName] = useState('');
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [created, setCreated] = useState<CreatedOrder | null>(null);
+  const lock = useRef(createSubmitLock()).current;
+  const key = `${store?.store_id}:${attempt}`;
+
+  useEffect(() => {
+    if (!store) return;
+    let active = true;
+    Promise.all([listCategories(store.store_id), listProducts(store.store_id)])
+      .then(([categories, products]) => active && setLoaded({ key, data: { categories, products } }))
+      .catch(() => active && setLoaded({ key }));
+    return () => {
+      active = false;
+    };
+  }, [store, key]);
+
+  const goToOrders = () => router.replace(adminHref('/ordenes'));
+  const ready = loaded?.key === key;
+  const data = ready ? loaded.data : undefined;
+  const catalog = useMemo(() => (data ? buildOrderableCatalog(data.products, data.categories) : []), [data]);
+  const quantities = useMemo(() => quantityByProduct(lines), [lines]);
+  const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
+
+  const setQuantity = useCallback(
+    (product: Product, quantity: number) => dispatch({ type: 'setQuantity', product, quantity }),
+    [],
+  );
+  const changeQuantity = useCallback(
+    (productId: string, quantity: number) => dispatch({ type: 'changeQuantity', productId, quantity }),
+    [],
+  );
+  const remove = useCallback((productId: string) => dispatch({ type: 'remove', productId }), []);
+
+  // Tras un 409 se relee el catálogo y se quitan de la orden los productos que ya no se pueden pedir.
+  async function dropUnavailable() {
+    if (!store) return;
+    try {
+      const [categories, products] = await Promise.all([listCategories(store.store_id), listProducts(store.store_id)]);
+      setLoaded({ key, data: { categories, products } });
+      dispatch({ type: 'keepOrderable', products });
+    } catch {
+      // Sin red no se puede depurar el carrito: el mensaje de error ya quedó a la vista.
+    }
+  }
+
+  async function confirm() {
+    if (!store || lines.length === 0) return;
+    if (!lock.acquire()) return;
+    setSending(true);
+    dispatch({ type: 'setError', error: null });
+    try {
+      const name = customerName.trim();
+      const text = note.trim();
+      setCreated(
+        await createOrder(store.store_id, {
+          items: toOrderItems(lines),
+          ...(name ? { customer_name: name } : {}),
+          ...(text ? { note: text } : {}),
+        }),
+      );
+    } catch (e) {
+      dispatch({ type: 'setError', error: createOrderErrorMessage(e) });
+      if ((e as { code?: string }).code === 'PRODUCTS_UNAVAILABLE') await dropUnavailable();
+    } finally {
+      lock.release();
+      setSending(false);
+    }
+  }
+
+  function reset() {
+    setCreated(null);
+    setSheetOpen(false);
+    dispatch({ type: 'reset' });
+    setCustomerName('');
+    setNote('');
+  }
+
+  if (created) {
+    return (
+      <View style={styles.screen}>
+        <TopBar title="Nueva orden" store={store?.name} />
+        <ScrollView contentContainerStyle={styles.successContent}>
+          <View style={styles.success}>
+            <Text style={styles.successLabel}>Orden creada</Text>
+            <Text accessibilityRole="header" style={styles.orderNumber}>{`Pedido #${created.order_number}`}</Text>
+            <Text style={styles.successTotal}>{`Total ${formatPrice(created.total)}`}</Text>
+            <Text style={styles.successHint}>Avisale el número de pedido al cliente.</Text>
+            <View style={styles.successActions}>
+              <Button title="Ver órdenes" variant="secondary" size="compact" onPress={goToOrders} />
+              <Button title="Nueva orden" size="compact" onPress={reset} />
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  const summaryProps = {
+    lines,
+    customerName,
+    note,
+    sending,
+    error,
+    onCustomerName: setCustomerName,
+    onNote: setNote,
+    onChangeQuantity: changeQuantity,
+    onRemove: remove,
+    onConfirm: () => void confirm(),
+  };
+
+  let body;
+  if (!ready) {
+    body = (
+      <View style={styles.state}>
+        <AdminState type="loading" title="Cargando catálogo..." message="Un momento." />
+      </View>
+    );
+  } else if (!data) {
+    body = (
+      <View style={styles.state}>
+        <AdminState
+          type="error"
+          title="No pudimos cargar el catálogo"
+          message="Revisá la conexión e intentá nuevamente."
+          actionLabel="Reintentar"
+          onAction={() => setAttempt((a) => a + 1)}
+        />
+      </View>
+    );
+  } else {
+    const list = (
+      <NewOrderCatalog
+        catalog={catalog}
+        categories={data.categories}
+        quantities={quantities}
+        disabled={sending}
+        onChange={setQuantity}
+      />
+    );
+    body = wide ? (
+      <View style={styles.wide}>
+        <View style={styles.left}>{list}</View>
+        <View style={[styles.panel, { width: windowWidth < 1000 ? PANEL_NARROW : PANEL_WIDTH }]}>
+          <NewOrderSummary {...summaryProps} />
+        </View>
+      </View>
+    ) : (
+      <>
+        {list}
+        <StickyFooter safeArea={false}>
+          {error && !sheetOpen ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+          <Button
+            title={orderBarLabel(itemCount, totalCents(lines))}
+            disabled={lines.length === 0}
+            onPress={() => setSheetOpen(true)}
+            fullWidth
+          />
+        </StickyFooter>
+        <NewOrderSheet {...summaryProps} visible={sheetOpen} onClose={() => setSheetOpen(false)} />
+      </>
+    );
+  }
+
+  return (
+    <View style={styles.screen}>
+      <TopBar title="Nueva orden" store={store?.name} onBack={goToOrders} />
+      {body}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: Colors.bg },
+  state: { padding: Layout.screenPadding },
+  wide: { flex: 1, minHeight: 0, flexDirection: 'row' },
+  left: { flex: 1, minWidth: 0, minHeight: 0 },
+  panel: { minHeight: 0, borderLeftWidth: 1, borderLeftColor: Colors.border, backgroundColor: Colors.surface },
+  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.caption },
+  successContent: { flexGrow: 1, padding: Layout.screenPadding, justifyContent: 'center' },
+  success: { alignItems: 'center', gap: Spacing.md, padding: Spacing.xl },
+  successLabel: { color: Colors.success, fontFamily: Fonts.bold, fontSize: Typography.regular },
+  orderNumber: { color: Colors.ink, fontFamily: Fonts.title, fontSize: Typography.display, textAlign: 'center' },
+  successTotal: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.subtitle },
+  successHint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.body, textAlign: 'center' },
+  successActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.sm, marginTop: Spacing.lg },
+});

@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api';
+import { formatCents } from '@/lib/format-price';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 
 /** Local calendar day as the ISO instants the API expects (`from` inclusive, `to` exclusive). */
@@ -36,6 +37,86 @@ export function orderTime(createdAt: string, now: Date): string {
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
   return sameDay ? time : `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${time}`;
+}
+
+const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+type Orderable = { name: string; is_available: boolean };
+
+/** Producto pedible con su nombre ya normalizado (se calcula una vez por carga del catálogo). */
+export type OrderableEntry<T> = { product: T; folded: string };
+export type OrderableCatalog<T> = OrderableEntry<T>[];
+
+const orderableEntries = <T extends Orderable>(products: T[]): OrderableCatalog<T> =>
+  products.filter((p) => p.is_available).map((product) => ({ product, folded: fold(product.name) }));
+
+const matches = <T>(entries: OrderableCatalog<T>, query: string): T[] => {
+  const q = fold(query.trim());
+  return entries.filter((e) => !q || e.folded.includes(q)).map((e) => e.product);
+};
+
+/** Productos que se pueden pedir: solo disponibles, filtrados por nombre sin importar mayúsculas ni tildes. */
+export function filterOrderableProducts<T extends Orderable>(products: T[], query: string): T[] {
+  return matches(orderableEntries(products), query);
+}
+
+/**
+ * Índice del catálogo pedible: solo disponibles, nombre normalizado y orden estable por categoría
+ * (GET /products no viene agrupado). Las categorías desconocidas van al final.
+ */
+export function buildOrderableCatalog<T extends Orderable & { category_id: string }>(
+  products: T[],
+  categories: { category_id: string; sort_order: number }[],
+): OrderableCatalog<T> {
+  const order = new Map(categories.map((c) => [c.category_id, c.sort_order]));
+  const rank = (p: T) => order.get(p.category_id) ?? Number.POSITIVE_INFINITY;
+  return orderableEntries(products)
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => {
+      const ra = rank(a.entry.product);
+      const rb = rank(b.entry.product);
+      if (ra === rb) return a.index - b.index;
+      return ra < rb ? -1 : 1;
+    })
+    .map(({ entry }) => entry);
+}
+
+/** Productos del índice que coinciden con el texto y, si hay, con la categoría. */
+export function searchOrderable<T extends { category_id: string }>(
+  catalog: OrderableCatalog<T>,
+  query: string,
+  categoryId: string | null,
+): T[] {
+  const inCategory = categoryId ? catalog.filter((e) => e.product.category_id === categoryId) : catalog;
+  return matches(inCategory, query);
+}
+
+/** Deja en la orden solo las líneas cuyo producto sigue disponible, conservando el orden. */
+export function keepOrderable<L extends { productId: string }>(
+  lines: L[],
+  products: { product_id: string; is_available: boolean }[],
+): L[] {
+  const orderable = new Set(products.filter((p) => p.is_available).map((p) => p.product_id));
+  return lines.filter((l) => orderable.has(l.productId));
+}
+
+/** Etiqueta del botón del pie en teléfono: abre el resumen de la orden. */
+export function orderBarLabel(count: number, totalCents: number): string {
+  return count === 0 ? 'Ver orden' : `Ver orden (${count}) · ${formatCents(totalCents)}`;
+}
+
+export function createOrderErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'PRODUCTS_UNAVAILABLE') {
+      return error.unavailableNames.length
+        ? `Ya no están disponibles: ${error.unavailableNames.join(', ')}. Los quitamos de la orden.`
+        : 'Algunos productos ya no están disponibles. Los quitamos de la orden.';
+    }
+    if (error.code === 'STORE_NOT_FOUND') return 'No encontramos el local. Volvé a iniciar sesión.';
+    if (error.status === 403) return 'No tenés permiso para crear órdenes.';
+    if (error.status === 0) return 'No se pudo conectar con el servidor.';
+  }
+  return 'No se pudo crear la orden.';
 }
 
 export function orderErrorMessage(error: unknown): string {

@@ -2,7 +2,9 @@ import {
   addLine,
   cartButtonLabel,
   changeQuantity,
+  lineTotalCents,
   parseCart,
+  quantityByProduct,
   removeLine,
   setQuantity,
   toOrderItems,
@@ -92,6 +94,17 @@ describe('cart rules', () => {
   it('maps to order items', () => {
     const lines = setQuantity(addLine([], product(1)).lines, 'p1', 4);
     expect(toOrderItems(lines)).toEqual([{ product_id: 'p1', quantity: 4 }]);
+  });
+});
+
+describe('quantityByProduct and lineTotalCents', () => {
+  const lines = addLine(addLine([], product(1), 3).lines, product(2)).lines;
+  it('maps each product id to its quantity', () => {
+    expect(quantityByProduct(lines)).toEqual(new Map([['p1', 3], ['p2', 1]]));
+    expect(quantityByProduct([]).size).toBe(0);
+  });
+  it('multiplies price by quantity in cents', () => {
+    expect(lineTotalCents(lines[0])).toBe(3030);
   });
 });
 

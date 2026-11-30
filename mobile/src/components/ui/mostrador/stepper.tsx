@@ -13,6 +13,8 @@ type StepperProps = {
   onChange: (value: number) => void;
   /** Accessibility label of the minus button when it removes the item (value at 1). */
   removeLabel?: string;
+  /** Nombre del ítem: los botones dicen "Agregar uno de {itemLabel}" / "Quitar uno de {itemLabel}". */
+  itemLabel?: string;
   /** `neutral`: versión compacta y sin color de marca, para el backoffice. */
   tone?: 'brand' | 'neutral';
 };
@@ -20,7 +22,7 @@ type StepperProps = {
 const CIRCLE = 40;
 const SQUARE = 32;
 
-export function Stepper({ value, min = 0, max = 99, onChange, removeLabel, tone = 'brand' }: StepperProps) {
+export function Stepper({ value, min = 0, max = 99, onChange, removeLabel, itemLabel, tone = 'brand' }: StepperProps) {
   const { colors, fonts, shapes } = useCatalogTokens();
   const neutral = tone === 'neutral';
   return (
@@ -32,7 +34,7 @@ export function Stepper({ value, min = 0, max = 99, onChange, removeLabel, tone 
       ]}
     >
       <StepButton
-        label={value <= 1 && removeLabel ? removeLabel : 'Quitar uno'}
+        label={value <= 1 && removeLabel ? removeLabel : itemLabel ? `Quitar uno de ${itemLabel}` : 'Quitar uno'}
         icon="remove"
         neutral={neutral}
         disabled={value <= min}
@@ -47,7 +49,7 @@ export function Stepper({ value, min = 0, max = 99, onChange, removeLabel, tone 
         {value}
       </Text>
       <StepButton
-        label="Agregar uno"
+        label={itemLabel ? `Agregar uno de ${itemLabel}` : 'Agregar uno'}
         icon="add"
         primary={!neutral}
         neutral={neutral}

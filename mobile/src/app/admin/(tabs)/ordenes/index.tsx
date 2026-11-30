@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -15,6 +15,7 @@ import { useSession } from '@/context/SessionContext';
 import { getOrder, listOrders, updateOrderStatus, type Order, type OrderQuery, type OrderSummary } from '@/lib/admin-api';
 import { orderErrorMessage, todayRange } from '@/lib/admin-order-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { adminHref } from '@/lib/tenant';
 
 type Filter = 'hoy' | 'generadas' | 'todas';
 const FILTERS: { key: Filter; label: string }[] = [
@@ -31,6 +32,7 @@ function queryFor(filter: Filter, page: number): OrderQuery {
 }
 
 export default function OrdersTab() {
+  const router = useRouter();
   const { store, me } = useSession();
   const wide = useWide();
   const [focused, setFocused] = useState(false);
@@ -146,6 +148,7 @@ export default function OrdersTab() {
   }
 
   const canUpdate = Boolean(me?.permissions.includes('orders:update'));
+  const canCreate = Boolean(me?.permissions.includes('orders:create'));
 
   let body;
   if (!loaded) {
@@ -202,7 +205,11 @@ export default function OrdersTab() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />}
       >
-        {orders ? <PageHeader summary={`${loaded?.total ?? 0} ${loaded?.total === 1 ? 'orden' : 'órdenes'}`} /> : null}
+        {orders || canCreate ? (
+          <PageHeader summary={orders ? `${loaded?.total ?? 0} ${loaded?.total === 1 ? 'orden' : 'órdenes'}` : undefined}>
+            {canCreate ? <Button title="Nueva orden" size="compact" onPress={() => router.push(adminHref('/ordenes/nueva'))} /> : null}
+          </PageHeader>
+        ) : null}
         <UnderlineTabs
           items={FILTERS}
           activeKey={filter}

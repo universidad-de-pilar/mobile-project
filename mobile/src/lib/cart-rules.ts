@@ -65,6 +65,13 @@ export function totalCents(lines: CartLine[]): number {
   return lines.reduce((sum, l) => sum + l.priceCents * l.quantity, 0);
 }
 
+export const lineTotalCents = (line: CartLine): number => line.priceCents * line.quantity;
+
+/** Cantidad por producto, para consultar en O(1) desde cada fila del listado. */
+export function quantityByProduct(lines: CartLine[]): Map<string, number> {
+  return new Map(lines.map((l) => [l.productId, l.quantity]));
+}
+
 export function toOrderItems(lines: CartLine[]) {
   return lines.map((l) => ({ product_id: l.productId, quantity: l.quantity }));
 }

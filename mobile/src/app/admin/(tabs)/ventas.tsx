@@ -33,6 +33,7 @@ const PERIODS: { key: MetricsPeriod; label: string }[] = [
   { key: '30d', label: '30 días' },
 ];
 
+const ORIGIN_LABELS: Record<string, string> = { qr: 'QR', no_qr: 'Sin QR', backoffice: 'Backoffice' };
 const ORIGIN_COLUMNS = { origin: { flex: 2 }, orders: { width: 72 }, revenue: { width: 104 } } as const;
 const PRODUCT_COLUMNS = { name: { flex: 2 }, quantity: { width: 72 }, revenue: { width: 104 } } as const;
 
@@ -198,7 +199,7 @@ function MetricsBody({ metrics, period }: { metrics: SalesMetrics; period: Metri
         </TableHeader>
         {metrics.by_origin.map((row) => (
           <View key={row.origin} style={styles.row}>
-            <Text style={[styles.cell, ORIGIN_COLUMNS.origin]}>{row.origin === 'qr' ? 'QR' : 'Sin QR'}</Text>
+            <Text style={[styles.cell, ORIGIN_COLUMNS.origin]}>{ORIGIN_LABELS[row.origin] ?? 'Sin QR'}</Text>
             <Text style={[styles.number, ORIGIN_COLUMNS.orders]}>{row.orders}</Text>
             <Text style={[styles.number, ORIGIN_COLUMNS.revenue]}>{formatPrice(row.revenue)}</Text>
           </View>
