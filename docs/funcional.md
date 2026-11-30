@@ -1141,6 +1141,61 @@ Escenario: Tema sin publicar
   Entonces ve el tema actual por defecto
 ```
 
+### HU-32 Crear órdenes desde el backoffice
+
+Como empleado quiero cargar una orden por un cliente que no tiene dispositivo digital para que no quede excluido del pedido.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`; ver la regla de control en `docs/planificacion.md`, línea 263). El detalle de las decisiones está en `docs/pendientes/ordenes-desde-backoffice.md`.
+
+Release: R2
+
+```gherkin
+Escenario: Empleado crea una orden en su local
+  Dado un empleado con el permiso orders:create y el local asignado
+  Cuando carga productos disponibles con sus cantidades, y opcionalmente nombre y nota del cliente
+  Entonces la API responde 201 con el número consecutivo del comercio y el estado generada
+  Y el total se calcula en el servidor con los precios de la base
+  Y la orden registra al usuario que la cargó en created_by
+  Y aparece en el listado de órdenes del local
+
+Escenario: Local no asignado al empleado
+  Dado un empleado con orders:create que no tiene asignado el local
+  Cuando intenta crear una orden en ese local
+  Entonces la API responde 404 STORE_NOT_FOUND y no se registra nada
+
+Escenario: Local inexistente, inactivo o de otro comercio
+  Dado un store_id que no existe, está inactivo o es de otro comercio
+  Cuando se intenta crear la orden
+  Entonces la API responde 404 STORE_NOT_FOUND
+
+Escenario: Usuario sin permiso
+  Dado un usuario sin orders:create
+  Cuando intenta crear una orden
+  Entonces la API responde 403 y no se registra nada
+
+Escenario: Producto no disponible
+  Dado un producto no disponible o que no es del local
+  Cuando se confirma la orden
+  Entonces la API responde 409 PRODUCTS_UNAVAILABLE con el detalle
+  Y no se consume un número de orden ni se guarda nada
+
+Escenario: Mismas validaciones del autopedido
+  Dado una orden con cantidades fuera de 1 a 50, productos repetidos, más de 50 líneas o sin store_id
+  Cuando se envía
+  Entonces la API responde 400 y no se registra nada
+
+Escenario: Sin enlace de WhatsApp ni verificación de ubicación
+  Dado una orden cargada desde el backoffice
+  Cuando se crea
+  Entonces la respuesta no incluye whatsapp_parts
+  Y no se verifica la ubicación del cliente (HU-25), porque quien carga la orden ya está en el local
+
+Escenario: Origen backoffice en las métricas
+  Dado una orden con created_by
+  Cuando se consultan las métricas de ventas
+  Entonces se cuenta en el origen backoffice, aunque la orden no tenga pantalla de origen
+```
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root) y HU-31 (personalización del catálogo público) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público) y HU-32 (crear órdenes desde el backoffice) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.

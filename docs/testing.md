@@ -147,7 +147,7 @@ En un equipo chico una persona puede cumplir varios roles, salvo que quien revis
 
 ## Casos de prueba
 
-Se definieron **267 casos**: cada escenario Gherkin de `docs/funcional.md` tiene su caso (en el mismo orden dentro de cada historia), más casos de reglas de negocio, casos para los RNF y, desde la revisión de cobertura, los casos que completan el mínimo de tres por requerimiento (feliz, negativa y estrés). Los casos TC-129 en adelante se agregaron sin renumerar los anteriores. TC-228 a TC-237 cubren RF-037 (pedido solo dentro del local, GPS). TC-245 a TC-251 cubren las métricas de ventas (HU-26), que todavía no tienen RF asignado. TC-252 a TC-263 cubren la personalización del catálogo público (HU-31), también sin RF; TC-260 a TC-267 cubren su ampliación (paletas, fuentes, grilla, formas, encabezado y título, más la primera pintura neutra, las columnas de la grilla, la carga diferida de fuentes y la normalización del título).
+Se definieron **275 casos**: cada escenario Gherkin de `docs/funcional.md` tiene su caso (en el mismo orden dentro de cada historia), más casos de reglas de negocio, casos para los RNF y, desde la revisión de cobertura, los casos que completan el mínimo de tres por requerimiento (feliz, negativa y estrés). Los casos TC-129 en adelante se agregaron sin renumerar los anteriores. TC-228 a TC-237 cubren RF-037 (pedido solo dentro del local, GPS). TC-245 a TC-251 cubren las métricas de ventas (HU-26), que todavía no tienen RF asignado. TC-252 a TC-263 cubren la personalización del catálogo público (HU-31), también sin RF; TC-260 a TC-267 cubren su ampliación (paletas, fuentes, grilla, formas, encabezado y título, más la primera pintura neutra, las columnas de la grilla, la carga diferida de fuentes y la normalización del título). TC-268 a TC-275 cubren la creación de órdenes desde el backoffice (HU-32), también sin RF.
 
 Convenciones: los pasos se numeran; "Automatizado" indica herramienta; "No (manual)" se usa cuando se necesita hardware real o juicio humano. Los datos de la semilla están en la sección Plan de pruebas. Los casos de tipo Límite prueban el valor exacto y el siguiente fuera del límite.
 
@@ -438,32 +438,40 @@ Los casos de estrés usan, salvo que se indique "meta propuesta", las metas de `
 | TC-265 | HU-31 | Sin RF | Columnas de la grilla según el ancho | Tarjeta `grid` | celular, vista previa del backoffice y web ancho | 1. Calcular las columnas con `catalogColumns` | 2 columnas en celular y en la vista previa; 4 en web ancho; las otras variantes no cambian. Jest: `catalog-rules.test.ts` | Funcional feliz | Media | Sí (Jest) |
 | TC-266 | HU-31 | Sin RF, RNF-002 | Carga diferida de fuentes con tope de tiempo | Comercio con fuente `serif` o `rounded`; red lenta o sin red | descarga de Lora o Nunito que tarda más de 3,5 s o falla | 1. Abrir el catálogo con la fuente elegida<br>2. Cortar la red | La fuente se descarga solo si el comercio la eligió; pasado el tope de 3,5 s o ante un error el catálogo se muestra con `classic`; el tema por defecto no descarga fuentes nuevas. Jest: `font-load.test.ts` | Negativa | Media | Sí (Jest) |
 | TC-267 | HU-31 | Sin RF | Normalización del título: control, invisibles y espacios | Ninguna | `"a \u0001 b"`; `"Hol​a﻿"`; solo `U+200B` a `U+200D` y `U+FEFF`; `" ​ \u0001 "` | `normalizeTitle` en backend y en mobile | `"a b"` (se quitan los controles antes de colapsar, sin espacios dobles); `"Hola"`; los títulos solo de invisibles o controles devuelven `¿Qué vas a pedir?`. Jest: `theme.spec.ts` (backend) y `theme.test.ts` (mobile), mismos casos | Límite | Media | Sí (Jest) |
+| TC-268 | HU-32 | Sin RF | Empleado crea una orden en su local asignado | Empleado con `orders:create` y el local asignado; productos disponibles de precio 1500,00 y 8500,00 | `store_id` del local, 2 × agua y 1 × sándwich, nombre "Ana", nota "Sin hielo" | 1. `POST /orders`<br>2. `GET /orders?store_id=...` | 201 con el siguiente `order_number` del comercio, estado `generada` y total 11500.00 calculado en el servidor; `orders.created_by` = id del empleado y `source_screen_id` nulo; la orden aparece en el listado. Jest: `create-backoffice-order.use-case.spec.ts`; la persistencia real queda para supertest con base | Funcional feliz | Alta | Parcial (Jest con repositorio simulado) |
+| TC-269 | HU-32 | Sin RF, RNF-012 | Local inexistente, inactivo, de otro comercio o no asignado | Empleado con `orders:create` sin el local asignado; local de otro tenant; local inactivo | `store_id` de cada caso | 1. `POST /orders` con cada `store_id` | 404 `STORE_NOT_FOUND` uniforme en todos; no se abre la transacción ni se consume un número de orden. Jest: `create-backoffice-order.use-case.spec.ts` | Seguridad | Alta | Sí (Jest) |
+| TC-270 | HU-32 | Sin RF, RNF-012 | Usuario sin permiso o sin sesión | Usuario sin `orders:create`; sin token | cuerpo válido | 1. `POST /orders` sin token<br>2. `POST /orders` con un usuario sin el permiso | 401 sin token; 403 sin permiso; no se registra nada. La ruta exige exactamente `orders:create`. Jest: `route-permissions.spec.ts` y `PermissionsGuard` | Seguridad | Alta | Sí (Jest) |
+| TC-271 | HU-32 | Sin RF, RNF-001 | Producto no disponible o que no es del local | Un producto con `is_available = false` y otro id inexistente en el local | `items` con ambos productos | 1. `POST /orders` | 409 `PRODUCTS_UNAVAILABLE` con `details` (`unavailable` con nombre, `not_found` sin nombre); no se consume `last_order_number` ni se guarda nada. Jest: `create-backoffice-order.use-case.spec.ts` | Negativa | Alta | Sí (Jest) |
+| TC-272 | HU-32 | Sin RF | Validación del cuerpo | Empleado con `orders:create` | sin `store_id`; `store_id` no UUID; `items` vacío; cantidad 51; mismo producto repetido; 51 líneas (50 es válido); `source_screen_id` y `total` enviados | 1. `POST /orders` con cada cuerpo | 400 en los seis primeros casos; `source_screen_id` y `total` se descartan y la orden queda con origen nulo y total del servidor. Jest: `create-order.dto.spec.ts` | Negativa | Media | Sí (Jest) |
+| TC-273 | HU-32 | Sin RF | Origen `backoffice` en las métricas | Una orden con `created_by`, otra con `source_screen_id` y otra sin ninguno; sesión con `metrics:read` | período con las tres ventas | 1. `GET /metrics/orders` | `by_origin` agrupa `backoffice`, `qr` y `no_qr`; una orden con `created_by` y `source_screen_id` cuenta como `backoffice` (prioridad de `created_by`). Jest: `postgre-metrics.repository.spec.ts` verifica el `CASE` de la consulta; los totales con datos reales quedan para verificación contra la base | Funcional feliz | Media | Parcial (Jest, SQL) |
+| TC-274 | HU-32 | Sin RF, RNF-001 | El autopedido público no cambia | Local con número de WhatsApp | cuerpo del autopedido con `source_screen_id` | 1. `POST /public/stores/:storeSlug/orders` | Misma respuesta 201 de siempre, con `whatsapp_parts`; `created_by` queda nulo (el `INSERT` lo recibe como `NULL`). Jest: `create-order.use-case.spec.ts` sin modificaciones y `postgre-order.repository.spec.ts` (parámetro `created_by` nulo) | Funcional feliz | Alta | Sí (Jest) |
+| TC-275 | HU-32 | Sin RF | Script 010 idempotente | Base con los scripts 001 a 009 aplicados | `database/scripts/010_orders_created_by.sql` | 1. `npm run db:apply`<br>2. Repetir la ejecución del script<br>3. Verificar permiso, otorgamientos y columna | La segunda corrida no cambia nada; `orders:create` existe una sola vez y está otorgado a `root`, `owner` y `employee`; `orders.created_by` es UUID nulo con FK a `users`. No ejecutado todavía: requiere base | Funcional feliz | Media | No (manual) |
 
 ### Resumen
 
 | Tipo | Casos |
 | --- | --- |
-| Funcional feliz | 81 |
-| Negativa | 76 |
+| Funcional feliz | 85 |
+| Negativa | 78 |
 | Estrés | 56 |
 | Límite | 28 |
-| Seguridad | 17 |
+| Seguridad | 19 |
 | Performance | 4 |
 | UI | 5 |
-| **Total** | **267** |
+| **Total** | **275** |
 
 Casos por release (según el requerimiento al que pertenece cada caso; un caso que cubre requerimientos de ambos releases cuenta como R1):
 
 | Release | Casos | Funcional feliz | Negativa | Estrés | Límite | Seguridad | Performance | UI |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | 172 | 51 | 49 | 38 | 19 | 11 | 1 | 3 |
-| R2 | 95 | 30 | 27 | 18 | 9 | 6 | 3 | 2 |
-| **Total** | **267** | **81** | **76** | **56** | **28** | **17** | **4** | **5** |
+| R2 | 103 | 34 | 29 | 18 | 9 | 8 | 3 | 2 |
+| **Total** | **275** | **85** | **78** | **56** | **28** | **19** | **4** | **5** |
 
-- Prioridad: Alta 151, Media 108, Baja 8 (incluye TC-260 a TC-267 de HU-31).
-- Automatizados (total o parcialmente): 250 de 267; manuales: 17.
+- Prioridad: Alta 156, Media 111, Baja 8 (incluye TC-260 a TC-267 de HU-31 y TC-268 a TC-275 de HU-32).
+- Automatizados (total o parcialmente): 257 de 275; manuales: 18.
 - Casos por historia: hasta 12 (ver la RTM para el detalle).
-- Cada uno de los 35 RF (RF-001 a RF-035) y los 18 RNF tiene al menos un caso Funcional feliz, uno Negativa y uno Estrés (53 requerimientos, 159 combinaciones mínimas). Ver "Cobertura mínima de tres casos por requerimiento" en la RTM. Los 7 casos de HU-26 y los 16 de HU-31 quedan fuera de ese conteo porque esas historias todavía no tienen RF.
+- Cada uno de los 35 RF (RF-001 a RF-035) y los 18 RNF tiene al menos un caso Funcional feliz, uno Negativa y uno Estrés (53 requerimientos, 159 combinaciones mínimas). Ver "Cobertura mínima de tres casos por requerimiento" en la RTM. Los 7 casos de HU-26, los 16 de HU-31 y los 8 de HU-32 quedan fuera de ese conteo porque esas historias todavía no tienen RF.
 
 
 ## Matriz de trazabilidad de requisitos (RTM)
@@ -515,6 +523,7 @@ La columna Release (R1 o R2) coincide con la del xlsx de requerimientos. Nota: R
 | HU-25 / RF-037 | Pedido solo dentro del local (GPS) | R2 | Pedido dentro del radio; fuera del radio; permiso denegado; precisión insuficiente; local sin ubicación; coordenadas manipuladas (HU-25) | TC-228, TC-229, TC-230, TC-231, TC-232, TC-233, TC-234, TC-235, TC-236, TC-237 | Funcional feliz, Negativa, Estrés, Límite, Seguridad | TC-228, TC-233, TC-237 | TC-229, TC-230 | TC-236 | Pendiente | — | — |
 | HU-26 (sin RF) | Métricas de ventas | R2 | Totales y comparación; período vacío; zona y rango inválidos; local ajeno o no asignado; permiso individual (HU-26) | TC-245, TC-246, TC-247, TC-248, TC-249, TC-250, TC-251 | Funcional feliz, Negativa, Estrés, Seguridad | TC-245, TC-250 | TC-246, TC-247 | TC-251 | Parcial: casos de uso, SQL y reglas de UI cubiertos con Jest; supertest con base y verificación contra Neon pendientes | — | — |
 | HU-31 (sin RF) | Personalización del catálogo público | R2 | Tema por defecto; borrador y publicado; variantes cerradas; imágenes por lugar; permiso `catalog_theme:update` (HU-31) | TC-252, TC-253, TC-254, TC-255, TC-256, TC-257, TC-258, TC-259, TC-260, TC-261, TC-262, TC-263, TC-264, TC-265, TC-266, TC-267 | Funcional feliz, Negativa, Límite, Seguridad | TC-252, TC-253, TC-254, TC-259, TC-260, TC-263, TC-264, TC-265 | TC-255, TC-256, TC-261, TC-266 | — | Parcial: casos de uso, controlador con supertest, contrato de tema y `sharp` real cubiertos con Jest; la vista previa y el recorrido visual de la app quedan para Playwright/manual | — | — |
+| HU-32 (sin RF) | Crear órdenes desde el backoffice | R2 | Alta en local asignado; local ajeno o no asignado; permiso `orders:create`; producto no disponible; validación; origen `backoffice` en métricas; autopedido sin cambios; script 010 (HU-32) | TC-268, TC-269, TC-270, TC-271, TC-272, TC-273, TC-274, TC-275 | Funcional feliz, Negativa, Seguridad | TC-268, TC-273, TC-274, TC-275 | TC-271, TC-272 | — | Parcial: caso de uso, DTO, permisos y SQL de métricas cubiertos con Jest y repositorios simulados; supertest con base y la ejecución del script 010 pendientes | — | — |
 | RNF-001 | Integridad del pedido y del mensaje | R1 | 100% de coincidencia en ítems, cantidades y total en 50 pedidos de prueba automatizados; 0 diferencias de total. Cada parte del mensaje de hasta 1500 caracteres; los pedidos más largos se dividen en partes numeradas sin cortar ítems. | TC-108, TC-110, TC-181, TC-182 | Funcional feliz, Negativa, Estrés, Límite | TC-110 | TC-181 | TC-182 | Pendiente | — | — |
 | RNF-002 | Tiempo de carga del self-order | R2 | carga < 3 s en 4G simulada (Lighthouse); LCP ≤ 2,5 s; puntaje Lighthouse de performance ≥ 80. | TC-111, TC-183, TC-184, TC-185 | Funcional feliz, Negativa, Estrés, Performance | TC-183 | TC-184 | TC-185 | Pendiente | — | — |
 | RNF-003 | Tiempo de respuesta de la API | R2 | p95 < 500 ms con 50 usuarios concurrentes en catálogo y creación de órdenes (k6); tasa de error < 1%. | TC-112, TC-186, TC-187, TC-188, TC-251 | Funcional feliz, Negativa, Estrés, Performance | TC-186 | TC-187 | TC-188, TC-251 | Pendiente | — | — |
@@ -574,6 +583,7 @@ Lectura hacia atrás: BUG-001 → TC-034 → RF-012 → HU-07. Con eso se identi
 | HU-25 | Pedir solo desde el local | R2 | RF-037 | TC-228, TC-229, TC-230, TC-231, TC-232, TC-233, TC-234, TC-235, TC-236, TC-237 |
 | HU-26 | Métricas de ventas | R2 | Sin RF (solicitud de cambio) | TC-245, TC-246, TC-247, TC-248, TC-249, TC-250, TC-251 |
 | HU-31 | Personalización del catálogo público | R2 | Sin RF (solicitud de cambio) | TC-252, TC-253, TC-254, TC-255, TC-256, TC-257, TC-258, TC-259, TC-260, TC-261, TC-262, TC-263, TC-264, TC-265, TC-266, TC-267 |
+| HU-32 | Crear órdenes desde el backoffice | R2 | Sin RF (solicitud de cambio) | TC-268, TC-269, TC-270, TC-271, TC-272, TC-273, TC-274, TC-275 |
 
 ### Cobertura mínima de tres casos por requerimiento
 

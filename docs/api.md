@@ -477,7 +477,7 @@ RF-008, HU-05. Solo el dueño (y `root`, incluso en modo soporte) gestiona el eq
 ```
 
 - Respuesta 200: `Employee` con los nuevos `store_ids`. Errores: 400 `INVALID_STORES`; 403 `EMPLOYEE_NOT_EDITABLE`; 404 `EMPLOYEE_NOT_FOUND`.
-- El empleado solo ve y opera los locales asignados en `users_stores` (filas y locales activos): `GET /me`, `GET /stores`, `GET /stores/:storeId`, listados de categorías, productos y órdenes (`store_id`), `GET /orders/:orderId` y `PATCH /orders/:orderId/status`. Un local no asignado responde 404 `STORE_NOT_FOUND` (una orden de un local no asignado, 404 `ORDER_NOT_FOUND`), igual que uno inexistente. Dueño y root no tienen restricción. Las rutas por id de edición o borrado quedan fuera: el empleado no tiene esos permisos.
+- El empleado solo ve y opera los locales asignados en `users_stores` (filas y locales activos): `GET /me`, `GET /stores`, `GET /stores/:storeId`, listados de categorías, productos y órdenes (`store_id`), `GET /orders/:orderId`, `PATCH /orders/:orderId/status` y `POST /orders` (el `store_id` del cuerpo). Un local no asignado responde 404 `STORE_NOT_FOUND` (una orden de un local no asignado, 404 `ORDER_NOT_FOUND`), igual que uno inexistente. Dueño y root no tienen restricción. Las rutas por id de edición o borrado quedan fuera: el empleado no tiene esos permisos.
 
 ### `PUT /employees/:id/role`
 
@@ -950,7 +950,8 @@ Query:
   "by_day": [ { "day": "2026-11-29", "orders": 42, "revenue": "123450.00" } ],
   "by_hour": [ { "hour": 12, "orders": 20, "revenue": "60000.00" },
                { "hour": 13, "orders": 22, "revenue": "63450.00" } ],
-  "by_origin": [ { "origin": "no_qr", "orders": 30, "revenue": "90000.00" },
+  "by_origin": [ { "origin": "backoffice", "orders": 5, "revenue": "15000.00" },
+                 { "origin": "no_qr", "orders": 30, "revenue": "90000.00" },
                  { "origin": "qr", "orders": 12, "revenue": "33450.00" } ],
   "top_products": [ { "product_name": "Agua 500 ml", "quantity": 120, "revenue": "180000.00" } ]
 }
@@ -961,7 +962,7 @@ Query:
 - `delivery_seconds_avg` es el promedio de `status_changed_at - created_at` de los pedidos **entregados** (segundos, redondeado); los demás estados no entran en el promedio.
 - `previous` tiene la misma forma que `summary` y mide la **misma porción transcurrida** del período anterior: `len = to - from`, extremo superior `min(to, ahora)` y nunca anterior a `from`, ventana `[from - len, extremo - len)`. Así "hoy hasta las 11:00" se compara con "ayer hasta las 11:00" y no con el día completo; un rango enteramente futuro deja `previous` vacío en vez de invertido.
 - Dinero y proporciones viajan como **cadena** (`"123450.00"`, `"0.0667"` con 4 decimales); conteos y segundos son números. `avg_ticket` es `null` sin ventas; `cancellation_rate` es `null` si no hay pedidos; `delivery_seconds_avg` es `null` si no hay pedidos entregados. `revenue` siempre lleva dos decimales (`"0.00"` en un período sin ventas).
-- Los arreglos de detalle son **dispersos**: solo traen los días, horas, orígenes y productos con datos (no rellenan ceros). `origin` es `qr` si el pedido se originó en una pantalla y `no_qr` si `source_screen_id` es `null`.
+- Los arreglos de detalle son **dispersos**: solo traen los días, horas, orígenes y productos con datos (no rellenan ceros). `origin` es `backoffice` si la orden tiene `created_by` (la cargó un usuario desde `POST /orders`, sección 9.6), si no `qr` si el pedido se originó en una pantalla y `no_qr` si `source_screen_id` es `null`. `created_by` tiene prioridad sobre `source_screen_id`.
 - `top_products` devuelve hasta **10** productos, ordenados por cantidad descendente; a igual cantidad por ingresos descendentes y, si persiste el empate, por nombre. El nombre es el snapshot de `order_items.product_name`.
 - Período sin ventas:
 
@@ -975,6 +976,30 @@ Query:
 ```
 
 - Errores: 400 de validación (`store_id` no UUID, `from`/`to` sin instante completo con offset, `tz` vacío); 400 `INVALID_RANGE` (`from` igual o posterior a `to`, o rango de más de 366 días); 400 `INVALID_TIME_ZONE` (`tz` desconocida); 403 sin `metrics:read`; 404 `STORE_NOT_FOUND` (local de otro tenant o no asignado al empleado, igual que en `GET /orders`). La zona horaria se valida antes que el rango.
+
+### 9.6 `POST /orders`
+- Permiso: `orders:create`. HU-32 (sin RF asignado; solicitud de cambio, ver `docs/funcional.md` y `docs/pendientes/ordenes-desde-backoffice.md`). Crea una orden desde el backoffice para un cliente sin dispositivo digital.
+- Request:
+
+```json
+{
+  "store_id": "9d3e…",
+  "items": [ { "product_id": "7c2b…", "quantity": 2 }, { "product_id": "9a8b…", "quantity": 1 } ],
+  "customer_name": "Ana",
+  "note": "Sin hielo"
+}
+```
+
+| Campo | Regla |
+| --- | --- |
+| `store_id` | UUID de un local activo del tenant, obligatorio. El empleado solo puede usar sus locales asignados |
+| `items`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders` (1 a 50 líneas sin repetir producto, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres) |
+
+- Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
+- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto exista en el local y esté disponible, calcula `line_total` y `total` con los precios vigentes (RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
+- Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
+- Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto no disponible o que no es del local).
 
 ## 10. Pantalla: reproductor (`/player/:token/playlist`)
 
@@ -1166,7 +1191,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2) y `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF) y `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`).
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -1189,6 +1214,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `screens:create` | `POST /screens` | sí | no |
 | `screens:update` | `PATCH /screens/:id`, `PUT /screens/:id/schedule` (asignar playlists a la pantalla), `POST /screens/:id/pair` | sí | no |
 | `orders:read` | `GET /orders`, `GET /orders/:id` | sí | sí |
+| `orders:create` | `POST /orders` | sí | sí (solo en sus locales asignados) |
 | `orders:update` | `PATCH /orders/:id/status` | sí | sí |
 | `employees:read` | `GET /employees` | sí | no |
 | `employees:create` | `POST /employees` | sí | no |
@@ -1215,11 +1241,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 49 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 3; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 50 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 4; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **68** | |
+| **Total** | **69** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 

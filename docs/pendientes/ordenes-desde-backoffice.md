@@ -1,6 +1,6 @@
 # Pendiente: creación de órdenes desde el backoffice
 
-Estado: pendiente, posterior al MVP. Decisiones aprobadas; sin RF, estimación ni release asignado.
+Estado: implementada en backend, base de datos y app (HU-32 en `docs/funcional.md`), pendiente de validación final. Decisiones aprobadas; sin RF asignado.
 
 ## Objetivo
 
