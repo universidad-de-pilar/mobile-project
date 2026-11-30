@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CatalogThemeModule } from 'src/catalog-theme/catalog-theme.module';
 import { cloudinaryEnabled } from 'src/media/cloudinary-media';
 import { TenantsModule } from 'src/tenants/tenants.module';
 import { ProductsController } from './api/products.controller';
@@ -20,7 +21,11 @@ import { PostgreProductRepository } from './infraestructure/postgre-product.repo
 import { ProductOrmEntity } from './infraestructure/product.orm-entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ProductOrmEntity]), TenantsModule],
+  imports: [
+    TypeOrmModule.forFeature([ProductOrmEntity]),
+    TenantsModule,
+    CatalogThemeModule,
+  ],
   controllers: [ProductsController, PublicCatalogController],
   providers: [
     { provide: PRODUCT_REPOSITORY, useClass: PostgreProductRepository },

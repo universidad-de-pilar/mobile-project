@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { TenantsModule } from './tenants/tenants.module';
 import { RolesModule } from './roles/roles.module';
 import { ProductsModule } from './products/products.module';
+import { CatalogThemeModule } from './catalog-theme/catalog-theme.module';
 import { CategoriesModule } from './categories/categories.module';
 import { OrdersModule } from './orders/orders.module';
 import { ScreensModule } from './screens/screens.module';
@@ -51,6 +52,7 @@ import { dbSsl } from './db/db-ssl';
     TenantsModule,
     RolesModule,
     ProductsModule,
+    CatalogThemeModule,
     CategoriesModule,
     OrdersModule,
     ScreensModule,

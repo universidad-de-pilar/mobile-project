@@ -4,7 +4,12 @@ import request from 'supertest';
 import { PublicCatalogController } from '../../src/products/api/public-catalog.controller';
 import { GetPublicCatalogUseCase } from '../../src/products/application/get-public-catalog.use-case';
 
-const catalog = { categories: [{ category_id: 'c1', name: 'Pizzas', products: [] }] };
+const theme = {
+  palette: 'classic', font: 'classic', categoryStyle: 'chips', cardVariant: 'row', backgroundType: 'color',
+  buttonShape: 'rounded', cornerStyle: 'soft', headerAlign: 'left', logoSize: 'small', title: '¿Qué vas a pedir?',
+  images: { logo: null, banner: null, background: null },
+};
+const catalog = { categories: [{ category_id: 'c1', name: 'Pizzas', products: [] }], theme };
 
 describe('public catalog caching', () => {
   let app: INestApplication;
@@ -46,6 +51,36 @@ describe('public catalog caching', () => {
     execute.mockResolvedValue({ categories: [] });
     const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
     expect(res.headers.etag).not.toBe(first.headers.etag);
+  });
+
+  it('changes the ETag when the published theme changes', async () => {
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    execute.mockResolvedValue({ ...catalog, theme: { ...theme, palette: 'ocean' } });
+    const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
+    expect(res.headers.etag).not.toBe(first.headers.etag);
+    expect(res.body.theme.palette).toBe('ocean');
+  });
+
+  it('changes the ETag when only the new theme fields change', async () => {
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    execute.mockResolvedValue({
+      ...catalog,
+      theme: { ...theme, buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large', title: 'Pedí acá' },
+    });
+    const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
+    expect(res.headers.etag).not.toBe(first.headers.etag);
+    expect(res.body.theme).toMatchObject({ buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large', title: 'Pedí acá' });
+    expect(res.headers['cache-control']).toBe('public, max-age=5');
+  });
+
+  it('keeps theme null without a published theme and caches the body as usual', async () => {
+    execute.mockResolvedValue({ categories: [], theme: null });
+
+    const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').expect(200);
+
+    expect(res.body.theme).toBeNull();
+    expect(res.headers['cache-control']).toBe('public, max-age=5');
+    expect(res.headers.etag).toBeDefined();
   });
 
   it('does not set cache headers on error responses', async () => {

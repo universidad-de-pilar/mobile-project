@@ -13,6 +13,7 @@ import { TenantsAdminController } from 'src/platform/api/tenants-admin.controlle
 import { UsersAdminController } from 'src/platform/api/users-admin.controller';
 import { PlatformMetricsController } from 'src/platform/api/platform-metrics.controller';
 import { AuditController } from 'src/audit/api/audit.controller';
+import { CatalogThemeController } from 'src/catalog-theme/api/catalog-theme.controller';
 
 // Mirrors the employee grants in database/scripts/001_schema.sql.
 const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update'];
@@ -28,7 +29,7 @@ const requiredBy = (controller: any) =>
 describe('Permisos requeridos por ruta', () => {
   it.each([
     ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
-    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController,
+    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
       expect({ name, codes: codes?.length }).toEqual({ name, codes: expect.any(Number) });
@@ -80,6 +81,13 @@ describe('Permisos requeridos por ruta', () => {
 
   it.each(['suspend', 'reactivate'])('TenantsController.%s exige tenants:update (solo root)', (name) => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, TenantsController.prototype[name as 'suspend'])).toEqual(['tenants:update']);
+  });
+
+  it('CatalogThemeController exige catalog_theme:update (owner y root, no employee) en todas sus rutas', () => {
+    for (const [, codes] of requiredBy(CatalogThemeController)) {
+      expect(codes).toEqual(['catalog_theme:update']);
+    }
+    expect(EMPLOYEE).not.toContain('catalog_theme:update');
   });
 
   it('MetricsController exige metrics:read en todas sus rutas', () => {

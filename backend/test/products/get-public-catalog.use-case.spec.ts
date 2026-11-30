@@ -6,17 +6,25 @@ const line = (extra: object = {}) => ({
   price: '1500.00', image_path: null, gluten_free: false, ...extra,
 });
 
+const publishedTheme = {
+  palette: 'ocean', font: 'sans', categoryStyle: 'list', cardVariant: 'compact', backgroundType: 'image',
+  buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large', title: 'Pedí en el mostrador',
+  images: { logo: 't1/themes/logo.webp', banner: 't1/themes/banner.webp', background: 't1/themes/bg.webp' },
+};
+
 describe('GetPublicCatalogUseCase', () => {
   const productRepository = { findCatalog: jest.fn() };
   const tenantRepository = { findActiveStoreBySlug: jest.fn() };
+  const themeRepository = { find: jest.fn() };
   const tenant = { tenant_id: 't1', name: 'UNPILAR', slug: 'unpilar' };
   const store = { store_id: 's1', name: 'Palermo', slug: 'palermo' };
-  const useCase = new GetPublicCatalogUseCase(productRepository as any, tenantRepository as any);
+  const useCase = new GetPublicCatalogUseCase(productRepository as any, tenantRepository as any, themeRepository as any);
 
   beforeEach(() => {
     jest.clearAllMocks();
     tenantRepository.findActiveStoreBySlug.mockResolvedValue(store);
     productRepository.findCatalog.mockResolvedValue([]);
+    themeRepository.find.mockResolvedValue(null);
   });
 
   it('debe lanzar 404 STORE_NOT_FOUND si el local no existe, esta inactivo o es de otro tenant', async () => {
@@ -27,6 +35,7 @@ describe('GetPublicCatalogUseCase', () => {
     expect(error).toBeInstanceOf(NotFoundException);
     expect(error.getResponse()).toMatchObject({ code: 'STORE_NOT_FOUND' });
     expect(productRepository.findCatalog).not.toHaveBeenCalled();
+    expect(themeRepository.find).not.toHaveBeenCalled();
   });
 
   it('debe buscar el local y el catalogo acotados al tenant', async () => {
@@ -34,10 +43,31 @@ describe('GetPublicCatalogUseCase', () => {
 
     expect(tenantRepository.findActiveStoreBySlug).toHaveBeenCalledWith('t1', 'palermo');
     expect(productRepository.findCatalog).toHaveBeenCalledWith('t1', 's1');
+    expect(themeRepository.find).toHaveBeenCalledWith('t1');
   });
 
-  it('debe devolver categories [] con catalogo vacio', async () => {
-    expect(await useCase.execute(tenant, 'palermo')).toEqual({ tenant: { name: 'UNPILAR', slug: 'unpilar' }, store, categories: [] });
+  it('debe devolver categories [] con catalogo vacio y theme null sin tema publicado', async () => {
+    expect(await useCase.execute(tenant, 'palermo')).toEqual({
+      tenant: { name: 'UNPILAR', slug: 'unpilar' }, store, categories: [], theme: null,
+    });
+  });
+
+  it('debe devolver theme null cuando hay borrador pero nada publicado', async () => {
+    themeRepository.find.mockResolvedValue({ tenant_id: 't1', draft: publishedTheme, published: null, updated_at: new Date() });
+
+    expect((await useCase.execute(tenant, 'palermo')).theme).toBeNull();
+  });
+
+  it('debe exponer el tema publicado con las imagenes como URL /media', async () => {
+    themeRepository.find.mockResolvedValue({ tenant_id: 't1', draft: publishedTheme, published: publishedTheme, updated_at: new Date() });
+
+    expect((await useCase.execute(tenant, 'palermo')).theme).toEqual({
+      palette: 'ocean', font: 'sans', categoryStyle: 'list', cardVariant: 'compact', backgroundType: 'image',
+      buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large', title: 'Pedí en el mostrador',
+      images: {
+        logo: '/media/t1/themes/logo.webp', banner: '/media/t1/themes/banner.webp', background: '/media/t1/themes/bg.webp',
+      },
+    });
   });
 
   it('debe agrupar por categoria conservando el orden recibido', async () => {
