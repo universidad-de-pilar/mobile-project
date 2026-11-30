@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
-import { authRequest, resolveImageUrl } from '@/lib/api';
+import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus } from '@/lib/api';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
@@ -89,19 +89,21 @@ export type OrderSummary = {
   items_count: number;
   source_screen: { screen_id: string; name: string } | null;
   created_at: string;
+  payment: OrderPayment;
 };
 
 export type OrderItem = { line_number: number; product_name: string; quantity: number; line_total: string };
 
 export type Order = OrderSummary & { items: OrderItem[] };
 
-export type OrderQuery = { status?: OrderStatus; from?: string; to?: string; page: number };
+export type OrderQuery = { status?: OrderStatus; payment_status?: PaymentStatus; from?: string; to?: string; page: number };
 
 export const ORDERS_PAGE_SIZE = 20;
 
-export function listOrders(storeId: string, { status, from, to, page }: OrderQuery) {
+export function listOrders(storeId: string, { status, payment_status, from, to, page }: OrderQuery) {
   const params = new URLSearchParams({ store_id: storeId, page: String(page), limit: String(ORDERS_PAGE_SIZE) });
   if (status) params.set('status', status);
+  if (payment_status) params.set('payment_status', payment_status);
   if (from) params.set('from', from);
   if (to) params.set('to', to);
   return authRequest<{ data: OrderSummary[]; meta: { page: number; limit: number; total: number } }>(`/orders?${params}`);
@@ -131,6 +133,8 @@ export type CreatedOrder = {
     quantity: number;
     line_total: string;
   }[];
+  /** El alta del backoffice crea la orden sin medio y con el pago pendiente. */
+  payment: Pick<OrderPayment, 'method' | 'status'>;
 };
 
 export const createOrder = (storeId: string, input: CreateOrderInput) =>
@@ -138,8 +142,30 @@ export const createOrder = (storeId: string, input: CreateOrderInput) =>
 
 export const getOrder = (id: string) => authRequest<Order>(`/orders/${id}`);
 
+/** Al cancelar una orden cobrada, el servidor suma el monto a devolver. */
+export type CancelledOrder = Order & { refund_amount?: string | null };
+
 export const updateOrderStatus = (id: string, status: OrderStatus) =>
-  authRequest<Order>(`/orders/${id}/status`, json('PATCH', { status }));
+  authRequest<CancelledOrder>(`/orders/${id}/status`, json('PATCH', { status }));
+
+/** Cobro en efectivo: `pendiente` -> `confirmado`. */
+export const confirmCashPayment = (orderId: string) =>
+  authRequest<Order>(`/orders/${orderId}/payment/cash`, { method: 'POST' });
+
+/** Reembolso manual: `a_reembolsar` -> `reembolsado`. */
+export const refundPayment = (orderId: string) =>
+  authRequest<Order>(`/orders/${orderId}/payment/refund`, { method: 'POST' });
+
+export type PaymentMethodsConfig = {
+  cash: { active: boolean };
+  mercadopago: { active: boolean; connection: 'none' | 'connected' | 'disconnected' };
+};
+
+export const getPaymentMethods = () => authRequest<PaymentMethodsConfig>('/payment-methods');
+
+/** En esta entrega el único campo configurable es efectivo; Mercado Pago se activa con OAuth. */
+export const updatePaymentMethods = (input: { cash: boolean }) =>
+  authRequest<PaymentMethodsConfig>('/payment-methods', json('PATCH', input));
 
 export type SalesMetricsSummary = {
   orders: number;
@@ -158,6 +184,12 @@ export type SalesMetrics = {
   by_day: { day: string; orders: number; revenue: string }[];
   by_hour: { hour: number; orders: number; revenue: string }[];
   by_origin: { origin: 'qr' | 'no_qr' | 'backoffice'; orders: number; revenue: string }[];
+  /** Solo órdenes con estado de pago; `sin_definir` es el alta del backoffice sin cobrar. */
+  by_payment_method: { method: PaymentMethod | 'sin_definir'; orders: number; revenue: string }[];
+  /** Total de órdenes reembolsadas en el período. */
+  refunded_total: string;
+  /** Órdenes `a_reembolsar` del local, sin filtro de período. */
+  pending_refunds: number;
   top_products: { product_name: string; quantity: number; revenue: string }[];
 };
 

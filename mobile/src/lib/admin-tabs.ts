@@ -17,6 +17,7 @@ export const TENANT_TABS: AdminTab[] = [
   { key: 'equipo', label: 'Equipo', icon: 'people-outline', permission: 'employees:read' },
   { key: 'ordenes', label: 'Órdenes', icon: 'receipt-outline' },
   { key: 'ventas', label: 'Ventas', icon: 'bar-chart-outline', permission: 'metrics:read' },
+  { key: 'medios', label: 'Medios de pago', icon: 'card-outline', permission: 'payments:manage' },
   { key: 'apariencia', label: 'Apariencia', icon: 'color-palette-outline', permission: 'catalog_theme:update' },
   { key: 'ajustes', label: 'Ajustes', icon: 'settings-outline' },
 ];

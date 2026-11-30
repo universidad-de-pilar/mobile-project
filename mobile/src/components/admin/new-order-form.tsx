@@ -13,6 +13,7 @@ import { Colors, Fonts, Layout, Typography, Spacing } from '@/components/ui/most
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import {
+  confirmCashPayment,
   createOrder,
   listCategories,
   listProducts,
@@ -21,6 +22,7 @@ import {
   type Product,
 } from '@/lib/admin-api';
 import { buildOrderableCatalog, createOrderErrorMessage, orderBarLabel } from '@/lib/admin-order-rules';
+import { paymentErrorMessage } from '@/lib/payment-rules';
 import { quantityByProduct, toOrderItems, totalCents } from '@/lib/cart-rules';
 import { formatPrice } from '@/lib/format-price';
 import { initialNewOrder, newOrderReducer } from '@/lib/new-order-reducer';
@@ -38,7 +40,7 @@ export function NewOrderForm() {
   const router = useRouter();
   const wide = useWide();
   const { width: windowWidth } = useWindowDimensions();
-  const { store } = useSession();
+  const { store, me } = useSession();
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [{ lines, error }, dispatch] = useReducer(newOrderReducer, initialNewOrder);
@@ -47,6 +49,10 @@ export function NewOrderForm() {
   const [sending, setSending] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [created, setCreated] = useState<CreatedOrder | null>(null);
+  // Cobro del alta: la orden nace pendiente y se puede confirmar en efectivo desde acá.
+  const [cashConfirmed, setCashConfirmed] = useState(false);
+  const [cashBusy, setCashBusy] = useState(false);
+  const [cashError, setCashError] = useState<string | null>(null);
   const lock = useRef(createSubmitLock()).current;
   const key = `${store?.store_id}:${attempt}`;
 
@@ -117,10 +123,30 @@ export function NewOrderForm() {
   function reset() {
     setCreated(null);
     setSheetOpen(false);
+    setCashConfirmed(false);
+    setCashError(null);
     dispatch({ type: 'reset' });
     setCustomerName('');
     setNote('');
   }
+
+  // Solo efectivo en esta entrega: "Cobrar después" deja el pago pendiente en el listado.
+  async function payCash() {
+    if (!created || !lock.acquire()) return;
+    setCashBusy(true);
+    setCashError(null);
+    try {
+      await confirmCashPayment(created.order_id);
+      setCashConfirmed(true);
+    } catch (e) {
+      setCashError(paymentErrorMessage(e));
+    } finally {
+      lock.release();
+      setCashBusy(false);
+    }
+  }
+
+  const canUpdate = Boolean(me?.permissions.includes('orders:update'));
 
   if (created) {
     return (
@@ -132,6 +158,19 @@ export function NewOrderForm() {
             <Text accessibilityRole="header" style={styles.orderNumber}>{`Pedido #${created.order_number}`}</Text>
             <Text style={styles.successTotal}>{`Total ${formatPrice(created.total)}`}</Text>
             <Text style={styles.successHint}>Avisale el número de pedido al cliente.</Text>
+            {canUpdate && !cashConfirmed ? (
+              <View style={styles.payPanel}>
+                <Text style={styles.payLabel}>¿Ya está cobrado?</Text>
+                <View style={styles.successActions}>
+                  <Button title="Cobrado en efectivo" size="compact" loading={cashBusy} onPress={() => void payCash()} />
+                  <Button title="Cobrar después" variant="secondary" size="compact" disabled={cashBusy} onPress={goToOrders} />
+                </View>
+              </View>
+            ) : null}
+            {cashConfirmed ? <Text style={styles.successPaid}>Cobrado en efectivo.</Text> : null}
+            {cashError ? (
+              <Text accessibilityRole="alert" style={styles.error}>{cashError}</Text>
+            ) : null}
             <View style={styles.successActions}>
               <Button title="Ver órdenes" variant="secondary" size="compact" onPress={goToOrders} />
               <Button title="Nueva orden" size="compact" onPress={reset} />
@@ -229,5 +268,8 @@ const styles = StyleSheet.create({
   orderNumber: { color: Colors.ink, fontFamily: Fonts.title, fontSize: Typography.display, textAlign: 'center' },
   successTotal: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.subtitle },
   successHint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.body, textAlign: 'center' },
+  payPanel: { alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.sm },
+  payLabel: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  successPaid: { color: Colors.success, fontFamily: Fonts.bold, fontSize: Typography.body },
   successActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.sm, marginTop: Spacing.lg },
 });

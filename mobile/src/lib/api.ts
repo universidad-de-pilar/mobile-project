@@ -27,11 +27,27 @@ export type PublicCatalog = {
   theme: ThemeSpec | null;
 };
 
+/** Medios de pago que entiende la API (`sin_definir` es solo de métricas). */
+export type PaymentMethod = 'cash' | 'mercadopago';
+
+/** Estado del cobro de la orden; `null` en órdenes anteriores a la funcionalidad. */
+export type PaymentStatus = 'pendiente' | 'confirmado' | 'a_reembolsar' | 'reembolsado';
+
+export type OrderPayment = {
+  method: PaymentMethod | null;
+  status: PaymentStatus | null;
+  confirmed_at?: string | null;
+  confirmed_by?: string | null;
+  refunded_at?: string | null;
+  refunded_by?: string | null;
+};
+
 export type OrderInput = {
   items: { product_id: string; quantity: number }[];
   customer_name?: string;
   note?: string;
   source_screen_id?: string;
+  payment_method?: PaymentMethod;
 };
 
 export type WhatsappPart = { part: number; total: number; text: string; url: string };
@@ -54,6 +70,7 @@ export type OrderResponse = {
     line_total: string;
   }[];
   whatsapp_parts: WhatsappPart[];
+  payment: { method: PaymentMethod | null; status: PaymentStatus };
 };
 
 export class ApiError extends Error {

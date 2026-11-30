@@ -12,6 +12,7 @@ import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { formatPrice } from '@/lib/format-price';
 import { loadLastOrder } from '@/lib/last-order';
 import { whatsappCopy } from '@/lib/order-rules';
+import { paymentMethodLabel } from '@/lib/payment-rules';
 
 export default function DoneScreen() {
   const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
@@ -22,6 +23,8 @@ export default function DoneScreen() {
 
   if (!order) return <Redirect href={`/${tenantSlug}/${storeSlug}`} />;
   const { message, labels } = whatsappCopy(order.whatsapp_parts);
+  // Órdenes guardadas antes de esta entrega no traen el pago.
+  const payment = paymentMethodLabel(order.payment?.method ?? null);
 
   // Called straight from the press handler so web popup blockers allow it.
   const open = (index: number) => {
@@ -50,6 +53,9 @@ export default function DoneScreen() {
           <Text style={[styles.heading, { color: colors.ink, fontFamily: fonts.subtitle }]}>
             Total {formatPrice(order.total)}
           </Text>
+          {payment ? (
+            <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{`Pago: ${payment}`}</Text>
+          ) : null}
           <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{message}</Text>
           {failed ? (
             <Text accessibilityRole="alert" style={[styles.error, { color: colors.dangerText, fontFamily: fonts.medium }]}>

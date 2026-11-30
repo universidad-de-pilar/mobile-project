@@ -11,11 +11,11 @@ import {
 const keys = (tabs: { key: string }[]) => tabs.map((t) => t.key);
 
 const platformRoot = { is_root: true, tenant: null, permissions: [] };
-const support = { is_root: true, tenant: { tenant_id: 't1', slug: 'local1' }, permissions: ['screens:read', 'employees:read', 'metrics:read', 'catalog_theme:update'] };
+const support = { is_root: true, tenant: { tenant_id: 't1', slug: 'local1' }, permissions: ['screens:read', 'employees:read', 'metrics:read', 'catalog_theme:update', 'payments:manage'] };
 const owner = {
   is_root: false,
   tenant: { tenant_id: 't1', slug: 'local1' },
-  permissions: ['screens:read', 'employees:read', 'metrics:read', 'catalog_theme:update'],
+  permissions: ['screens:read', 'employees:read', 'metrics:read', 'catalog_theme:update', 'payments:manage'],
 };
 const employee = {
   is_root: false,
@@ -47,17 +47,17 @@ describe('adminTabs', () => {
   });
 
   it('shows the tenant panel with every permission to the owner', () => {
-    expect(keys(adminTabs(owner))).toEqual(['catalogo', 'pantallas', 'equipo', 'ordenes', 'ventas', 'apariencia', 'ajustes']);
+    expect(keys(adminTabs(owner))).toEqual(['catalogo', 'pantallas', 'equipo', 'ordenes', 'ventas', 'medios', 'apariencia', 'ajustes']);
   });
 
   it('hides the permission screens from an employee', () => {
     expect(keys(adminTabs(employee))).toEqual(['catalogo', 'ordenes', 'ajustes']);
-    expect(keys(TENANT_TABS)).toHaveLength(7);
+    expect(keys(TENANT_TABS)).toHaveLength(8);
   });
 
   it('keeps the tenant panel in support mode, without the platform screens', () => {
     const tabs = keys(adminTabs(support));
-    expect(tabs).toEqual(['catalogo', 'pantallas', 'equipo', 'ordenes', 'ventas', 'apariencia', 'ajustes']);
+    expect(tabs).toEqual(['catalogo', 'pantallas', 'equipo', 'ordenes', 'ventas', 'medios', 'apariencia', 'ajustes']);
     expect(tabs).not.toContain('comercios');
   });
 

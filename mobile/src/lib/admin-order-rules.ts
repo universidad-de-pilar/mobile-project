@@ -1,5 +1,6 @@
 import { ApiError } from '@/lib/api';
 import { formatCents } from '@/lib/format-price';
+import { paymentErrorMessage } from '@/lib/payment-rules';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 
 /** Local calendar day as the ISO instants the API expects (`from` inclusive, `to` exclusive). */
@@ -121,6 +122,8 @@ export function createOrderErrorMessage(error: unknown): string {
 
 export function orderErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    // Cancelar una orden cobrada también puede fallar por el pago: mismo texto que el cobro.
+    if (error.code === 'INVALID_PAYMENT_TRANSITION') return paymentErrorMessage(error);
     if (error.code === 'INVALID_STATUS_TRANSITION') return 'La orden ya cambió de estado. Actualizamos la lista.';
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return 'No se pudo conectar con el servidor.';

@@ -26,6 +26,7 @@ import {
   metricsRange,
   type MetricsPeriod,
 } from '@/lib/metrics-rules';
+import { paymentMethodLabel } from '@/lib/payment-rules';
 
 const PERIODS: { key: MetricsPeriod; label: string }[] = [
   { key: 'today', label: 'Hoy' },
@@ -36,6 +37,7 @@ const PERIODS: { key: MetricsPeriod; label: string }[] = [
 const ORIGIN_LABELS: Record<string, string> = { qr: 'QR', no_qr: 'Sin QR', backoffice: 'Backoffice' };
 const ORIGIN_COLUMNS = { origin: { flex: 2 }, orders: { width: 72 }, revenue: { width: 104 } } as const;
 const PRODUCT_COLUMNS = { name: { flex: 2 }, quantity: { width: 72 }, revenue: { width: 104 } } as const;
+const PAYMENT_COLUMNS = { method: { flex: 2 }, orders: { width: 72 }, revenue: { width: 104 } } as const;
 
 // auto-fit colapsa las columnas vacías: con auto-fill, dos gráficos o tablas
 // dejan un tercio (o la mitad) del ancho sin usar en pantallas grandes.
@@ -208,6 +210,33 @@ function MetricsBody({ metrics, period }: { metrics: SalesMetrics; period: Metri
     </Section>
   ) : null;
 
+  const paymentSection = (
+    <Section title="Medios de pago">
+      <View style={[styles.cards, wide && fitGrid(200)]}>
+        <MetricCard title="Total reembolsado" value={formatPrice(metrics.refunded_total)} />
+        <MetricCard title="Pendientes de reembolso" value={String(metrics.pending_refunds)} />
+      </View>
+      {metrics.by_payment_method.length ? (
+        <TableFrame>
+          <TableHeader>
+            <HeaderCell style={PAYMENT_COLUMNS.method}>Medio</HeaderCell>
+            <HeaderCell style={PAYMENT_COLUMNS.orders} align="right">Ventas</HeaderCell>
+            <HeaderCell style={PAYMENT_COLUMNS.revenue} align="right">Ingresos</HeaderCell>
+          </TableHeader>
+          {metrics.by_payment_method.map((row) => (
+            <View key={row.method} style={styles.row}>
+              <Text style={[styles.cell, PAYMENT_COLUMNS.method]}>{paymentMethodLabel(row.method) ?? row.method}</Text>
+              <Text style={[styles.number, PAYMENT_COLUMNS.orders]}>{row.orders}</Text>
+              <Text style={[styles.number, PAYMENT_COLUMNS.revenue]}>{formatPrice(row.revenue)}</Text>
+            </View>
+          ))}
+        </TableFrame>
+      ) : (
+        <Text style={styles.note}>Todavía no hay cobros registrados en el período.</Text>
+      )}
+    </Section>
+  );
+
   const productsTable = metrics.top_products.length ? (
     <Section title="Productos más vendidos">
       <TableFrame>
@@ -274,6 +303,8 @@ function MetricsBody({ metrics, period }: { metrics: SalesMetrics; period: Metri
           {productsTable}
         </>
       )}
+
+      {paymentSection}
     </>
   );
 }
@@ -293,6 +324,7 @@ const styles = StyleSheet.create({
   cards: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md },
   section: { gap: Spacing.sm },
   sectionTitle: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.regular },
+  note: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

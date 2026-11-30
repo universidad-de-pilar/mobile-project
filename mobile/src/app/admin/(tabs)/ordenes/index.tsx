@@ -12,8 +12,9 @@ import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Layout, Spacing } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
-import { getOrder, listOrders, updateOrderStatus, type Order, type OrderQuery, type OrderSummary } from '@/lib/admin-api';
+import { getOrder, listOrders, updateOrderStatus, confirmCashPayment, refundPayment, type Order, type OrderQuery, type OrderSummary } from '@/lib/admin-api';
 import { orderErrorMessage, todayRange } from '@/lib/admin-order-rules';
+import { paymentErrorMessage, type PaymentAction } from '@/lib/payment-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 
@@ -147,6 +148,22 @@ export default function OrdersTab() {
     }
   }
 
+  async function changePayment(id: string, action: PaymentAction['key']) {
+    if (!lock.acquire()) return;
+    setSendingId(id);
+    setRowError(null);
+    try {
+      const updated = action === 'cash' ? await confirmCashPayment(id) : await refundPayment(id);
+      setDetails((d) => ({ ...d, [id]: updated }));
+    } catch (e) {
+      setRowError({ id, message: paymentErrorMessage(e) });
+    } finally {
+      await refetch();
+      lock.release();
+      setSendingId(null);
+    }
+  }
+
   const canUpdate = Boolean(me?.permissions.includes('orders:update'));
   const canCreate = Boolean(me?.permissions.includes('orders:create'));
 
@@ -185,6 +202,7 @@ export default function OrdersTab() {
               canUpdate={canUpdate}
               onToggle={() => toggle(o.order_id)}
               onAction={(to) => void changeStatus(o.order_id, to)}
+              onPaymentAction={(action) => void changePayment(o.order_id, action)}
               onConfirmCancel={(c) => setConfirmingId(c ? o.order_id : null)}
             />
           );

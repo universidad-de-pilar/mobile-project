@@ -172,4 +172,10 @@ describe('orderErrorMessage', () => {
     expect(orderErrorMessage(new ApiError(403, null, 'x'))).toBe('No tenés permiso para esta acción.');
     expect(orderErrorMessage(new Error('x'))).toBe('No se pudo actualizar la orden.');
   });
+
+  it('explains a payment transition failure when cancelling', () => {
+    expect(orderErrorMessage(new ApiError(409, 'INVALID_PAYMENT_TRANSITION', 'x'))).toBe(
+      'El pago ya cambió de estado. Actualizamos la orden.',
+    );
+  });
 });

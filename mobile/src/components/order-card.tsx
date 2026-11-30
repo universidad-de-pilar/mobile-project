@@ -8,6 +8,7 @@ import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/most
 import type { Order, OrderSummary } from '@/lib/admin-api';
 import { nextActions, orderSummary, orderTime } from '@/lib/admin-order-rules';
 import { formatPrice } from '@/lib/format-price';
+import { cancelConfirmText, paymentActions, paymentStatusLabel, type PaymentAction } from '@/lib/payment-rules';
 
 type OrderCardProps = {
   order: OrderSummary;
@@ -23,6 +24,7 @@ type OrderCardProps = {
   canUpdate: boolean;
   onToggle: () => void;
   onAction: (to: Order['status']) => void;
+  onPaymentAction: (action: PaymentAction['key']) => void;
   onConfirmCancel: (confirming: boolean) => void;
 };
 
@@ -38,10 +40,12 @@ export const ORDER_COLUMNS = {
 } as const;
 
 export function OrderCard({
-  order, layout, expanded, detail, detailFailed, confirmingCancel, sending, error, canUpdate, onToggle, onAction, onConfirmCancel,
+  order, layout, expanded, detail, detailFailed, confirmingCancel, sending, error, canUpdate, onToggle, onAction, onPaymentAction, onConfirmCancel,
 }: OrderCardProps) {
   const { focusProps, ringStyle } = useFocusRing();
   const actions = canUpdate ? nextActions(order.status) : [];
+  const payments = canUpdate ? paymentActions(order.payment?.status ?? null, order.status) : [];
+  const paymentStatus = paymentStatusLabel(order.payment?.status ?? null);
   const table = layout === 'table';
   const time = orderTime(order.created_at, new Date());
 
@@ -66,6 +70,7 @@ export function OrderCard({
             <Text style={[styles.muted, styles.numeric, styles.right, ORDER_COLUMNS.items]}>{order.items_count}</Text>
             <View style={[styles.statusCell, ORDER_COLUMNS.status]}>
               <Badge status={order.status} />
+              {paymentStatus ? <Text style={[styles.payment, styles.numeric]}>{paymentStatus}</Text> : null}
             </View>
             <Text style={[styles.strong, styles.numeric, styles.right, ORDER_COLUMNS.total]}>{formatPrice(order.total)}</Text>
             <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.muted} />
@@ -83,6 +88,9 @@ export function OrderCard({
               <Text numberOfLines={1} style={[styles.muted, styles.shrink]}>{orderSummary(order)}</Text>
               <Text style={[styles.strong, styles.numeric]}>{formatPrice(order.total)}</Text>
             </View>
+            {paymentStatus ? (
+              <Text style={[styles.payment, styles.numeric]}>{paymentStatus}</Text>
+            ) : null}
           </View>
         )}
       </Pressable>
@@ -112,25 +120,43 @@ export function OrderCard({
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           {confirmingCancel ? (
             <View style={styles.actions}>
-              <Text style={[styles.text, styles.confirmText]}>¿Cancelar esta orden? No se puede deshacer.</Text>
+              <Text style={[styles.text, styles.confirmText]}>{cancelConfirmText(order.total, order.payment?.status ?? null)}</Text>
               <Button title="No, volver" variant="secondary" size="compact" onPress={() => onConfirmCancel(false)} disabled={sending} />
               <Button title="Sí, cancelar orden" variant="danger" size="compact" onPress={() => onAction('cancelada')} disabled={sending} />
             </View>
-          ) : actions.length ? (
-            <View style={styles.actions}>
-              {/* Cancelar primero: la acción principal queda a la derecha. */}
-              {[...actions].reverse().map((a) => (
-                <Button
-                  key={a.to}
-                  title={a.label}
-                  variant={a.to === 'cancelada' ? 'secondary' : 'primary'}
-                  size="compact"
-                  disabled={sending}
-                  onPress={() => (a.to === 'cancelada' ? onConfirmCancel(true) : onAction(a.to))}
-                />
-              ))}
-            </View>
-          ) : null}
+          ) : (
+            <>
+              {payments.length ? (
+                <View style={styles.actions}>
+                  {payments.map((p) => (
+                    <Button
+                      key={p.key}
+                      title={p.label}
+                      variant="primary"
+                      size="compact"
+                      disabled={sending}
+                      onPress={() => onPaymentAction(p.key)}
+                    />
+                  ))}
+                </View>
+              ) : null}
+              {actions.length ? (
+                <View style={styles.actions}>
+                  {/* Cancelar primero: la acción principal queda a la derecha. */}
+                  {[...actions].reverse().map((a) => (
+                    <Button
+                      key={a.to}
+                      title={a.label}
+                      variant={a.to === 'cancelada' ? 'secondary' : 'primary'}
+                      size="compact"
+                      disabled={sending}
+                      onPress={() => (a.to === 'cancelada' ? onConfirmCancel(true) : onAction(a.to))}
+                    />
+                  ))}
+                </View>
+              ) : null}
+            </>
+          )}
         </View>
       ) : null}
     </View>
@@ -156,6 +182,7 @@ const styles = StyleSheet.create({
   text: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.body },
   strong: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   muted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  payment: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.small },
   shrink: { flexShrink: 1 },
   right: { textAlign: 'right' },
   numeric: { fontVariant: ['tabular-nums'] },
