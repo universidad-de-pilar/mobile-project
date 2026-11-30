@@ -81,6 +81,12 @@ describe('PostgreMetricsRepository', () => {
     }
   });
 
+  it('byOrigin clasifica backoffice por created_by con prioridad sobre source_screen_id', async () => {
+    const { sql } = await call(() => repository.byOrigin('t1', range));
+    const compact = sql.replace(/\s+/g, ' ');
+    expect(compact).toContain("WHEN o.created_by IS NOT NULL THEN 'backoffice' WHEN o.source_screen_id IS NULL THEN 'no_qr' ELSE 'qr'");
+  });
+
   it('el resumen distingue ventas de canceladas y mide la entrega solo de entregadas', async () => {
     const { sql } = await call(() => repository.summary('t1', range));
     expect(sql).toContain("count(*) FILTER (WHERE o.status <> 'cancelada')::int AS orders");

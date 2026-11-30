@@ -37,7 +37,8 @@ const BY_HOUR_SQL = `
     GROUP BY 1 ORDER BY 1`;
 
 const BY_ORIGIN_SQL = `
-    SELECT CASE WHEN o.source_screen_id IS NULL THEN 'no_qr' ELSE 'qr' END AS origin,
+    SELECT CASE WHEN o.created_by IS NOT NULL THEN 'backoffice'
+                WHEN o.source_screen_id IS NULL THEN 'no_qr' ELSE 'qr' END AS origin,
            count(*)::int AS orders, ROUND(SUM(o.total), 2)::text AS revenue
     FROM orders o
     WHERE ${RANGE_WHERE} AND ${SALES_ONLY}

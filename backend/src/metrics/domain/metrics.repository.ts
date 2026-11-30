@@ -31,7 +31,7 @@ export interface MetricsHour {
 }
 
 export interface MetricsOrigin {
-    origin: 'qr' | 'no_qr';
+    origin: 'qr' | 'no_qr' | 'backoffice';
     orders: number;
     revenue: string;
 }
