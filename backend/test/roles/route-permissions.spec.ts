@@ -16,7 +16,7 @@ import { AuditController } from 'src/audit/api/audit.controller';
 import { CatalogThemeController } from 'src/catalog-theme/api/catalog-theme.controller';
 
 // Mirrors the employee grants in database/scripts/001_schema.sql.
-const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update'];
+const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update', 'orders:create'];
 
 // Permisos que solo tiene root (database/scripts/008_root_audit.sql).
 const ROOT_ONLY = ['users:read', 'users:update', 'platform:read'];
@@ -51,6 +51,10 @@ describe('Permisos requeridos por ruta', () => {
     for (const [, codes] of requiredBy(OrdersController)) {
       expect(codes!.every((c) => EMPLOYEE.includes(c))).toBe(true);
     }
+  });
+
+  it('OrdersController.create exige exactamente orders:create', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OrdersController.prototype.create)).toEqual(['orders:create']);
   });
 
   it('el empleado no puede leer contenido ni pantallas', () => {

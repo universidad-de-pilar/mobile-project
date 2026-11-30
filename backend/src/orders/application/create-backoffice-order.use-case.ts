@@ -1,0 +1,39 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { canAccessStore } from "src/tenants/domain/store-access";
+import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
+import { storeNotFound } from "../domain/order.errors";
+import { ORDER_REPOSITORY, type IOrderRepository } from "../domain/order.repository";
+import { placeOrder } from "./place-order";
+
+export interface CreateBackofficeOrderInput {
+    store_id: string;
+    items: { product_id: string; quantity: number }[];
+    customer_name?: string | null;
+    note?: string | null;
+}
+
+@Injectable()
+export class CreateBackofficeOrderUseCase {
+
+    constructor(
+        @Inject(ORDER_REPOSITORY)
+        private readonly orderRepository: IOrderRepository,
+        @Inject(TENANT_REPOSITORY)
+        private readonly tenantRepository: ITenantRepository,
+    ){}
+
+    async execute(tenantId: string, userId: string, input: CreateBackofficeOrderInput){
+        const store = await this.orderRepository.findStoreById(tenantId, input.store_id);
+        // 404 uniforme: no se distingue un local inexistente de uno no asignado.
+        if (!store || !(await canAccessStore(this.tenantRepository, tenantId, userId, store.store_id))) {
+            throw storeNotFound();
+        }
+
+        // El origen QR no aplica: se ignora cualquier source_screen_id.
+        return placeOrder(
+            this.orderRepository, tenantId, store,
+            { items: input.items, customer_name: input.customer_name, note: input.note, source_screen_id: null },
+            userId,
+        );
+    }
+}

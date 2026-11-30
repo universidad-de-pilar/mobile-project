@@ -1,20 +1,29 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUserId } from 'src/auth/api/current-user.decorator';
 import { RequirePermissions } from 'src/roles/api/require-permissions.decorator';
 import { CurrentTenant } from 'src/tenants/api/current-tenant.decorator';
 import { Tenant } from 'src/tenants/domain/tenant.entity';
 import { ChangeOrderStatusUseCase } from '../application/change-order-status.use-case';
+import { CreateBackofficeOrderUseCase } from '../application/create-backoffice-order.use-case';
 import { GetOrderUseCase } from '../application/get-order.use-case';
 import { ListOrdersUseCase } from '../application/list-orders.use-case';
+import { CreateBackofficeOrderDto } from './dto/create-order.dto';
 import { ChangeOrderStatusDto, ListOrdersQueryDto } from './dto/order-admin.dto';
 
 @Controller('orders')
 export class OrdersController {
   constructor(
+    private readonly createBackofficeOrder: CreateBackofficeOrderUseCase,
     private readonly listOrders: ListOrdersUseCase,
     private readonly getOrder: GetOrderUseCase,
     private readonly changeOrderStatus: ChangeOrderStatusUseCase,
   ) {}
+
+  @Post()
+  @RequirePermissions('orders:create')
+  create(@CurrentTenant() tenant: Tenant, @CurrentUserId() userId: string, @Body() dto: CreateBackofficeOrderDto) {
+    return this.createBackofficeOrder.execute(tenant.tenant_id, userId, dto);
+  }
 
   @Get()
   @RequirePermissions('orders:read')

@@ -1,5 +1,5 @@
 import { ValidationPipe } from '@nestjs/common';
-import { CreateOrderDto } from 'src/orders/api/dto/create-order.dto';
+import { CreateBackofficeOrderDto, CreateOrderDto } from 'src/orders/api/dto/create-order.dto';
 
 // Same options as src/main.ts.
 const pipe = new ValidationPipe({ whitelist: true, transform: true });
@@ -34,5 +34,31 @@ describe('CreateOrderDto', () => {
 
     expect(dto).not.toHaveProperty('total');
     expect(dto.items[0]).toEqual({ product_id: id(1), quantity: 2 });
+  });
+});
+
+describe('CreateBackofficeOrderDto', () => {
+  const validateBackoffice = (body: object) =>
+    pipe.transform(body, { type: 'body', metatype: CreateBackofficeOrderDto }) as Promise<CreateBackofficeOrderDto>;
+
+  it('debe exigir store_id uuid', async () => {
+    await expect(validateBackoffice({ items: [item(1)] })).rejects.toMatchObject({ status: 400 });
+    await expect(validateBackoffice({ store_id: 'x', items: [item(1)] })).rejects.toMatchObject({ status: 400 });
+    await expect(validateBackoffice({ store_id: id(9), items: [item(1)] })).resolves.toBeDefined();
+  });
+
+  it('debe rechazar producto repetido y mas de 50 lineas, y aceptar 50', async () => {
+    await expect(validateBackoffice({ store_id: id(9), items: [item(1), item(1)] })).rejects.toMatchObject({ status: 400 });
+    await expect(validateBackoffice({ store_id: id(9), items: Array.from({ length: 51 }, (_, i) => item(i + 1)) })).rejects.toMatchObject({ status: 400 });
+    await expect(validateBackoffice({ store_id: id(9), items: Array.from({ length: 50 }, (_, i) => item(i + 1)) })).resolves.toBeDefined();
+  });
+
+  it('debe aplicar las mismas reglas de items y descartar source_screen_id y totales', async () => {
+    await expect(validateBackoffice({ store_id: id(9), items: [item(1, 51)] })).rejects.toMatchObject({ status: 400 });
+    await expect(validateBackoffice({ store_id: id(9), items: [] })).rejects.toMatchObject({ status: 400 });
+
+    const dto: any = await validateBackoffice({ store_id: id(9), items: [item(1)], source_screen_id: id(5), total: '1' });
+    expect(dto).not.toHaveProperty('source_screen_id');
+    expect(dto).not.toHaveProperty('total');
   });
 });

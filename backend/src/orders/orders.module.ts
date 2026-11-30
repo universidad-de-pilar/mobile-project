@@ -3,6 +3,7 @@ import { TenantsModule } from 'src/tenants/tenants.module';
 import { OrdersController } from './api/orders.controller';
 import { PublicOrdersController } from './api/public-orders.controller';
 import { ChangeOrderStatusUseCase } from './application/change-order-status.use-case';
+import { CreateBackofficeOrderUseCase } from './application/create-backoffice-order.use-case';
 import { CreateOrderUseCase } from './application/create-order.use-case';
 import { GetOrderUseCase } from './application/get-order.use-case';
 import { ListOrdersUseCase } from './application/list-orders.use-case';
@@ -15,6 +16,7 @@ import { PostgreOrderRepository } from './infraestructure/postgre-order.reposito
   providers: [
     { provide: ORDER_REPOSITORY, useClass: PostgreOrderRepository },
     CreateOrderUseCase,
+    CreateBackofficeOrderUseCase,
     ListOrdersUseCase,
     GetOrderUseCase,
     ChangeOrderStatusUseCase,

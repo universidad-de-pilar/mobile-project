@@ -38,9 +38,9 @@ class PostgreOrderTransaction implements IOrderTransaction {
 
     async insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }> {
         const rows = await this.manager.query(
-            `INSERT INTO orders (tenant_id, store_id, order_number, status, source_screen_id, customer_name, note, total)
-             VALUES ($1, $2, $3, 'generada', $4, $5, $6, $7) RETURNING order_id, created_at`,
-            [tenantId, order.store_id, order.order_number, order.source_screen_id, order.customer_name, order.note, order.total],
+            `INSERT INTO orders (tenant_id, store_id, order_number, status, source_screen_id, customer_name, note, total, created_by)
+             VALUES ($1, $2, $3, 'generada', $4, $5, $6, $7, $8) RETURNING order_id, created_at`,
+            [tenantId, order.store_id, order.order_number, order.source_screen_id, order.customer_name, order.note, order.total, order.created_by ?? null],
         );
         return rows[0];
     }
@@ -78,6 +78,14 @@ export class PostgreOrderRepository implements IOrderRepository {
         const rows = await this.dataSource.query(
             'SELECT store_id, name, slug, whatsapp_number FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1',
             [tenantId, slug],
+        );
+        return rows[0] ?? null;
+    }
+
+    async findStoreById(tenantId: string, storeId: string): Promise<OrderStore | null> {
+        const rows = await this.dataSource.query(
+            'SELECT store_id, name, slug, whatsapp_number FROM stores WHERE tenant_id = $1 AND store_id = $2 AND is_active = true LIMIT 1',
+            [tenantId, storeId],
         );
         return rows[0] ?? null;
     }

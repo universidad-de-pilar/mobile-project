@@ -13,8 +13,9 @@ export class OrderItemDto {
     quantity: number;
 }
 
+// Campos comunes del alta publica y del alta desde el backoffice.
 // Prices or totals sent by the client are dropped by the global ValidationPipe (whitelist).
-export class CreateOrderDto {
+class OrderBodyDto {
     @IsArray()
     @ArrayMinSize(1)
     @ArrayMaxSize(50)
@@ -32,8 +33,16 @@ export class CreateOrderDto {
     @IsString()
     @MaxLength(200)
     note?: string;
+}
 
+export class CreateOrderDto extends OrderBodyDto {
     @IsOptional()
     @IsUUID()
     source_screen_id?: string;
+}
+
+// El local viene en el cuerpo y no hay pantalla de origen.
+export class CreateBackofficeOrderDto extends OrderBodyDto {
+    @IsUUID()
+    store_id: string;
 }

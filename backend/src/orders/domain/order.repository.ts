@@ -23,6 +23,8 @@ export interface NewOrder {
     customer_name: string | null;
     note: string | null;
     total: string;
+    // Solo las ordenes cargadas desde el backoffice; las del autopedido no lo envian.
+    created_by?: string;
 }
 
 export interface NewOrderItem {
@@ -83,5 +85,6 @@ export interface IOrderRepository {
     // false when the order is no longer in `from` (lost a race).
     changeStatus(tenantId: string, orderId: string, from: OrderStatus, to: OrderStatus, userId: string): Promise<boolean>;
     findStoreBySlug(tenantId: string, slug: string): Promise<OrderStore | null>;
+    findStoreById(tenantId: string, storeId: string): Promise<OrderStore | null>;
     transaction<T>(work: (tx: IOrderTransaction) => Promise<T>): Promise<T>;
 }
