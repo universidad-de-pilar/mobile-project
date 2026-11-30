@@ -1,3 +1,4 @@
+import type { PaymentMethod } from "src/payments/domain/payment-status";
 import { productsUnavailable, type UnavailableProduct } from "../domain/order.errors";
 import type { IOrderRepository, OrderStore } from "../domain/order.repository";
 
@@ -6,6 +7,8 @@ export interface PlaceOrderInput {
     customer_name?: string | null;
     note?: string | null;
     source_screen_id?: string | null;
+    // Lo resuelve el alta publica; el backoffice crea con NULL y cobra despues.
+    payment_method?: PaymentMethod | null;
 }
 
 // Money is computed in integer cents to avoid float drift.
@@ -52,11 +55,12 @@ export async function placeOrder(
             : null;
         const customerName = input.customer_name || null;
         const note = input.note || null;
+        const paymentMethod = input.payment_method ?? null;
 
         const orderNumber = await tx.nextOrderNumber(tenantId);
         const { order_id, created_at } = await tx.insertOrder(tenantId, {
             store_id: store.store_id, order_number: orderNumber, source_screen_id: sourceScreenId,
-            customer_name: customerName, note, total,
+            customer_name: customerName, note, total, payment_method: paymentMethod, payment_status: 'pendiente',
             ...(createdBy ? { created_by: createdBy } : {}),
         });
         await tx.insertItems(tenantId, order_id, lines.map(({ line_total, ...item }) => item));
@@ -69,6 +73,7 @@ export async function placeOrder(
             customer_name: customerName,
             note,
             total,
+            payment: { method: paymentMethod, status: 'pendiente' as const },
             created_at,
             items: lines,
         };

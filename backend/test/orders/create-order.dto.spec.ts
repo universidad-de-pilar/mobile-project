@@ -35,6 +35,18 @@ describe('CreateOrderDto', () => {
     expect(dto).not.toHaveProperty('total');
     expect(dto.items[0]).toEqual({ product_id: id(1), quantity: 2 });
   });
+
+  it('debe aceptar payment_method cash o mercadopago y rechazar otro valor', async () => {
+    await expect(validate({ items: [item(1)], payment_method: 'cash' })).resolves.toMatchObject({ payment_method: 'cash' });
+    await expect(validate({ items: [item(1)], payment_method: 'mercadopago' })).resolves.toMatchObject({ payment_method: 'mercadopago' });
+    await expect(validate({ items: [item(1)], payment_method: 'tarjeta' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('debe permitir omitir payment_method', async () => {
+    const dto: any = await validate({ items: [item(1)] });
+
+    expect(dto.payment_method).toBeUndefined();
+  });
 });
 
 describe('CreateBackofficeOrderDto', () => {
@@ -60,5 +72,11 @@ describe('CreateBackofficeOrderDto', () => {
     const dto: any = await validateBackoffice({ store_id: id(9), items: [item(1)], source_screen_id: id(5), total: '1' });
     expect(dto).not.toHaveProperty('source_screen_id');
     expect(dto).not.toHaveProperty('total');
+  });
+
+  it('debe descartar payment_method en el alta del backoffice', async () => {
+    const dto: any = await validateBackoffice({ store_id: id(9), items: [item(1)], payment_method: 'cash' });
+
+    expect(dto).not.toHaveProperty('payment_method');
   });
 });

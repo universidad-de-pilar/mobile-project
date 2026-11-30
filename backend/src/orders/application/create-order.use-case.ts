@@ -1,4 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { GetOfferedPaymentMethodsUseCase } from "src/payments/application/get-offered-payment-methods.use-case";
+import { paymentMethodNotOffered, paymentMethodRequired } from "src/payments/domain/payment.errors";
+import type { PaymentMethod } from "src/payments/domain/payment-status";
 import { buildWhatsappParts } from "../domain/whatsapp-message";
 import { storeNotFound } from "../domain/order.errors";
 import { ORDER_REPOSITORY, type IOrderRepository } from "../domain/order.repository";
@@ -9,6 +12,7 @@ export interface CreateOrderInput {
     customer_name?: string | null;
     note?: string | null;
     source_screen_id?: string | null;
+    payment_method?: PaymentMethod;
 }
 
 @Injectable()
@@ -17,6 +21,7 @@ export class CreateOrderUseCase {
     constructor(
         @Inject(ORDER_REPOSITORY)
         private readonly orderRepository: IOrderRepository,
+        private readonly getOfferedPaymentMethods: GetOfferedPaymentMethodsUseCase,
     ){}
 
     async execute(tenantId: string, storeSlug: string, input: CreateOrderInput){
@@ -26,13 +31,22 @@ export class CreateOrderUseCase {
             throw storeNotFound();
         }
 
-        const order = await placeOrder(this.orderRepository, tenantId, store, input, null);
+        const offered = await this.getOfferedPaymentMethods.execute(tenantId);
+        // Con un solo medio ofrecido no hace falta que el cliente lo elija.
+        const paymentMethod = input.payment_method ?? (offered.length === 1 ? offered[0] : undefined);
+        if (!paymentMethod) throw paymentMethodRequired();
+        if (!offered.includes(paymentMethod)) throw paymentMethodNotOffered(paymentMethod);
+
+        const order = await placeOrder(this.orderRepository, tenantId, store, { ...input, payment_method: paymentMethod }, null);
 
         return {
             ...order,
             whatsapp_parts: buildWhatsappParts(
                 store,
-                { order_number: order.order_number, customer_name: order.customer_name, note: order.note, total: order.total },
+                {
+                    order_number: order.order_number, customer_name: order.customer_name, note: order.note, total: order.total,
+                    payment_method: order.payment.method,
+                },
                 order.items,
             ),
         };

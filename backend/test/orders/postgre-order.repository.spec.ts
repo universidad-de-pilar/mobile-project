@@ -31,10 +31,13 @@ describe('PostgreOrderRepository', () => {
   });
 
   describe('insertOrder', () => {
-    const order = { store_id: 's1', order_number: 7, source_screen_id: null, customer_name: null, note: null, total: '10.00' };
+    const order = {
+      store_id: 's1', order_number: 7, source_screen_id: null, customer_name: null, note: null, total: '10.00',
+      payment_method: null, payment_status: 'pendiente',
+    };
     const insert = async (extra: object = {}) => {
       manager.query.mockResolvedValue([{ order_id: 'o1', created_at: new Date() }]);
-      await repository.transaction((tx) => tx.insertOrder('t1', { ...order, ...extra }));
+      await repository.transaction((tx) => tx.insertOrder('t1', { ...order, ...extra } as any));
       return manager.query.mock.calls[0] as [string, unknown[]];
     };
 
@@ -42,14 +45,65 @@ describe('PostgreOrderRepository', () => {
       const [sql, params] = await insert({ created_by: 'u1' });
 
       expect(sql).toContain('created_by');
-      expect(params).toEqual(['t1', 's1', 7, null, null, null, '10.00', 'u1']);
+      expect(params).toEqual(['t1', 's1', 7, null, null, null, '10.00', null, 'pendiente', 'u1']);
     });
 
     it('debe guardar created_by null en el autopedido publico', async () => {
       const [, params] = await insert();
 
-      expect(params[7]).toBeNull();
-      expect(params).toHaveLength(8);
+      expect(params[9]).toBeNull();
+      expect(params).toHaveLength(10);
+    });
+
+    it('debe guardar el medio elegido en el autopedido', async () => {
+      const [sql, params] = await insert({ payment_method: 'cash' });
+
+      expect(sql).toContain('payment_method');
+      expect(params[7]).toBe('cash');
+      expect(params[8]).toBe('pendiente');
+    });
+  });
+
+  describe('list', () => {
+    it('debe filtrar por estado de pago cuando se pide', async () => {
+      dataSource.query
+        .mockResolvedValueOnce([{ total: 0 }])
+        .mockResolvedValueOnce([]);
+
+      await repository.list('t1', { store_id: 's1', payment_status: 'a_reembolsar', offset: 0, limit: 20 });
+
+      const [countSql, countParams] = dataSource.query.mock.calls[0];
+      const [sql, params] = dataSource.query.mock.calls[1];
+      expect(countSql).toContain('o.payment_status = $3');
+      expect(countParams).toEqual(['t1', 's1', 'a_reembolsar']);
+      expect(sql).toContain('o.payment_status = $3');
+      expect(params).toEqual(['t1', 's1', 'a_reembolsar', 20, 0]);
+    });
+  });
+
+  describe('findById', () => {
+    it('debe devolver el pago anidado con sus seis campos', async () => {
+      dataSource.query.mockResolvedValueOnce([{ order_id: 'o1', payment: { method: 'cash', status: 'pendiente' } }]);
+      dataSource.query.mockResolvedValueOnce([]);
+
+      await repository.findById('t1', 'o1');
+
+      const [sql] = dataSource.query.mock.calls[0];
+      expect(sql).toContain("'method', o.payment_method");
+      expect(sql).toContain("'status', o.payment_status");
+      expect(sql).toContain("'confirmed_at', o.payment_confirmed_at");
+      expect(sql).toContain("'refunded_by', o.refunded_by");
+    });
+  });
+
+  describe('changeStatus', () => {
+    it('debe usar el ejecutor recibido para compartir la transaccion', async () => {
+      const tx = { query: jest.fn().mockResolvedValue([[], 1]) };
+
+      await expect(repository.changeStatus('t1', 'o1', 'generada', 'cancelada', 'u1', tx as any)).resolves.toBe(true);
+
+      expect(tx.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE orders SET status = $3'), ['t1', 'o1', 'cancelada', 'u1', 'generada']);
+      expect(dataSource.query).not.toHaveBeenCalled();
     });
   });
 });

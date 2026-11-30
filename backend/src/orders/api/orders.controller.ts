@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUserId } from 'src/auth/api/current-user.decorator';
+import { ConfirmCashPaymentUseCase } from 'src/payments/application/confirm-cash-payment.use-case';
+import { RefundPaymentUseCase } from 'src/payments/application/refund-payment.use-case';
 import { RequirePermissions } from 'src/roles/api/require-permissions.decorator';
 import { CurrentTenant } from 'src/tenants/api/current-tenant.decorator';
 import { Tenant } from 'src/tenants/domain/tenant.entity';
@@ -17,6 +19,8 @@ export class OrdersController {
     private readonly listOrders: ListOrdersUseCase,
     private readonly getOrder: GetOrderUseCase,
     private readonly changeOrderStatus: ChangeOrderStatusUseCase,
+    private readonly confirmCashPayment: ConfirmCashPaymentUseCase,
+    private readonly refundPayment: RefundPaymentUseCase,
   ) {}
 
   @Post()
@@ -46,5 +50,29 @@ export class OrdersController {
     @Body() dto: ChangeOrderStatusDto,
   ) {
     return this.changeOrderStatus.execute(tenant.tenant_id, orderId, userId, dto.status);
+  }
+
+  @Post(':orderId/payment/cash')
+  @HttpCode(200)
+  @RequirePermissions('orders:update')
+  async cash(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUserId() userId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    await this.confirmCashPayment.execute(tenant.tenant_id, orderId, userId);
+    return this.getOrder.execute(tenant.tenant_id, orderId, userId);
+  }
+
+  @Post(':orderId/payment/refund')
+  @HttpCode(200)
+  @RequirePermissions('orders:update')
+  async refund(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUserId() userId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    await this.refundPayment.execute(tenant.tenant_id, orderId, userId);
+    return this.getOrder.execute(tenant.tenant_id, orderId, userId);
   }
 }

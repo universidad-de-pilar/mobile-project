@@ -82,7 +82,7 @@ describe('CreateBackofficeOrderUseCase', () => {
     expect(tx.nextOrderNumber).toHaveBeenCalledWith('t1');
     expect(tx.insertOrder).toHaveBeenCalledWith('t1', {
       store_id: 's1', order_number: 124, source_screen_id: null, customer_name: 'Ana', note: 'Sin hielo',
-      total: '11500.00', created_by: 'u1',
+      total: '11500.00', payment_method: null, payment_status: 'pendiente', created_by: 'u1',
     });
     expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', [
       { line_number: 1, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
@@ -91,6 +91,7 @@ describe('CreateBackofficeOrderUseCase', () => {
     expect(result).toMatchObject({
       order_id: 'o1', order_number: 124, status: 'generada', store: { name: 'Palermo', slug: 'palermo' },
       customer_name: 'Ana', note: 'Sin hielo', total: '11500.00', created_at: createdAt,
+      payment: { method: null, status: 'pendiente' },
     });
     expect(result).not.toHaveProperty('whatsapp_parts');
   });

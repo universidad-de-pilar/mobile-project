@@ -9,14 +9,22 @@ const expectCode = async (promise: Promise<unknown>, type: any, code: string) =>
   expect(error.getResponse()).toMatchObject({ code });
 };
 
+const payment = (status: string | null = null) => ({
+  method: status ? 'cash' : null, status, confirmed_at: null, confirmed_by: null, refunded_at: null, refunded_by: null,
+});
+
 describe('Orders admin use cases', () => {
   const orderRepository = { list: jest.fn(), findById: jest.fn(), changeStatus: jest.fn() };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
+  const tx = { query: jest.fn() };
+  const unitOfWork = { run: jest.fn((work: any) => work(tx)) };
+  const paymentRepository = { findOrderPayment: jest.fn(), markToRefund: jest.fn() };
 
   beforeEach(() => {
     jest.clearAllMocks();
     tenantRepository.isStoreOfTenant.mockResolvedValue(true);
     tenantRepository.allowedStoreIds.mockResolvedValue(null);
+    paymentRepository.findOrderPayment.mockResolvedValue({ store_id: 's1', payment_method: null, payment_status: null });
   });
 
   describe('ListOrdersUseCase', () => {
@@ -42,20 +50,22 @@ describe('Orders admin use cases', () => {
       const result = await useCase().execute('t1', { store_id: 's1' }, 'u1');
 
       expect(orderRepository.list).toHaveBeenCalledWith('t1', {
-        store_id: 's1', status: undefined, from: undefined, to: undefined, offset: 0, limit: 20,
+        store_id: 's1', status: undefined, payment_status: undefined, from: undefined, to: undefined, offset: 0, limit: 20,
       });
       expect(result).toEqual({ data: [{ order_id: 'o1' }], meta: { page: 1, limit: 20, total: 1 } });
     });
 
-    it('debe pasar los filtros y calcular el offset de la pagina', async () => {
+    it('debe pasar los filtros (incluido payment_status) y calcular el offset de la pagina', async () => {
       orderRepository.list.mockResolvedValue({ rows: [], total: 0 });
 
       const result = await useCase().execute('t1', {
-        store_id: 's1', status: 'lista', from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', page: 3, limit: 10,
+        store_id: 's1', status: 'lista', payment_status: 'a_reembolsar',
+        from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', page: 3, limit: 10,
       }, 'u1');
 
       expect(orderRepository.list).toHaveBeenCalledWith('t1', {
-        store_id: 's1', status: 'lista', from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', offset: 20, limit: 10,
+        store_id: 's1', status: 'lista', payment_status: 'a_reembolsar',
+        from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', offset: 20, limit: 10,
       });
       expect(result).toEqual({ data: [], meta: { page: 3, limit: 10, total: 0 } });
     });
@@ -86,13 +96,16 @@ describe('Orders admin use cases', () => {
   });
 
   describe('ChangeOrderStatusUseCase', () => {
-    const useCase = () => new ChangeOrderStatusUseCase(orderRepository as any, tenantRepository as any);
+    const useCase = () => new ChangeOrderStatusUseCase(
+      orderRepository as any, tenantRepository as any, unitOfWork as any, paymentRepository as any,
+    );
 
     it('debe fallar con ORDER_NOT_FOUND si no existe', async () => {
       orderRepository.findById.mockResolvedValue(null);
 
       await expectCode(useCase().execute('t1', 'o1', 'u1', 'en_preparacion'), NotFoundException, 'ORDER_NOT_FOUND');
       expect(orderRepository.changeStatus).not.toHaveBeenCalled();
+      expect(unitOfWork.run).not.toHaveBeenCalled();
     });
 
     it('debe ocultar con ORDER_NOT_FOUND la orden de un local no asignado al empleado', async () => {
@@ -103,28 +116,32 @@ describe('Orders admin use cases', () => {
       expect(orderRepository.changeStatus).not.toHaveBeenCalled();
     });
 
-    it('debe rechazar una transicion invalida sin tocar la orden', async () => {
+    it('debe rechazar una transicion invalida sin abrir la transaccion', async () => {
       orderRepository.findById.mockResolvedValue({ order_id: 'o1', status: 'entregada' });
 
       await expectCode(useCase().execute('t1', 'o1', 'u1', 'generada'), ConflictException, 'INVALID_STATUS_TRANSITION');
       expect(orderRepository.changeStatus).not.toHaveBeenCalled();
+      expect(unitOfWork.run).not.toHaveBeenCalled();
     });
 
-    it('debe cambiar el estado registrando quien y devolver la orden actualizada', async () => {
+    it('debe cambiar el estado dentro de la transaccion y devolver la orden actualizada', async () => {
       orderRepository.findById
-        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada' })
-        .mockResolvedValueOnce({ order_id: 'o1', status: 'en_preparacion' });
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', payment: payment() })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'en_preparacion', total: '100.00', payment: payment() });
       orderRepository.changeStatus.mockResolvedValue(true);
 
       const result = await useCase().execute('t1', 'o1', 'u1', 'en_preparacion');
 
-      expect(orderRepository.changeStatus).toHaveBeenCalledWith('t1', 'o1', 'generada', 'en_preparacion', 'u1');
-      expect(result).toEqual({ order_id: 'o1', status: 'en_preparacion' });
+      expect(unitOfWork.run).toHaveBeenCalledTimes(1);
+      expect(paymentRepository.findOrderPayment).toHaveBeenCalledWith('t1', 'o1', tx);
+      expect(orderRepository.changeStatus).toHaveBeenCalledWith('t1', 'o1', 'generada', 'en_preparacion', 'u1', tx);
+      expect(paymentRepository.markToRefund).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ order_id: 'o1', status: 'en_preparacion', refund_amount: null });
     });
 
     it('debe responder 409 con el estado actual si otro cambio gano la carrera', async () => {
       orderRepository.findById
-        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada' })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', payment: payment() })
         .mockResolvedValueOnce({ order_id: 'o1', status: 'en_preparacion' });
       orderRepository.changeStatus.mockResolvedValue(false);
 
@@ -135,6 +152,65 @@ describe('Orders admin use cases', () => {
         code: 'INVALID_STATUS_TRANSITION',
         details: { from: 'en_preparacion', to: 'en_preparacion', allowed: ['lista', 'cancelada'] },
       });
+      expect(orderRepository.findById).toHaveBeenLastCalledWith('t1', 'o1', tx);
+    });
+
+    it('debe pasar a a_reembolsar una orden cobrada al cancelarla y devolver el monto', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment('confirmado') })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'cancelada', total: '100.00', payment: payment('a_reembolsar') });
+      orderRepository.changeStatus.mockResolvedValue(true);
+      paymentRepository.findOrderPayment.mockResolvedValue({ store_id: 's1', payment_method: 'cash', payment_status: 'confirmado' });
+      paymentRepository.markToRefund.mockResolvedValue(true);
+
+      const result: any = await useCase().execute('t1', 'o1', 'u1', 'cancelada');
+
+      expect(paymentRepository.markToRefund).toHaveBeenCalledWith('t1', 'o1', tx);
+      expect(result.refund_amount).toBe('100.00');
+    });
+
+    it('debe revertir la cancelacion y responder 409 si markToRefund no afecta filas', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment('confirmado') });
+      orderRepository.changeStatus.mockResolvedValue(true);
+      paymentRepository.findOrderPayment.mockResolvedValue({ store_id: 's1', payment_method: 'cash', payment_status: 'confirmado' });
+      paymentRepository.markToRefund.mockResolvedValue(false);
+
+      const error: any = await useCase().execute('t1', 'o1', 'u1', 'cancelada').catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toMatchObject({
+        code: 'INVALID_PAYMENT_TRANSITION',
+        details: { from: 'confirmado', to: 'a_reembolsar' },
+      });
+      expect(paymentRepository.markToRefund).toHaveBeenCalledWith('t1', 'o1', tx);
+    });
+
+    it('debe dejar pendiente el pago de una orden no cobrada al cancelarla, sin reembolso', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment('pendiente') })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'cancelada', total: '100.00', payment: payment('pendiente') });
+      orderRepository.changeStatus.mockResolvedValue(true);
+      paymentRepository.findOrderPayment.mockResolvedValue({ store_id: 's1', payment_method: 'cash', payment_status: 'pendiente' });
+
+      const result: any = await useCase().execute('t1', 'o1', 'u1', 'cancelada');
+
+      expect(paymentRepository.markToRefund).not.toHaveBeenCalled();
+      expect(result.refund_amount).toBeNull();
+      expect(result.payment.status).toBe('pendiente');
+    });
+
+    it('debe cancelar una orden anterior a la funcionalidad (pago NULL) sin acciones de pago', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment() })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'cancelada', total: '100.00', payment: payment() });
+      orderRepository.changeStatus.mockResolvedValue(true);
+
+      const result: any = await useCase().execute('t1', 'o1', 'u1', 'cancelada');
+
+      expect(paymentRepository.markToRefund).not.toHaveBeenCalled();
+      expect(result.refund_amount).toBeNull();
+      expect(result.payment.status).toBeNull();
     });
   });
 });

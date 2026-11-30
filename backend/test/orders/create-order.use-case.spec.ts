@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { CreateOrderUseCase } from 'src/orders/application/create-order.use-case';
 
 describe('CreateOrderUseCase', () => {
@@ -12,13 +12,15 @@ describe('CreateOrderUseCase', () => {
     insertItems: jest.fn(),
   };
   const orderRepository = { findStoreBySlug: jest.fn(), transaction: jest.fn((work: any) => work(tx)) };
-  const useCase = new CreateOrderUseCase(orderRepository as any);
+  const offeredMethods = { execute: jest.fn() };
+  const useCase = new CreateOrderUseCase(orderRepository as any, offeredMethods as any);
   const agua = { product_id: 'p1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
   const sandwich = { product_id: 'p2', name: 'Sándwich', price: '8500.00', is_available: true };
 
   beforeEach(() => {
     jest.clearAllMocks();
     orderRepository.findStoreBySlug.mockResolvedValue(store);
+    offeredMethods.execute.mockResolvedValue(['cash']);
     tx.findProducts.mockResolvedValue([agua, sandwich]);
     tx.isActiveScreen.mockResolvedValue(true);
     tx.nextOrderNumber.mockResolvedValue(123);
@@ -39,6 +41,7 @@ describe('CreateOrderUseCase', () => {
     expect(error).toBeInstanceOf(NotFoundException);
     expect(error.getResponse()).toMatchObject({ code: 'STORE_NOT_FOUND' });
     expect(orderRepository.transaction).not.toHaveBeenCalled();
+    expect(offeredMethods.execute).not.toHaveBeenCalled();
   });
 
   it('debe registrar el pedido recalculando precios y total con los precios de la base', async () => {
@@ -49,7 +52,8 @@ describe('CreateOrderUseCase', () => {
     expect(tx.findProducts).toHaveBeenCalledWith('t1', 's1', ['p1', 'p2']);
     expect(tx.nextOrderNumber).toHaveBeenCalledWith('t1');
     expect(tx.insertOrder).toHaveBeenCalledWith('t1', {
-      store_id: 's1', order_number: 123, source_screen_id: 'sc1', customer_name: 'Ana', note: 'Sin hielo', total: '11500.00',
+      store_id: 's1', order_number: 123, source_screen_id: 'sc1', customer_name: 'Ana', note: 'Sin hielo',
+      total: '11500.00', payment_method: 'cash', payment_status: 'pendiente',
     });
     expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', [
       { line_number: 1, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
@@ -58,6 +62,7 @@ describe('CreateOrderUseCase', () => {
     expect(result).toMatchObject({
       order_id: 'o1', order_number: 123, status: 'generada', store: { name: 'Palermo', slug: 'palermo' },
       customer_name: 'Ana', note: 'Sin hielo', total: '11500.00', created_at: createdAt,
+      payment: { method: 'cash', status: 'pendiente' },
     });
     expect(result.items).toEqual([
       { line_number: 1, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2, line_total: '3000.00' },
@@ -70,9 +75,43 @@ describe('CreateOrderUseCase', () => {
 
     expect(whatsapp_parts).toHaveLength(1);
     expect(whatsapp_parts[0].text).toBe(
-      'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\nTotal: $11.500,00',
+      'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\nTotal: $11.500,00',
     );
     expect(whatsapp_parts[0].url).toMatch(/^https:\/\/wa\.me\/5491112345678\?text=/);
+  });
+
+  it('debe usar el unico medio ofrecido si no se envia payment_method', async () => {
+    const result = await useCase.execute('t1', 'palermo', dto());
+
+    expect(offeredMethods.execute).toHaveBeenCalledWith('t1');
+    expect(result.payment).toEqual({ method: 'cash', status: 'pendiente' });
+    expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({ payment_method: 'cash' }));
+  });
+
+  it('debe aceptar el medio ofrecido que envia el cliente', async () => {
+    const result = await useCase.execute('t1', 'palermo', dto({ payment_method: 'cash' }));
+
+    expect(result.payment).toEqual({ method: 'cash', status: 'pendiente' });
+  });
+
+  it('debe fallar con 400 PAYMENT_METHOD_REQUIRED si se ofrecen varios medios y no se envia ninguno', async () => {
+    offeredMethods.execute.mockResolvedValue(['cash', 'mercadopago']);
+
+    const error: any = await useCase.execute('t1', 'palermo', dto()).catch((e) => e);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect(error.getResponse()).toMatchObject({ statusCode: 400, code: 'PAYMENT_METHOD_REQUIRED' });
+    expect(orderRepository.transaction).not.toHaveBeenCalled();
+  });
+
+  it('debe fallar con 400 PAYMENT_METHOD_NOT_OFFERED si el medio no esta habilitado', async () => {
+    const error: any = await useCase.execute('t1', 'palermo', dto({ payment_method: 'mercadopago' })).catch((e) => e);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect(error.getResponse()).toMatchObject({
+      statusCode: 400, code: 'PAYMENT_METHOD_NOT_OFFERED', details: { payment_method: 'mercadopago' },
+    });
+    expect(orderRepository.transaction).not.toHaveBeenCalled();
   });
 
   it('debe lanzar 409 PRODUCTS_UNAVAILABLE con details y no guardar nada', async () => {

@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { DbModule } from 'src/db/db.module';
+import { PaymentsModule } from 'src/payments/payments.module';
 import { TenantsModule } from 'src/tenants/tenants.module';
 import { OrdersController } from './api/orders.controller';
 import { PublicOrdersController } from './api/public-orders.controller';
@@ -11,7 +13,7 @@ import { ORDER_REPOSITORY } from './domain/order.repository';
 import { PostgreOrderRepository } from './infraestructure/postgre-order.repository';
 
 @Module({
-  imports: [TenantsModule],
+  imports: [TenantsModule, PaymentsModule, DbModule],
   controllers: [PublicOrdersController, OrdersController],
   providers: [
     { provide: ORDER_REPOSITORY, useClass: PostgreOrderRepository },

@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource, EntityManager } from "typeorm";
+import type { SqlExecutor } from "src/db/unit-of-work";
 import { OrderStatus } from "../domain/order-status";
 import {
     IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderDetail, OrderListFilter, OrderProduct, OrderStore, OrderSummary,
@@ -38,9 +39,13 @@ class PostgreOrderTransaction implements IOrderTransaction {
 
     async insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }> {
         const rows = await this.manager.query(
-            `INSERT INTO orders (tenant_id, store_id, order_number, status, source_screen_id, customer_name, note, total, created_by)
-             VALUES ($1, $2, $3, 'generada', $4, $5, $6, $7, $8) RETURNING order_id, created_at`,
-            [tenantId, order.store_id, order.order_number, order.source_screen_id, order.customer_name, order.note, order.total, order.created_by ?? null],
+            `INSERT INTO orders (tenant_id, store_id, order_number, status, source_screen_id, customer_name, note, total,
+                                 payment_method, payment_status, created_by)
+             VALUES ($1, $2, $3, 'generada', $4, $5, $6, $7, $8, $9, $10) RETURNING order_id, created_at`,
+            [
+                tenantId, order.store_id, order.order_number, order.source_screen_id, order.customer_name, order.note, order.total,
+                order.payment_method, order.payment_status, order.created_by ?? null,
+            ],
         );
         return rows[0];
     }
@@ -62,6 +67,11 @@ const SUMMARY_SELECT = `
            (SELECT count(*)::int FROM order_items i WHERE i.order_id = o.order_id) AS items_count,
            CASE WHEN s.screen_id IS NULL THEN NULL
                 ELSE json_build_object('screen_id', s.screen_id, 'name', s.name) END AS source_screen,
+           json_build_object(
+               'method', o.payment_method, 'status', o.payment_status,
+               'confirmed_at', o.payment_confirmed_at, 'confirmed_by', o.payment_confirmed_by,
+               'refunded_at', o.refunded_at, 'refunded_by', o.refunded_by
+           ) AS payment,
            o.created_at, o.status_changed_at, o.status_changed_by
     FROM orders o
     LEFT JOIN screens s ON s.screen_id = o.source_screen_id AND s.tenant_id = o.tenant_id`;
@@ -98,6 +108,7 @@ export class PostgreOrderRepository implements IOrderRepository {
         const params: unknown[] = [tenantId, filter.store_id];
         let where = 'o.tenant_id = $1 AND o.store_id = $2';
         if (filter.status) { params.push(filter.status); where += ` AND o.status = $${params.length}`; }
+        if (filter.payment_status) { params.push(filter.payment_status); where += ` AND o.payment_status = $${params.length}`; }
         if (filter.from) { params.push(filter.from); where += ` AND o.created_at >= $${params.length}`; }
         if (filter.to) { params.push(filter.to); where += ` AND o.created_at < $${params.length}`; }
 
@@ -109,10 +120,11 @@ export class PostgreOrderRepository implements IOrderRepository {
         return { rows, total };
     }
 
-    async findById(tenantId: string, orderId: string): Promise<OrderDetail | null> {
-        const rows = await this.dataSource.query(`${SUMMARY_SELECT} WHERE o.tenant_id = $1 AND o.order_id = $2`, [tenantId, orderId]);
+    async findById(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderDetail | null> {
+        const executor = tx ?? this.dataSource;
+        const rows = await executor.query(`${SUMMARY_SELECT} WHERE o.tenant_id = $1 AND o.order_id = $2`, [tenantId, orderId]);
         if (!rows[0]) return null;
-        const items = await this.dataSource.query(
+        const items = await executor.query(
             `SELECT line_number, product_id, product_name, unit_price, quantity, line_total
              FROM order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY line_number`,
             [tenantId, orderId],
@@ -120,9 +132,11 @@ export class PostgreOrderRepository implements IOrderRepository {
         return { ...rows[0], items };
     }
 
-    async changeStatus(tenantId: string, orderId: string, from: OrderStatus, to: OrderStatus, userId: string): Promise<boolean> {
+    async changeStatus(
+        tenantId: string, orderId: string, from: OrderStatus, to: OrderStatus, userId: string, tx?: SqlExecutor,
+    ): Promise<boolean> {
         // For UPDATE, TypeORM's postgres driver returns [rows, affectedCount].
-        const [, affected] = await this.dataSource.query(
+        const [, affected] = await (tx ?? this.dataSource).query(
             `UPDATE orders SET status = $3, status_changed_at = now(), status_changed_by = $4, updated_at = now()
              WHERE tenant_id = $1 AND order_id = $2 AND status = $5`,
             [tenantId, orderId, to, userId, from],

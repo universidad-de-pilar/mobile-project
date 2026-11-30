@@ -1,7 +1,8 @@
 import { Type } from "class-transformer";
 import {
-    ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
+    ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
 } from "class-validator";
+import { PAYMENT_METHODS, type PaymentMethod } from "src/payments/domain/payment-status";
 
 export class OrderItemDto {
     @IsUUID()
@@ -39,6 +40,11 @@ export class CreateOrderDto extends OrderBodyDto {
     @IsOptional()
     @IsUUID()
     source_screen_id?: string;
+
+    // Opcional: si hay un solo medio ofrecido se usa ese.
+    @IsOptional()
+    @IsIn(PAYMENT_METHODS)
+    payment_method?: PaymentMethod;
 }
 
 // El local viene en el cuerpo y no hay pantalla de origen.

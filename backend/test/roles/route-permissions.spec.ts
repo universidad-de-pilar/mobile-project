@@ -14,6 +14,10 @@ import { UsersAdminController } from 'src/platform/api/users-admin.controller';
 import { PlatformMetricsController } from 'src/platform/api/platform-metrics.controller';
 import { AuditController } from 'src/audit/api/audit.controller';
 import { CatalogThemeController } from 'src/catalog-theme/api/catalog-theme.controller';
+import { PaymentMethodsController } from 'src/payments/api/payment-methods.controller';
+import { PublicPaymentMethodsController } from 'src/payments/api/public-payment-methods.controller';
+import { IS_PUBLIC_KEY } from 'src/auth/api/public.decorator';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
 // Mirrors the employee grants in database/scripts/001_schema.sql.
 const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update', 'orders:create'];
@@ -29,7 +33,7 @@ const requiredBy = (controller: any) =>
 describe('Permisos requeridos por ruta', () => {
   it.each([
     ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
-    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController,
+    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController, PaymentMethodsController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
       expect({ name, codes: codes?.length }).toEqual({ name, codes: expect.any(Number) });
@@ -92,6 +96,27 @@ describe('Permisos requeridos por ruta', () => {
       expect(codes).toEqual(['catalog_theme:update']);
     }
     expect(EMPLOYEE).not.toContain('catalog_theme:update');
+  });
+
+  it('PaymentMethodsController: GET exige orders:read y PATCH payments:manage (root y owner, no employee)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, PaymentMethodsController.prototype.get)).toEqual(['orders:read']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, PaymentMethodsController.prototype.update)).toEqual(['payments:manage']);
+    expect(EMPLOYEE).not.toContain('payments:manage');
+  });
+
+  it('cobrar en efectivo y marcar reembolsado exigen orders:update', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OrdersController.prototype.cash)).toEqual(['orders:update']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OrdersController.prototype.refund)).toEqual(['orders:update']);
+  });
+
+  it('cobrar en efectivo y marcar reembolsado responden 200', () => {
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, OrdersController.prototype.cash)).toBe(200);
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, OrdersController.prototype.refund)).toBe(200);
+  });
+
+  it('la lista pública de medios no exige sesión ni permisos', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, PublicPaymentMethodsController.prototype.get)).toBe(true);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, PublicPaymentMethodsController.prototype.get)).toBeUndefined();
   });
 
   it('MetricsController exige metrics:read en todas sus rutas', () => {

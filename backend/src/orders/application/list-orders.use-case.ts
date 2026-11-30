@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import type { PaymentStatus } from "src/payments/domain/payment-status";
 import { canAccessStore } from "src/tenants/domain/store-access";
 import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
 import { storeNotFound } from "../domain/order.errors";
@@ -8,6 +9,7 @@ import { OrderStatus } from "../domain/order-status";
 export interface ListOrdersQuery {
     store_id: string;
     status?: OrderStatus;
+    payment_status?: PaymentStatus;
     from?: string;
     to?: string;
     page?: number;
@@ -31,8 +33,8 @@ export class ListOrdersUseCase {
         const page = query.page ?? 1;
         const limit = query.limit ?? 20;
         const { rows, total } = await this.orderRepository.list(tenantId, {
-            store_id: query.store_id, status: query.status, from: query.from, to: query.to,
-            offset: (page - 1) * limit, limit,
+            store_id: query.store_id, status: query.status, payment_status: query.payment_status,
+            from: query.from, to: query.to, offset: (page - 1) * limit, limit,
         });
         return { data: rows, meta: { page, limit, total } };
     }

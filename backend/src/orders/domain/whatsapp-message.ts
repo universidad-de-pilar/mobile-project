@@ -1,7 +1,12 @@
+import { paymentMethodLabel, type PaymentMethod } from 'src/payments/domain/payment-status';
+
 export const WHATSAPP_MAX_PART_CHARS = 1500;
 
 export interface WhatsappStore { name: string; whatsapp_number: string | null }
-export interface WhatsappOrder { order_number: number; customer_name: string | null; note: string | null; total: string }
+export interface WhatsappOrder {
+    order_number: number; customer_name: string | null; note: string | null; total: string;
+    payment_method?: PaymentMethod | null;
+}
 export interface WhatsappLine { product_name: string; quantity: number; unit_price: string; line_total: string }
 export interface WhatsappPart { part: number; total: number; text: string; url: string }
 
@@ -43,6 +48,7 @@ export function buildWhatsappParts(store: WhatsappStore, order: WhatsappOrder, l
         `Local: ${store.name}`,
         ...(order.customer_name ? [`Cliente: ${order.customer_name}`] : []),
         ...(order.note ? [`Nota: ${order.note}`] : []),
+        ...(order.payment_method ? [`Pago: ${paymentMethodLabel(order.payment_method)}`] : []),
     ].join('\n');
     const items = lines.map((l) => `${l.quantity} x ${l.product_name} — ${formatMoney(l.line_total)}`);
     const totalLine = `Total: ${formatMoney(order.total)}`;

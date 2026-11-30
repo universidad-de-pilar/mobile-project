@@ -1,5 +1,6 @@
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsISO8601, IsOptional, IsUUID, Max, Min } from "class-validator";
+import { PAYMENT_STATUSES, type PaymentStatus } from "src/payments/domain/payment-status";
 import { ORDER_STATUSES, type OrderStatus } from "../../domain/order-status";
 
 export class ListOrdersQueryDto {
@@ -9,6 +10,10 @@ export class ListOrdersQueryDto {
     @IsOptional()
     @IsIn(ORDER_STATUSES)
     status?: OrderStatus;
+
+    @IsOptional()
+    @IsIn(PAYMENT_STATUSES)
+    payment_status?: PaymentStatus;
 
     @IsOptional()
     @IsISO8601()

@@ -1,3 +1,5 @@
+import type { SqlExecutor } from 'src/db/unit-of-work';
+import type { PaymentMethod, PaymentStatus } from 'src/payments/domain/payment-status';
 import type { OrderStatus } from './order-status';
 
 export const ORDER_REPOSITORY = Symbol('ORDER_REPOSITORY')
@@ -23,6 +25,10 @@ export interface NewOrder {
     customer_name: string | null;
     note: string | null;
     total: string;
+    // NULL en el alta del backoffice con cobro posterior.
+    payment_method: PaymentMethod | null;
+    // Toda orden nueva arranca con el pago pendiente.
+    payment_status: PaymentStatus;
     // Solo las ordenes cargadas desde el backoffice; las del autopedido no lo envian.
     created_by?: string;
 }
@@ -44,6 +50,15 @@ export interface IOrderTransaction {
     insertItems(tenantId: string, orderId: string, items: NewOrderItem[]): Promise<void>;
 }
 
+export interface OrderPayment {
+    method: PaymentMethod | null;
+    status: PaymentStatus | null;
+    confirmed_at: string | null;
+    confirmed_by: string | null;
+    refunded_at: string | null;
+    refunded_by: string | null;
+}
+
 export interface OrderSummary {
     order_id: string;
     order_number: number;
@@ -54,6 +69,7 @@ export interface OrderSummary {
     total: string;
     items_count: number;
     source_screen: { screen_id: string; name: string } | null;
+    payment: OrderPayment;
     created_at: Date;
     status_changed_at: Date;
     status_changed_by: string | null;
@@ -73,6 +89,7 @@ export interface OrderDetail extends OrderSummary {
 export interface OrderListFilter {
     store_id: string;
     status?: OrderStatus;
+    payment_status?: PaymentStatus;
     from?: string;
     to?: string;
     offset: number;
@@ -81,9 +98,10 @@ export interface OrderListFilter {
 
 export interface IOrderRepository {
     list(tenantId: string, filter: OrderListFilter): Promise<{ rows: OrderSummary[]; total: number }>;
-    findById(tenantId: string, orderId: string): Promise<OrderDetail | null>;
+    // `tx` permite leer la orden dentro de la transaccion de la cancelacion.
+    findById(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderDetail | null>;
     // false when the order is no longer in `from` (lost a race).
-    changeStatus(tenantId: string, orderId: string, from: OrderStatus, to: OrderStatus, userId: string): Promise<boolean>;
+    changeStatus(tenantId: string, orderId: string, from: OrderStatus, to: OrderStatus, userId: string, tx?: SqlExecutor): Promise<boolean>;
     findStoreBySlug(tenantId: string, slug: string): Promise<OrderStore | null>;
     findStoreById(tenantId: string, storeId: string): Promise<OrderStore | null>;
     transaction<T>(work: (tx: IOrderTransaction) => Promise<T>): Promise<T>;

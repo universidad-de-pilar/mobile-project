@@ -36,6 +36,26 @@ describe('buildWhatsappParts', () => {
     expect(part.text).toBe('Pedido #123\nLocal: Palermo\n\n2 x Agua — $3.000,00\n\nTotal: $3.000,00');
   });
 
+  it('debe agregar la linea Pago con el medio guardado, despues de Cliente y Nota', () => {
+    const parts = buildWhatsappParts(store, order({ payment_method: 'cash' }), [line('Agua 500 ml')]);
+
+    expect(parts[0].text).toBe(
+      'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n\nTotal: $3.000,00',
+    );
+  });
+
+  it('debe mostrar Mercado Pago cuando ese es el medio de la orden', () => {
+    const [part] = buildWhatsappParts(store, order({ payment_method: 'mercadopago' }), [line('Agua')]);
+
+    expect(part.text).toContain('\nPago: Mercado Pago\n');
+  });
+
+  it('debe omitir la linea Pago en las ordenes sin medio (anteriores a la funcionalidad)', () => {
+    const [part] = buildWhatsappParts(store, order(), [line('Agua')]);
+
+    expect(part.text).not.toContain('Pago:');
+  });
+
   it('debe dividir en partes de a lo sumo 1500 caracteres sin cortar lineas de item', () => {
     const lines = Array.from({ length: 40 }, (_, i) => line(`Producto numero ${i + 1} ${'x'.repeat(50)}`, 1, '100.00', '100.00'));
 
