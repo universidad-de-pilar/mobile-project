@@ -1,6 +1,6 @@
 # Pendiente: métodos de pago (efectivo y Mercado Pago)
 
-Estado: pendiente, posterior al MVP. Decisiones aprobadas; sin RF, estimación ni release asignado.
+Estado: en curso: entrega 1 implementada (2026-11-30). Entregas 2 a 4 pendientes. Decisiones aprobadas; sin RF, estimación ni release asignado.
 
 ## Objetivo
 
@@ -9,8 +9,8 @@ Que cada orden registre cómo paga el cliente (efectivo o Mercado Pago) y si el 
 ## Situación actual
 
 - "Pagos en línea" está **fuera del alcance** del MVP (`docs/funcional.md`, sección 3; `docs/planificacion.md`, "Alcance y exclusiones"). Esta tarea reemplaza esa exclusión cuando se planifique.
-- La orden (`orders`, `docs/modelo-datos.md` 6.5) no tiene datos de pago: solo `status` (`generada`, `en_preparacion`, `lista`, `entregada`, `cancelada`), total y datos del cliente.
-- El cobro hoy ocurre en el local, fuera del sistema.
+- La orden (`orders`, `docs/modelo-datos.md` 6.5) suma en la entrega 1 el medio y el estado del pago, separados de `status` (`generada`, `en_preparacion`, `lista`, `entregada`, `cancelada`). Antes de esa entrega solo tenía estado, total y datos del cliente.
+- El cobro ocurre en el local, fuera del sistema; la entrega 1 registra el cobro en efectivo, quién lo confirmó y el reembolso manual.
 
 ## Alcance propuesto
 
@@ -43,6 +43,28 @@ Que cada orden registre cómo paga el cliente (efectivo o Mercado Pago) y si el 
 | Elección del medio de pago por el cliente | APROBADA | Al pagar, el cliente elige entre los medios activos. Si hay uno solo activo, no se muestra la pantalla de selección y se usa ese. |
 | Cancelación de órdenes pagadas y reembolsos | APROBADA | Reembolso manual con registro interno. Una orden pagada siempre se puede cancelar; su pago pasa a "a reembolsar" y el diálogo informa el monto a devolver. El empleado devuelve el dinero (efectivo en mano; Mercado Pago desde su cuenta) y lo marca "Reembolsado" en el backoffice, que registra quién, cuándo y el monto. Métricas: total reembolsado y órdenes pendientes de reembolso. Se descartó el reembolso automático por ahora porque puede fallar por saldo insuficiente o plazo vencido y trabar al empleado; puede agregarse después sobre este mismo modelo. |
 | Cobro de órdenes cargadas desde el backoffice | APROBADA | Primero se crea la orden y luego, en la misma pantalla, junto a "Pedido #123", se ofrecen los medios activos: "Cobrado en efectivo" (confirma el pago a nombre del empleado), "Cobrar con QR" (asigna el cobro al QR impreso del local; la pantalla muestra solo un estado de espera con el monto y cambia a "Pagado" cuando Mercado Pago confirma; se puede cancelar y se libera si vence) y "Cobrar después" (pago pendiente, se cobra desde el listado). No se muestra ningún QR en pantalla. Se descartó elegir el método antes de confirmar porque un cobro fallido dejaría la orden con un método no usado. |
+
+## Decisiones de implementación (D1-D15)
+
+Aprobadas el 2026-11-29/30 junto con el diseño de `diseno-mercado-pago.md` y el contrato de la entrega 1. Rigen la implementación por entregas.
+
+| ID | Decisión | Estado | Detalle |
+| --- | --- | --- | --- |
+| D1 | Orders API de Mercado Pago para checkout online y QR | APROBADA | Se usa la Orders API (`POST /v1/orders`) para el checkout online y el cobro por QR; no la Preferences API. |
+| D2 | Sin SDK de Mercado Pago | APROBADA | Las llamadas se hacen con `fetch` y el cifrado con `node:crypto`; no se agrega la dependencia del SDK. |
+| D3 | `POST /webhooks/mercadopago` sin `X-Tenant-Slug` | APROBADA | La ruta queda exenta en el middleware; el tenant se resuelve por `user_id` y la firma es obligatoria. |
+| D4 | Vuelta del OAuth en el backoffice web | APROBADA | La página de vuelta del backoffice envía `code` y `state` autenticados al backend. |
+| D5 | Mercado Pago caído al confirmar un pedido online | APROBADA | La orden queda con pago pendiente y se cobra en el local; no se pierde la venta. |
+| D6 | Vencimiento del checkout y cancelación | APROBADA | El checkout vence a los 30 minutos; cancelar la orden cancela el cobro de Mercado Pago; un pago aprobado sobre una orden cancelada pasa a "a reembolsar". |
+| D7 | WhatsApp y estado público del pago | APROBADA | El WhatsApp se ofrece al volver del checkout con el estado del pago; hay un endpoint público de estado de pago por `order_id`. |
+| D8 | Renovación del token al usarlo | APROBADA | Se renueva al usar el token, sin tareas programadas; si falla, Mercado Pago queda desconectado. |
+| D9 | Clave de cifrado de tokens | APROBADA | `MP_TOKENS_KEY` en variable de entorno y cifrado AES-256-GCM. |
+| D10 | Órdenes anteriores a la funcionalidad | APROBADA | Quedan con `payment_status` `NULL`, fuera de las métricas de pago y sin acciones de pago; se confirmó que son de desarrollo. |
+| D11 | Desactivar Mercado Pago | APROBADA | Borra la conexión y los tokens; reactivar repite OAuth. |
+| D12 | Permisos de pagos | APROBADA | `payments:manage` (root, owner); efectivo, QR y reembolso con `orders:update`. |
+| D13 | Medios activos como columnas del comercio | APROBADA | `tenants.cash_enabled` (default `true`) y `tenants.mercadopago_enabled` (default `false`), con al menos uno activo. |
+| D14 | `payment_method` opcional en el alta pública | APROBADA | Si falta y hay un solo medio ofrecido, se usa ese; si hay varios, 400. |
+| D15 | "Cobrar después" en el backoffice | APROBADA | Deja `payment_method` en `NULL` hasta que se cobra. |
 
 ## Regla de pago confirmado
 

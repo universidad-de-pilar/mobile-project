@@ -12,6 +12,7 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Cambia en R1 | `tenants` (columnas `slug`, `last_order_number`), `stores` (columnas `slug`, `whatsapp_number`, `created_at`) |
 | Nuevas en R1 | `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items` |
 | Nuevas en R2 | `users_permissions` (sección 6.7), `root_audit_log` (sección 6.8) y `catalog_themes` (sección 6.9) |
+| Cambia en la entrega 1 de pagos (HU-33) | `tenants` (`cash_enabled`, `mercadopago_enabled`), `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by`) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -198,6 +199,8 @@ erDiagram
 | `is_active` | BOOLEAN | no | `TRUE` | | Ya existe. `FALSE` = tenant suspendido (RF-035): sus rutas, incluido el login, responden 503 `TENANT_SUSPENDED` hasta reactivarlo. |
 | `slug` | VARCHAR(30) | no | | UNIQUE `uq_tenants_slug`; CHECK `ck_tenants_slug_format`: `slug ~ '^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$'`; CHECK `ck_tenants_slug_reserved` (ver script 006): `slug NOT IN ('www','api','app','admin','screen','assets','inspector','manifest','public','expo-dev-plugins')` | Es el **primer segmento de las rutas públicas** del tenant (`mostrador.io/local1`, en local `localhost:8081/local1`); el cliente lo envía en `X-Tenant-Slug` (en el backoffice, que vive en `/admin` sin slug, se envía el comercio activo de la sesión). El patrón exige 3 a 30 caracteres en minúscula, solo letras, números y guion (RF-001) y además no empieza ni termina en guion. Además de las rutas propias de la web (`screen`, `assets`, `inspector`, `manifest`, `public`) se reservan `expo-dev-plugins` y los nombres de la plataforma (`www`, `api`, `app`, `admin`). |
 | `last_order_number` | INTEGER | no | `0` | CHECK `>= 0` | Contador del número público de pedido por tenant; se incrementa con `UPDATE ... RETURNING` dentro de la transacción del pedido. |
+| `cash_enabled` | BOOLEAN | no | `TRUE` | CHECK `ck_tenants_payment_method` (junto con `mercadopago_enabled`): al menos uno activo | Indica si el efectivo se ofrece en el autopedido (HU-33). El default cubre a los comercios existentes y nuevos. Se agrega con `database/scripts/011_payments_base.sql`. |
+| `mercadopago_enabled` | BOOLEAN | no | `FALSE` | mismo CHECK | Indica si Mercado Pago se ofrece. En la entrega 1 no se puede activar (la conexión llega en la entrega 2), por eso el default es `FALSE`. |
 
 Índices:
 
@@ -397,6 +400,12 @@ Se crea con `database/scripts/005_screen_pairings.sql`.
 | `status_changed_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Cuándo cambió el estado por última vez (RF-032). Al crear, igual a `created_at`. |
 | `status_changed_by` | UUID | sí | `NULL` | FK `users` | Quién cambió el estado por última vez (RF-032). `NULL` mientras el pedido siga en el estado inicial (lo crea un cliente anónimo). |
 | `created_by` | UUID | sí | `NULL` | FK `users` (sin `ON DELETE`, igual que `status_changed_by`: los usuarios no se borran físicamente) | Usuario que cargó la orden desde el backoffice (HU-32, sin RF). `NULL` cuando la creó un cliente anónimo desde el catálogo público. Con valor, el origen en las métricas es `backoffice` y tiene prioridad sobre `source_screen_id`; se descartó una columna `origin` explícita porque duplicaría el dato y podría contradecirse. Se agrega con `database/scripts/010_orders_created_by.sql`. |
+| `payment_method` | VARCHAR(20) | sí | `NULL` | CHECK `ck_orders_payment_method`: `IN ('cash','mercadopago')` | Medio elegido para la orden (HU-33). `NULL` en el alta del backoffice con cobro posterior y en las órdenes anteriores a la funcionalidad. Se agrega con `database/scripts/011_payments_base.sql`. |
+| `payment_status` | VARCHAR(20) | sí | `NULL` | CHECK `ck_orders_payment_status`: `IN ('pendiente','confirmado','a_reembolsar','reembolsado')` | Estado del pago, separado de `status` (preparación). `NULL` identifica una orden anterior a la funcionalidad: no tiene acciones de pago y queda fuera de las métricas de pago. Toda orden nueva arranca en `pendiente`. |
+| `payment_confirmed_at` | TIMESTAMPTZ | sí | `NULL` | | Cuándo se confirmó el pago. En efectivo lo setea el empleado; en Mercado Pago lo seteará la notificación (entrega 3). |
+| `payment_confirmed_by` | UUID | sí | `NULL` | FK `users` | Quién confirmó el cobro en efectivo. `NULL` para Mercado Pago y para las órdenes anteriores. |
+| `refunded_at` | TIMESTAMPTZ | sí | `NULL` | | Cuándo el empleado marcó el reembolso. Las métricas de reembolsos se cuentan por esta fecha. |
+| `refunded_by` | UUID | sí | `NULL` | FK `users` | Quién marcó el reembolso. |
 | `created_at`, `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
 
 Índices:
@@ -406,6 +415,7 @@ Se crea con `database/scripts/005_screen_pairings.sql`.
 | `uq_orders_tenant_number` | UNIQUE (`tenant_id`, `order_number`) | Impide números repetidos dentro del tenant y permite buscar un pedido por su número. |
 | `ix_orders_store_created` | (`tenant_id`, `store_id`, `created_at` DESC) | Listado del backoffice, más recientes primero, por local y rango de fechas (RF-031). |
 | `ix_orders_store_status_created` | (`tenant_id`, `store_id`, `status`, `created_at` DESC) | Mismo listado filtrado por estado, que es el filtro más usado por el local (RF-031). |
+| `ix_orders_store_payment_status` | (`tenant_id`, `store_id`, `payment_status`, `created_at` DESC) | Cobrar desde el listado y contar las órdenes pendientes de reembolso de un local, sin filtro de fecha (HU-33). Se agrega con el script 011. |
 
 ### 6.6 `order_items`
 
@@ -489,7 +499,7 @@ No agrega índices: la PK por `tenant_id` es la única consulta (buscar el tema 
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
 
-`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `order_items_pkey`.
+`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`.
 
 El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.6); el script debe copiar ese texto al comentario. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
 
@@ -497,7 +507,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `010`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `010`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -525,6 +535,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | --- | --- |
 | `tenants.slug`, `tenants.is_active` | RF-001, RF-002 |
 | `tenants.last_order_number` | RF-030, RF-034 (número "Pedido #N") |
+| `tenants.cash_enabled`, `tenants.mercadopago_enabled` (script 011) | Sin RF propio: medios de pago activos del comercio (HU-33) |
 | `stores`, `stores.slug` | RF-003, RF-004, RF-025 |
 | `stores.whatsapp_number` | RF-033, RF-029, RF-034 |
 | `users`, `users_tenants`, `users_roles`, `users_stores` (existentes) | RF-005, RF-006, RF-009 (y RF-008 en R2) |
@@ -535,6 +546,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `screens` | RF-020, RF-021, RF-022, RF-023, RF-025 |
 | `screen_playlists` | RF-019, RF-021, RF-023 (la versión incluye la agenda) |
 | `orders` | RF-025, RF-028, RF-029, RF-030, RF-031, RF-032 |
+| `orders.payment_*`, `orders.refunded_*` (script 011) | Sin RF propio: medio y estado del pago, quién y cuándo confirmó o reembolsó (HU-33) |
 | `order_items` | RF-027, RF-030, RF-034 |
 | `users_permissions` (R2, script 007) | Sin RF propio: habilita el permiso individual `metrics:read` de las métricas de ventas |
 | `root_audit_log` (R2, script 008) | Sin RF propio: deja rastro de las acciones del `root` (panel y modo soporte) |

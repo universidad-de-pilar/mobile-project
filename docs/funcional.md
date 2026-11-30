@@ -44,7 +44,7 @@ Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + 
 
 **Fuera del alcance del MVP:**
 
-- pagos en línea;
+- pagos en línea (sigue fuera del MVP: la funcionalidad de pagos avanza por entregas y el checkout online con Mercado Pago recién llega en la entrega 3, ver `docs/pendientes/metodos-de-pago.md`);
 - cuentas de clientes;
 - control de stock;
 - WhatsApp Business API (se usa el enlace `wa.me`);
@@ -1196,6 +1196,93 @@ Escenario: Origen backoffice en las métricas
   Entonces se cuenta en el origen backoffice, aunque la orden no tenga pantalla de origen
 ```
 
+### HU-33 Medios de pago y estado del pago de la orden
+
+Como dueño quiero configurar qué medios de pago ofrece el comercio y como empleado quiero cobrar y reembolsar una orden para saber siempre si el pedido está pago.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`). El detalle de las decisiones y las entregas está en `docs/pendientes/metodos-de-pago.md`; esta historia describe la entrega 1 (efectivo y estado del pago, sin la integración con Mercado Pago).
+
+Release: posterior al MVP; se implementa por entregas.
+
+```gherkin
+Escenario: Configurar los medios de pago del comercio
+  Dado un dueño con el permiso payments:manage
+  Cuando activa o desactiva el efectivo
+  Entonces la API responde 200 con los medios activos
+  Y el autopedido solo ofrece los medios activos y conectados
+
+Escenario: Quedarse sin ningún medio activo
+  Dado un comercio que solo tiene efectivo activo
+  Cuando el dueño intenta desactivarlo
+  Entonces la API responde 409 AT_LEAST_ONE_PAYMENT_METHOD
+  Y la configuración no cambia
+
+Escenario: Elegir el medio en el autopedido
+  Dado un comercio que ofrece un solo medio
+  Cuando el cliente confirma el pedido sin enviar payment_method
+  Entonces la orden se guarda con ese medio y el pago pendiente
+  Y la respuesta y el mensaje de WhatsApp muestran el medio guardado
+
+Escenario: Varios medios y ninguno elegido
+  Dado un comercio que ofrece más de un medio
+  Cuando el pedido se envía sin payment_method
+  Entonces la API responde 400 PAYMENT_METHOD_REQUIRED y no se registra nada
+
+Escenario: Medio no ofrecido
+  Dado un comercio que no ofrece Mercado Pago
+  Cuando el pedido envía payment_method mercadopago
+  Entonces la API responde 400 PAYMENT_METHOD_NOT_OFFERED y no se registra nada
+
+Escenario: Cobrar en efectivo
+  Dado un empleado con orders:update y el local asignado
+  Y una orden con el pago pendiente y no cancelada
+  Cuando marca "Cobrado en efectivo"
+  Entonces el pago pasa a confirmado con el medio efectivo, el usuario y la fecha
+  Y la respuesta trae la orden completa con el pago actualizado
+
+Escenario: Cobrar una orden cancelada
+  Dado una orden cancelada con el pago pendiente
+  Cuando el empleado intenta marcarla "Cobrado en efectivo"
+  Entonces la API responde 409 INVALID_PAYMENT_TRANSITION
+  Y el pago queda pendiente
+
+Escenario: Cancelar una orden cobrada
+  Dado una orden con el pago confirmado
+  Cuando el empleado la cancela
+  Entonces el estado de la orden y el paso del pago a a_reembolsar se guardan en la misma transacción
+  Y la respuesta informa refund_amount con el monto a devolver
+  Y la orden queda pendiente de reembolso en las métricas
+
+Escenario: Cancelar una orden con el pago pendiente
+  Dado una orden con el pago pendiente
+  Cuando el empleado la cancela
+  Entonces el pago queda pendiente, sin monto a devolver
+
+Escenario: Marcar un reembolso
+  Dado una orden cancelada con el pago a_reembolsar
+  Cuando el empleado marca "Reembolsado"
+  Entonces el pago pasa a reembolsado con el usuario y la fecha
+  Y la métrica de total reembolsado lo incluye por su fecha de reembolso
+
+Escenario: Órdenes anteriores a la funcionalidad
+  Dado una orden creada antes de esta funcionalidad, sin datos de pago
+  Cuando se consulta o se cancela
+  Entonces no se ofrece ninguna acción de pago
+  Y no se modifica su pago ni entra en las métricas de pago
+
+Escenario: Transición de pago repetida
+  Dado una orden cuyo pago ya está confirmado
+  Cuando se vuelve a marcar "Cobrado en efectivo"
+  Entonces la API responde 409 INVALID_PAYMENT_TRANSITION
+  Y el pago no se confirma dos veces
+
+Escenario: Métricas por medio de pago
+  Dado un período y un local con ventas cobradas en efectivo y desde el backoffice sin cobrar
+  Cuando se consultan las métricas de ventas
+  Entonces el desglose distingue efectivo y sin_definir
+  Y agrega el total reembolsado y las órdenes pendientes de reembolso
+```
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público) y HU-32 (crear órdenes desde el backoffice) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice) y HU-33 (medios y estado del pago) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.

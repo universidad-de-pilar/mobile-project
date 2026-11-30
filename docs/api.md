@@ -35,7 +35,7 @@ El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aisl
 
 | Audiencia | Quién | Autenticación | Prefijo de rutas |
 | --- | --- | --- | --- |
-| Backoffice | Dueño y empleado, app Expo (Android y web) | `Authorization: Bearer <access_token>` (JWT del login existente) | `/me`, `/stores`, `/categories`, `/products`, `/content`, `/playlists`, `/screens`, `/orders` |
+| Backoffice | Dueño y empleado, app Expo (Android y web) | `Authorization: Bearer <access_token>` (JWT del login existente) | `/me`, `/stores`, `/categories`, `/products`, `/content`, `/playlists`, `/screens`, `/orders`, `/payment-methods` |
 | Administrador de la plataforma | Usuario con rol `root`, en la raíz `/admin` (`X-Tenant-Slug: admin`) | `Authorization: Bearer <access_token>` | `/me`, `/tenants`, `/users`, `/audit`, `/metrics/platform` (y `/auth/*` para entrar) |
 | Pantalla | Televisor con el reproductor `/{tenant}/screen/:token` | El token de la pantalla en la ruta; sin login | `/player/:token/...` |
 | Cliente público | Persona que escanea el QR | Anónimo; tenant por `X-Tenant-Slug` | `/public/...` y archivos en `/media/...` |
@@ -78,6 +78,8 @@ Códigos de error de R2 para métricas de ventas: `INVALID_RANGE` (400), `INVALI
 Códigos de error de R2 del panel root: `USER_IS_ROOT` (403, no se resetea la contraseña de un `root`).
 
 Códigos de error de R2 de la personalización del catálogo (HU-31): `INVALID_THEME_PLACE` (400); las imágenes del tema reutilizan `MEDIA_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415) y `MEDIA_UNREADABLE` (422).
+
+Códigos de error de la base de pagos (entrega 1 de `docs/pendientes/metodos-de-pago.md`, HU-33): `INVALID_PAYMENT_TRANSITION` (409, `details: { "from", "to" }`), `AT_LEAST_ONE_PAYMENT_METHOD` (409), `PAYMENT_METHOD_REQUIRED` (400) y `PAYMENT_METHOD_NOT_OFFERED` (400, `details: { "payment_method" }`).
 
 ### 1.5 Paginación, fechas y dinero
 
@@ -858,11 +860,13 @@ Esquema `OrderSummary` (lista):
 { "order_id": "f0a1…", "order_number": 123, "store_id": "9d3e…", "status": "generada",
   "customer_name": "Ana", "note": "Sin hielo", "total": "3000.00", "items_count": 2,
   "source_screen": { "screen_id": "d4e5…", "name": "Entrada" },
+  "payment": { "method": "cash", "status": "pendiente", "confirmed_at": null, "confirmed_by": null,
+               "refunded_at": null, "refunded_by": null },
   "created_at": "2026-11-02T15:30:00.000Z", "status_changed_at": "2026-11-02T15:30:00.000Z",
   "status_changed_by": null }
 ```
 
-`source_screen` es `null` si no hay origen. Esquema `Order` (detalle) = `OrderSummary` + `items`:
+`source_screen` es `null` si no hay origen. `payment` es el estado del pago, separado del estado de preparación: `method` es `cash`, `mercadopago` o `null` (orden del backoffice todavía sin cobrar); `status` es `pendiente`, `confirmado`, `a_reembolsar`, `reembolsado` o `null` (orden anterior a la funcionalidad, sin acciones de pago). Esquema `Order` (detalle) = `OrderSummary` + `items`:
 
 ```json
 "items": [ { "line_number": 1, "product_id": "7c2b…", "product_name": "Agua 500 ml",
@@ -879,6 +883,7 @@ Esquema `OrderSummary` (lista):
 | --- | --- |
 | `store_id` | UUID, obligatorio |
 | `status` | opcional: `generada`, `en_preparacion`, `lista`, `entregada` o `cancelada` |
+| `payment_status` | opcional: `pendiente`, `confirmado`, `a_reembolsar` o `reembolsado` |
 | `from`, `to` | opcionales, ISO 8601 (`from` inclusive, `to` exclusivo) |
 | `page`, `limit` | ver 1.5 |
 
@@ -891,7 +896,7 @@ Esquema `OrderSummary` (lista):
 ```
 
 Lista vacía: `{ "data": [], "meta": { "page": 1, "limit": 20, "total": 0 } }` (el cliente muestra "aún no hay órdenes").
-- Errores: 400 `status` desconocido, fecha inválida o `limit` fuera de rango; 404 `STORE_NOT_FOUND`.
+- Errores: 400 `status` o `payment_status` desconocido, fecha inválida o `limit` fuera de rango; 404 `STORE_NOT_FOUND`.
 
 ### 9.2 `GET /orders/:orderId`
 - Permiso: `orders:read`. RF-031. Respuesta 200: `Order`. Errores: 404.
@@ -905,9 +910,9 @@ Lista vacía: `{ "data": [], "meta": { "page": 1, "limit": 20, "total": 0 } }` (
 ```
 
 `status`: uno de los cinco estados.
-- Efecto: si la transición es válida (9.4), guarda `status`, `status_changed_at = ahora` y `status_changed_by` = `sub` del JWT.
-- Respuesta 200: `Order` actualizado.
-- Errores: 400 estado desconocido; 404; 409 `INVALID_STATUS_TRANSITION` con `details: { "from": "entregada", "to": "generada", "allowed": [] }` (también cuando `to` es igual al estado actual).
+- Efecto: si la transición es válida (9.4), guarda `status`, `status_changed_at = ahora` y `status_changed_by` = `sub` del JWT. El cambio de estado y el efecto sobre el pago corren en **una sola transacción**: si el pago estaba `confirmado` y la orden pasa a `cancelada`, el pago queda `a_reembolsar` (HU-33). Si el pago estaba `pendiente`, queda `pendiente` (no hay nada que devolver); si era `null` (orden anterior a la funcionalidad), no se toca.
+- Respuesta 200: `Order` actualizado. Cuando la orden quedó `a_reembolsar`, suma `"refund_amount": "<total>"` con el monto a devolver; en los demás casos `refund_amount` es `null`.
+- Errores: 400 estado desconocido; 404; 409 `INVALID_STATUS_TRANSITION` con `details: { "from": "entregada", "to": "generada", "allowed": [] }` (también cuando `to` es igual al estado actual). Si el cambio de pago no se puede aplicar, 409 `INVALID_PAYMENT_TRANSITION` y no se guarda el cambio de estado.
 
 ### 9.4 Transiciones de estado
 
@@ -957,6 +962,11 @@ Query:
 }
 ```
 
+- `by_payment_method` desglosa las ventas del período por medio de pago: `cash`, `mercadopago` o `sin_definir` (orden del backoffice cobrada con `payment_method` `null`). Solo entran órdenes con `payment_status` no `null`, así que las anteriores a la funcionalidad quedan afuera; usa la misma semántica de venta que `summary` (excluye canceladas).
+- `refunded_total` es la suma de `total` de las órdenes reembolsadas, contadas por `refunded_at` dentro del período consultado; `"0.00"` si no hubo reembolsos.
+- `pending_refunds` es la cantidad de órdenes del local con pago `a_reembolsar`; a diferencia del resto, no aplica el filtro de período (son las que el empleado todavía debe devolver).
+- Estas tres métricas se agregan solo a la respuesta del período consultado: `previous` conserva la forma de `summary` y no las incluye.
+
 - `period`: rango consultado (normalizado a UTC) y zona usada para agrupar. `by_day` usa días de calendario de esa zona (`YYYY-MM-DD`) y `by_hour` horas locales de 0 a 23.
 - **Venta** es todo pedido cuyo `status` no es `cancelada`. `summary.orders`, `revenue`, `avg_ticket`, `by_day`, `by_hour`, `by_origin` y `top_products` cuentan solo ventas; `cancelled` y `total_orders` cuentan **todos** los pedidos del período, y `cancellation_rate = cancelled / total_orders`.
 - `delivery_seconds_avg` es el promedio de `status_changed_at - created_at` de los pedidos **entregados** (segundos, redondeado); los demás estados no entran en el promedio.
@@ -972,7 +982,8 @@ Query:
                "cancellation_rate": null, "delivery_seconds_avg": null },
   "previous": { "orders": 0, "revenue": "0.00", "avg_ticket": null, "cancelled": 0, "total_orders": 0,
                 "cancellation_rate": null, "delivery_seconds_avg": null },
-  "by_day": [], "by_hour": [], "by_origin": [], "top_products": [] }
+  "by_day": [], "by_hour": [], "by_origin": [], "top_products": [],
+  "by_payment_method": [], "refunded_total": "0.00", "pending_refunds": 0 }
 ```
 
 - Errores: 400 de validación (`store_id` no UUID, `from`/`to` sin instante completo con offset, `tz` vacío); 400 `INVALID_RANGE` (`from` igual o posterior a `to`, o rango de más de 366 días); 400 `INVALID_TIME_ZONE` (`tz` desconocida); 403 sin `metrics:read`; 404 `STORE_NOT_FOUND` (local de otro tenant o no asignado al empleado, igual que en `GET /orders`). La zona horaria se valida antes que el rango.
@@ -997,9 +1008,38 @@ Query:
 
 - Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
 - Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto exista en el local y esté disponible, calcula `line_total` y `total` con los precios vigentes (RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
 - No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
 - Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto no disponible o que no es del local).
+
+### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`)
+
+- `GET /payment-methods`: permiso `orders:read`. Devuelve los medios configurados del comercio:
+
+```json
+{ "cash": { "active": true }, "mercadopago": { "active": false, "connection": "none" } }
+```
+
+`connection` es `none` en la entrega 1: Mercado Pago todavía no se conecta. `active` es la configuración del comercio; el cliente público solo ve los medios ofrecidos (sección 11).
+- `PATCH /payment-methods`: permiso `payments:manage`. Request `{ "cash": true|false }`, el único campo de la entrega 1 (un `mercadopago` enviado se descarta por la validación global). Respuesta 200: el mismo cuerpo que `GET`.
+- Mercado Pago no se puede activar en la entrega 1: se conectará con OAuth en la entrega 2 y hasta entonces `mercadopago.active` queda en `false`.
+- Errores: 400 de validación; 403 sin el permiso; 409 `AT_LEAST_ONE_PAYMENT_METHOD` si la operación dejaría al comercio sin ningún medio activo.
+
+### 9.8 `POST /orders/:orderId/payment/cash`
+
+- Permiso: `orders:update`. HU-33. Marca el cobro en efectivo de una orden: `pendiente` -> `confirmado`, con `payment_method = 'cash'`, `payment_confirmed_at = ahora` y `payment_confirmed_by = sub` del JWT.
+- Efecto: `UPDATE ... WHERE payment_status = 'pendiente' AND status <> 'cancelada'`; una notificación o un cobro repetido no confirma dos veces. Una orden cancelada no se puede cobrar aunque el pago siga pendiente: el mismo `WHERE` atómico lo impide y responde 409.
+- El empleado solo puede cobrar en sus locales asignados; una orden de otro local responde 404 `ORDER_NOT_FOUND`, igual que en `GET /orders/:id`.
+- Respuesta 200: `Order` completo (mismo formato que 9.2), con el `payment` actualizado.
+- Errores: 404; 409 `INVALID_PAYMENT_TRANSITION` con `details: { "from": "<estado actual>", "to": "confirmado" }`. Una orden con pago `null` (anterior a la funcionalidad) no tiene acciones de pago: 409 con `from: null`.
+
+### 9.9 `POST /orders/:orderId/payment/refund`
+
+- Permiso: `orders:update`. HU-33. Marca el reembolso manual de una orden cancelada cuyo pago quedó `a_reembolsar`: pasa a `reembolsado`, con `refunded_at = ahora` y `refunded_by = sub` del JWT. El empleado devuelve el dinero por fuera del sistema (efectivo en mano o desde su cuenta de Mercado Pago); el endpoint solo registra quién y cuándo.
+- Misma regla de locales asignados y mismo 404 uniforme que 9.8.
+- Respuesta 200: `Order` completo.
+- Errores: 404; 409 `INVALID_PAYMENT_TRANSITION` con `details: { "from": "<estado actual>", "to": "reembolsado" }`.
 
 ## 10. Pantalla: reproductor (`/player/:token/playlist`)
 
@@ -1092,6 +1132,11 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 - Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Un cambio del catálogo o del tema publicado tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
+### `GET /public/payment-methods`
+- Auth: `@Public()`. Mismo `X-Tenant-Slug` que el resto de `/public`. HU-33.
+- Respuesta 200: `{ "offered": ["cash"] }`, con los medios que el cliente puede elegir en el autopedido. Se ofrecen los medios activos del comercio; Mercado Pago solo se ofrece si además está conectado, cosa que todavía no ocurre en la entrega 1. La configuración del comercio exige al menos un medio activo (`AT_LEAST_ONE_PAYMENT_METHOD`).
+- Errores: 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED` (comercio suspendido, igual que el catálogo público).
+
 ### `POST /public/stores/:storeSlug/orders`
 - Auth: `@Public()`. RF-027, RF-028, RF-029, RF-030, RF-033, RF-034, RF-037, HU-18, HU-19, HU-20, HU-23, HU-25.
 - Request:
@@ -1102,6 +1147,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "customer_name": "Ana",
   "note": "Sin hielo",
   "source_screen_id": "d4e5…",
+  "payment_method": "cash",
   "location": { "latitude": -34.5875, "longitude": -58.4308, "accuracy": 18.5 }
 }
 ```
@@ -1114,6 +1160,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 | `customer_name` | texto hasta **50** caracteres, opcional |
 | `note` | texto hasta **200** caracteres, opcional |
 | `source_screen_id` | UUID, opcional; el valor de `?src=` de la URL del QR. Si no existe, es de otro local/tenant o está desactivada, el pedido se guarda igual con origen `null` (no se bloquea al cliente) |
+| `payment_method` | opcional: `cash` o `mercadopago` (HU-33). Si falta y el comercio ofrece un solo medio, se usa ese; si ofrece varios, 400 `PAYMENT_METHOD_REQUIRED`; si el medio no se ofrece, 400 `PAYMENT_METHOD_NOT_OFFERED` |
 | `location` | objeto opcional en el contrato, **obligatorio si el local tiene ubicación guardada** (RF-037, R2). Lo envía la web con la Geolocation API |
 | `location.latitude` / `location.longitude` | número; latitud de -90 a 90, longitud de -180 a 180 |
 | `location.accuracy` | número en metros, mayor o igual a 0 |
@@ -1132,21 +1179,26 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "customer_name": "Ana",
   "note": "Sin hielo",
   "total": "3000.00",
+  "payment": { "method": "cash", "status": "pendiente" },
   "created_at": "2026-11-02T15:30:00.000Z",
   "items": [ { "line_number": 1, "product_id": "7c2b…", "product_name": "Agua 500 ml",
                "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" } ],
   "whatsapp_parts": [
     { "part": 1, "total": 1,
-      "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\n\n2 x Agua 500 ml — $3.000,00\n\nTotal: $3.000,00",
+      "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n\nTotal: $3.000,00",
       "url": "https://wa.me/5491112345678?text=Pedido%20%23123%0ALocal%3A%20Palermo…" }
   ]
 }
 ```
 
+`payment` refleja lo guardado: `method` es el medio elegido y `status` arranca en `pendiente`. El alta pública siempre guarda un medio (el enviado o el único ofrecido) y el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`.
+
 En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y `total` es la **cantidad de partes**; no es el total en dinero. Si el local no tiene número, `"whatsapp_parts": []` y la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" sin abrir WhatsApp.
 - Errores:
   - 400 validación: carrito vacío, más de 50 líneas, cantidad fuera de 1 a 50, `note` de más de 200 o `customer_name` de más de 50 caracteres, `product_id` repetido o no UUID.
   - 404 `TENANT_NOT_FOUND` / `STORE_NOT_FOUND`.
+  - 400 `PAYMENT_METHOD_REQUIRED` (HU-33): el comercio ofrece varios medios y el body no trae `payment_method`. No se guarda nada.
+  - 400 `PAYMENT_METHOD_NOT_OFFERED` (HU-33): `payment_method` no es un medio ofrecido por el comercio; `details: { "payment_method": "mercadopago" }`. No se guarda nada.
   - 403 `OUT_OF_RANGE` (RF-037): el cliente está a más de 100 m del local. No se guarda nada; `details: { "distance_m": 340, "max_distance_m": 100 }`. La web muestra "Para hacer el pedido tenés que estar en el local" y conserva el carrito.
   - 422 `LOCATION_REQUIRED` (RF-037): el local tiene ubicación y el body no trae `location` (o está incompleto). La web pide permitir la ubicación.
   - 422 `LOCATION_INACCURATE` (RF-037): `location.accuracy` mayor que 100 m. La web pide reintentar (acercarse a una ventana, activar ubicación precisa).
@@ -1170,6 +1222,7 @@ Pedido #123 — parte 1/2          <- encabezado; si hay una sola parte es solo 
 Local: Palermo                   <- solo en la parte 1
 Cliente: Ana                     <- solo en la parte 1 y solo si hay nombre
 Nota: Sin hielo                  <- solo en la parte 1 y solo si hay nota
+Pago: Efectivo                   <- solo en la parte 1; "Pago: Mercado Pago" según el medio guardado
                                  <- línea en blanco
 2 x Agua 500 ml — $3.000,00      <- una línea por ítem: "{cantidad} x {nombre} — {line_total}"
 1 x Sándwich — $8.500,00
@@ -1191,7 +1244,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF) y `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`).
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -1213,9 +1266,10 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `screens:read` | `GET /screens`, `GET /screens/:id/schedule` | sí | no |
 | `screens:create` | `POST /screens` | sí | no |
 | `screens:update` | `PATCH /screens/:id`, `PUT /screens/:id/schedule` (asignar playlists a la pantalla), `POST /screens/:id/pair` | sí | no |
-| `orders:read` | `GET /orders`, `GET /orders/:id` | sí | sí |
+| `orders:read` | `GET /orders`, `GET /orders/:id`, `GET /payment-methods` | sí | sí |
 | `orders:create` | `POST /orders` | sí | sí (solo en sus locales asignados) |
-| `orders:update` | `PATCH /orders/:id/status` | sí | sí |
+| `orders:update` | `PATCH /orders/:id/status`, `POST /orders/:id/payment/cash`, `POST /orders/:id/payment/refund` | sí | sí (solo en sus locales asignados para los cobros y reembolsos) |
+| `payments:manage` | `PATCH /payment-methods` | sí | no |
 | `employees:read` | `GET /employees` | sí | no |
 | `employees:create` | `POST /employees` | sí | no |
 | `employees:update` | `PATCH /employees/:id`, `PUT /employees/:id/stores`, `PUT /employees/:id/metrics`, `PUT /employees/:id/role` | sí | no |
@@ -1230,6 +1284,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 - Roles sembrados (`roles.name`): `root`, `owner`, `employee` (en el xlsx: Root, Dueño, Empleado). `root` recibe todos los permisos (`001_schema.sql`, para que `/me` lo refleje) y además `PermissionsGuard` le permite **cualquier** permiso en cualquier tenant (administra todo). Un permiso nuevo debe otorgarse también a `root`.
 - `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
 - `catalog_theme:update` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 009) y `employee` no lo tiene (la apariencia cambia la imagen de la marca). No está en los permisos directos que admite hoy `PUT /employees/:id/metrics`, que sigue limitado a `metrics:read`.
+- `payments:manage` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 011) y `employee` no lo tiene. Cobrar en efectivo y marcar un reembolso no usan este permiso: usan `orders:update`, porque son parte de la operación del local.
 - `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
 - `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
@@ -1241,11 +1296,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 50 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 4; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 54 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 2; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
-| Cliente público (anónimo) | 3 | `GET /public/stores/:storeSlug/catalog`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **69** | |
+| Cliente público (anónimo) | 4 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
+| **Total** | **74** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
@@ -1270,7 +1325,7 @@ Trazabilidad RF a endpoint o tabla (los RF de R2 están en la sección 14):
 | RF-033 | `PATCH /stores/:id` |
 | RF-034 | 11.1 |
 
-HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11).
+HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11). HU-33 (medios de pago y estado del pago) tampoco tiene RF: se documenta en las secciones 9 y 11 y en `docs/pendientes/metodos-de-pago.md`.
 
 ## 14. Fuera de R1
 
