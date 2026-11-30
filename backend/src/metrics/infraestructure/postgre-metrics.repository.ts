@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { DataSource } from "typeorm";
 import {
-    IMetricsRepository, MetricsDay, MetricsHour, MetricsOrigin, MetricsProduct, MetricsRange, MetricsSummary,
+    IMetricsRepository, MetricsDay, MetricsHour, MetricsOrigin, MetricsPaymentMethod, MetricsProduct, MetricsRange, MetricsSummary,
 } from "../domain/metrics.repository";
 
 // ix_orders_store_created cubre tenant + local + rango de created_at.
@@ -54,6 +54,26 @@ const TOP_PRODUCTS_SQL = `
     ORDER BY SUM(oi.quantity) DESC, SUM(oi.line_total) DESC, oi.product_name
     LIMIT 10`;
 
+// Solo ordenes con datos de pago: las anteriores a la funcionalidad (payment_status NULL) no entran.
+const BY_PAYMENT_METHOD_SQL = `
+    SELECT COALESCE(o.payment_method, 'sin_definir') AS method,
+           count(*)::int AS orders, ROUND(SUM(o.total), 2)::text AS revenue
+    FROM orders o
+    WHERE ${RANGE_WHERE} AND ${SALES_ONLY} AND o.payment_status IS NOT NULL
+    GROUP BY 1 ORDER BY 1`;
+
+// Se cuenta el reembolso por refunded_at dentro del periodo consultado.
+const REFUNDED_TOTAL_SQL = `
+    SELECT ROUND(COALESCE(SUM(o.total), 0::numeric), 2)::text AS refunded_total
+    FROM orders o
+    WHERE o.tenant_id = $1 AND o.store_id = $2 AND o.payment_status = 'reembolsado'
+      AND o.refunded_at >= $3 AND o.refunded_at < $4`;
+
+const PENDING_REFUNDS_SQL = `
+    SELECT count(*)::int AS pending_refunds
+    FROM orders o
+    WHERE o.tenant_id = $1 AND o.store_id = $2 AND o.payment_status = 'a_reembolsar'`;
+
 @Injectable()
 export class PostgreMetricsRepository implements IMetricsRepository {
 
@@ -82,5 +102,19 @@ export class PostgreMetricsRepository implements IMetricsRepository {
 
     topProducts(tenantId: string, range: MetricsRange): Promise<MetricsProduct[]> {
         return this.db.query(TOP_PRODUCTS_SQL, this.params(tenantId, range));
+    }
+
+    byPaymentMethod(tenantId: string, range: MetricsRange): Promise<MetricsPaymentMethod[]> {
+        return this.db.query(BY_PAYMENT_METHOD_SQL, this.params(tenantId, range));
+    }
+
+    async refundedTotal(tenantId: string, range: MetricsRange): Promise<string> {
+        const rows = await this.db.query(REFUNDED_TOTAL_SQL, this.params(tenantId, range));
+        return rows[0].refunded_total;
+    }
+
+    async pendingRefunds(tenantId: string, storeId: string): Promise<number> {
+        const rows = await this.db.query(PENDING_REFUNDS_SQL, [tenantId, storeId]);
+        return rows[0].pending_refunds;
     }
 }

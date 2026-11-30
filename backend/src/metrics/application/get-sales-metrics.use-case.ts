@@ -49,18 +49,23 @@ export class GetSalesMetricsUseCase {
             ...range, from: new Date(previous.from).toISOString(), to: new Date(previous.to).toISOString(),
         };
 
-        const [summary, previousSummary, by_day, by_hour, by_origin, top_products] = await Promise.all([
+        const [summary, previousSummary, by_day, by_hour, by_origin, top_products, by_payment_method, refunded_total, pending_refunds]
+            = await Promise.all([
             this.metricsRepository.summary(tenantId, range),
             this.metricsRepository.summary(tenantId, previousRange),
             this.metricsRepository.byDay(tenantId, range),
             this.metricsRepository.byHour(tenantId, range),
             this.metricsRepository.byOrigin(tenantId, range),
             this.metricsRepository.topProducts(tenantId, range),
+            this.metricsRepository.byPaymentMethod(tenantId, range),
+            this.metricsRepository.refundedTotal(tenantId, range),
+            this.metricsRepository.pendingRefunds(tenantId, query.store_id),
         ]);
 
         return {
             period: { from: range.from, to: range.to, tz: query.tz },
             summary, previous: previousSummary, by_day, by_hour, by_origin, top_products,
+            by_payment_method, refunded_total, pending_refunds,
         };
     }
 }

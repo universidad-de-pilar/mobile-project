@@ -28,6 +28,7 @@ describe('PostgreMetricsRepository', () => {
     { name: 'byHour', run: () => repository.byHour('t1', range), params: 5 },
     { name: 'byOrigin', run: () => repository.byOrigin('t1', range), params: 4 },
     { name: 'topProducts', run: () => repository.topProducts('t1', range), params: 4 },
+    { name: 'byPaymentMethod', run: () => repository.byPaymentMethod('t1', range), params: 4 },
   ];
 
   it.each(queries)('$name filtra por tenant, local y rango con exactamente $params parametros', async ({ run, params: expected }) => {
@@ -85,6 +86,39 @@ describe('PostgreMetricsRepository', () => {
     const { sql } = await call(() => repository.byOrigin('t1', range));
     const compact = sql.replace(/\s+/g, ' ');
     expect(compact).toContain("WHEN o.created_by IS NOT NULL THEN 'backoffice' WHEN o.source_screen_id IS NULL THEN 'no_qr' ELSE 'qr'");
+  });
+
+  it('byPaymentMethod solo cuenta ventas con datos de pago y agrupa sin_definir', async () => {
+    const { sql } = await call(() => repository.byPaymentMethod('t1', range));
+    const compact = sql.replace(/\s+/g, ' ');
+
+    expect(compact).toContain("COALESCE(o.payment_method, 'sin_definir') AS method");
+    expect(compact).toContain('o.payment_status IS NOT NULL');
+    expect(compact).toContain("o.status <> 'cancelada'");
+    expect(compact).toContain('GROUP BY 1 ORDER BY 1');
+  });
+
+  it('refundedTotal suma los reembolsos por refunded_at dentro del periodo', async () => {
+    db.query.mockResolvedValue([{ refunded_total: '150.00' }]);
+
+    await expect(repository.refundedTotal('t1', range)).resolves.toBe('150.00');
+
+    const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
+    expect(params).toEqual(['t1', 's1', range.from, range.to]);
+    expect(sql).toContain("o.payment_status = 'reembolsado'");
+    expect(sql).toContain('o.refunded_at >= $3');
+    expect(sql).toContain('o.refunded_at < $4');
+  });
+
+  it('pendingRefunds cuenta las ordenes a_reembolsar del local sin filtro de periodo', async () => {
+    db.query.mockResolvedValue([{ pending_refunds: 3 }]);
+
+    await expect(repository.pendingRefunds('t1', 's1')).resolves.toBe(3);
+
+    const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
+    expect(params).toEqual(['t1', 's1']);
+    expect(sql).toContain("o.payment_status = 'a_reembolsar'");
+    expect(sql).not.toContain('o.created_at');
   });
 
   it('el resumen distingue ventas de canceladas y mide la entrega solo de entregadas', async () => {

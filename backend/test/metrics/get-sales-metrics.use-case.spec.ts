@@ -15,6 +15,7 @@ const summary = (overrides = {}) => ({
 describe('GetSalesMetricsUseCase', () => {
   const repository = {
     summary: jest.fn(), byDay: jest.fn(), byHour: jest.fn(), byOrigin: jest.fn(), topProducts: jest.fn(),
+    byPaymentMethod: jest.fn(), refundedTotal: jest.fn(), pendingRefunds: jest.fn(),
   };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
 
@@ -36,6 +37,9 @@ describe('GetSalesMetricsUseCase', () => {
     repository.byHour.mockResolvedValue([]);
     repository.byOrigin.mockResolvedValue([]);
     repository.topProducts.mockResolvedValue([]);
+    repository.byPaymentMethod.mockResolvedValue([]);
+    repository.refundedTotal.mockResolvedValue('0.00');
+    repository.pendingRefunds.mockResolvedValue(0);
   });
 
   it('debe fallar con INVALID_TIME_ZONE antes de consultar el local', async () => {
@@ -152,6 +156,9 @@ describe('GetSalesMetricsUseCase', () => {
     repository.byHour.mockResolvedValue([{ hour: 12, orders: 2, revenue: '300.00' }]);
     repository.byOrigin.mockResolvedValue([{ origin: 'qr', orders: 1, revenue: '100.00' }, { origin: 'no_qr', orders: 1, revenue: '200.00' }]);
     repository.topProducts.mockResolvedValue([{ product_name: 'Agua 500 ml', quantity: 4, revenue: '800.00' }]);
+    repository.byPaymentMethod.mockResolvedValue([{ method: 'cash', orders: 2, revenue: '300.00' }]);
+    repository.refundedTotal.mockResolvedValue('150.00');
+    repository.pendingRefunds.mockResolvedValue(1);
 
     const result = await useCase().execute('t1', query, 'u1', now);
 
@@ -163,15 +170,25 @@ describe('GetSalesMetricsUseCase', () => {
       by_hour: [{ hour: 12, orders: 2, revenue: '300.00' }],
       by_origin: [{ origin: 'qr', orders: 1, revenue: '100.00' }, { origin: 'no_qr', orders: 1, revenue: '200.00' }],
       top_products: [{ product_name: 'Agua 500 ml', quantity: 4, revenue: '800.00' }],
+      by_payment_method: [{ method: 'cash', orders: 2, revenue: '300.00' }],
+      refunded_total: '150.00',
+      pending_refunds: 1,
     });
   });
 
   it('debe calcular los detalles solo sobre el periodo pedido', async () => {
     await useCase().execute('t1', query, 'u1', now);
 
-    for (const detail of [repository.byDay, repository.byHour, repository.byOrigin, repository.topProducts]) {
+    for (const detail of [repository.byDay, repository.byHour, repository.byOrigin, repository.topProducts, repository.byPaymentMethod, repository.refundedTotal]) {
       expect(detail).toHaveBeenCalledTimes(1);
       expect(detail).toHaveBeenCalledWith('t1', query);
     }
+  });
+
+  it('debe contar los pendientes de reembolso del local sin filtro de periodo', async () => {
+    await useCase().execute('t1', query, 'u1', now);
+
+    expect(repository.pendingRefunds).toHaveBeenCalledTimes(1);
+    expect(repository.pendingRefunds).toHaveBeenCalledWith('t1', query.store_id);
   });
 });

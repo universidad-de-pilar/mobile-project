@@ -42,6 +42,12 @@ export interface MetricsProduct {
     revenue: string;
 }
 
+export interface MetricsPaymentMethod {
+    method: 'cash' | 'mercadopago' | 'sin_definir';
+    orders: number;
+    revenue: string;
+}
+
 export interface SalesMetrics {
     period: { from: string; to: string; tz: string };
     summary: MetricsSummary;
@@ -50,6 +56,9 @@ export interface SalesMetrics {
     by_hour: MetricsHour[];
     by_origin: MetricsOrigin[];
     top_products: MetricsProduct[];
+    by_payment_method: MetricsPaymentMethod[];
+    refunded_total: string;
+    pending_refunds: number;
 }
 
 export interface IMetricsRepository {
@@ -58,4 +67,8 @@ export interface IMetricsRepository {
     byHour(tenantId: string, range: MetricsRange): Promise<MetricsHour[]>;
     byOrigin(tenantId: string, range: MetricsRange): Promise<MetricsOrigin[]>;
     topProducts(tenantId: string, range: MetricsRange): Promise<MetricsProduct[]>;
+    byPaymentMethod(tenantId: string, range: MetricsRange): Promise<MetricsPaymentMethod[]>;
+    refundedTotal(tenantId: string, range: MetricsRange): Promise<string>;
+    // Pendientes de reembolso del local, sin filtro de periodo.
+    pendingRefunds(tenantId: string, storeId: string): Promise<number>;
 }
