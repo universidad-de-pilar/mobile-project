@@ -163,6 +163,10 @@ export type PaymentMethodsConfig = {
     connection: 'none' | 'connected' | 'disconnected';
     /** Cuenta conectada; null si todavía no hay credenciales cargadas. */
     account: { nickname: string | null; site_id: string | null } | null;
+    /** Solo indica si hay secreto de webhook guardado; nunca su valor. */
+    webhook_secret_loaded: boolean;
+    /** URL que el comercio pega en el panel de su app de Mercado Pago. */
+    webhook_url: string;
   };
 };
 

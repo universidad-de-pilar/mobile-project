@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -46,6 +47,7 @@ export default function PaymentMethodsTab() {
   const [accessToken, setAccessToken] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
   const [showToken, setShowToken] = useState(false);
+  const [webhookCopied, setWebhookCopied] = useState(false);
   const key = `${store?.store_id}:${attempt}:${focused}`;
 
   useEffect(() => {
@@ -94,6 +96,15 @@ export default function PaymentMethodsTab() {
     setWebhookSecret('');
     setShowToken(false);
     setFormOpen(false);
+  }
+
+  async function copyWebhookUrl(url: string) {
+    try {
+      await Clipboard.setStringAsync(url);
+      setWebhookCopied(true);
+    } catch {
+      setWebhookCopied(false);
+    }
   }
 
   async function save() {
@@ -221,6 +232,32 @@ export default function PaymentMethodsTab() {
             </Text>
           ) : null}
 
+          {connection === 'connected' ? (
+            <View style={styles.webhook}>
+              <Text style={styles.label}>URL del webhook</Text>
+              <Text selectable style={styles.webhookUrl}>
+                {config.mercadopago.webhook_url}
+              </Text>
+              <View style={styles.actions}>
+                <Button
+                  title={webhookCopied ? 'URL copiada' : 'Copiar URL'}
+                  variant="secondary"
+                  size="compact"
+                  onPress={() => void copyWebhookUrl(config.mercadopago.webhook_url)}
+                />
+              </View>
+              <Text style={styles.hint}>
+                Pegala en el panel de tu app de Mercado Pago (evento Order (Mercado Pago)) y cargá el secreto acá abajo.
+              </Text>
+            </View>
+          ) : null}
+
+          {connection === 'connected' && !config.mercadopago.webhook_secret_loaded ? (
+            <Text accessibilityRole="alert" style={styles.warning}>
+              Cargá el secreto del webhook para volver a ofrecer Mercado Pago.
+            </Text>
+          ) : null}
+
           {connection === 'connected' && !showForm ? (
             <View style={styles.actions}>
               <Button title="Recargar credenciales" size="compact" disabled={mpBusy} onPress={openCredentials} />
@@ -253,7 +290,7 @@ export default function PaymentMethodsTab() {
                 onPress={() => setShowToken((value) => !value)}
               />
               <TextField
-                label="Webhook secret (opcional)"
+                label="Webhook secret"
                 value={webhookSecret}
                 onChangeText={setWebhookSecret}
                 secureTextEntry
@@ -326,6 +363,9 @@ const styles = StyleSheet.create({
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
   warning: { color: Colors.danger },
   account: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  webhook: { gap: 4 },
+  label: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.small },
+  webhookUrl: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small, flexWrap: 'wrap' },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   form: { gap: 8 },

@@ -33,6 +33,15 @@ export type PaymentMethod = 'cash' | 'mercadopago';
 /** Estado del cobro de la orden; `null` en órdenes anteriores a la funcionalidad. */
 export type PaymentStatus = 'pendiente' | 'confirmado' | 'a_reembolsar' | 'reembolsado';
 
+/** Estado del cobro online de Mercado Pago; `null` cuando la orden no tiene un checkout. */
+export type ChargeStatus = 'pendiente' | 'pagado' | 'cancelado' | 'vencido' | 'fallido';
+
+export type PublicPaymentStatus = {
+  method: PaymentMethod | null;
+  status: PaymentStatus | null;
+  charge_status: ChargeStatus | null;
+};
+
 export type OrderPayment = {
   method: PaymentMethod | null;
   status: PaymentStatus | null;
@@ -71,6 +80,8 @@ export type OrderResponse = {
   }[];
   whatsapp_parts: WhatsappPart[];
   payment: { method: PaymentMethod | null; status: PaymentStatus };
+  /** URL del checkout de Mercado Pago; `null` si no aplica o si MP no pudo iniciarlo. */
+  checkout_url: string | null;
 };
 
 export class ApiError extends Error {
@@ -212,6 +223,11 @@ export function createOrder(storeSlug: string, input: OrderInput): Promise<Order
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+/** Estado público del pago de una orden, sin datos personales; lo consulta `done` al volver del checkout. */
+export function getPublicPaymentStatus(orderId: string): Promise<PublicPaymentStatus> {
+  return request<PublicPaymentStatus>(`/public/orders/${encodeURIComponent(orderId)}/payment`);
 }
 
 /** Medios que el comercio ofrece en el autopedido; Mercado Pago solo si está activo y conectado. */

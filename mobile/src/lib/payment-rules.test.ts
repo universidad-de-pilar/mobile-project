@@ -1,6 +1,7 @@
 import { ApiError } from './api';
 import {
   cancelConfirmText,
+  chargeStatusLabel,
   mercadopagoConnectionMessage,
   paymentActions,
   paymentErrorMessage,
@@ -27,6 +28,20 @@ describe('paymentStatusLabel', () => {
 
   it('has no label for orders without payment status', () => {
     expect(paymentStatusLabel(null)).toBeNull();
+  });
+});
+
+describe('chargeStatusLabel', () => {
+  it('translates the Mercado Pago charge states', () => {
+    expect(chargeStatusLabel('pendiente')).toBe('Pago pendiente');
+    expect(chargeStatusLabel('pagado')).toBe('Pagado');
+    expect(chargeStatusLabel('cancelado')).toBe('Pago cancelado');
+    expect(chargeStatusLabel('vencido')).toBe('Pago vencido');
+    expect(chargeStatusLabel('fallido')).toBe('Pago fallido');
+  });
+
+  it('has no label when the order has no charge', () => {
+    expect(chargeStatusLabel(null)).toBeNull();
   });
 });
 

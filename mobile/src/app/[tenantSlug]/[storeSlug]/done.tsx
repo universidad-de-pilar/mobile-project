@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -9,10 +9,15 @@ import { Button } from '@/components/ui/mostrador/button';
 import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
 import { Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
+import { getPublicPaymentStatus, type ChargeStatus, type PaymentStatus } from '@/lib/api';
+import { nextDonePaymentUi, shouldStopPaymentPolling } from '@/lib/checkout-rules';
 import { formatPrice } from '@/lib/format-price';
 import { loadLastOrder } from '@/lib/last-order';
 import { whatsappCopy } from '@/lib/order-rules';
 import { paymentMethodLabel } from '@/lib/payment-rules';
+
+const POLL_INTERVAL_MS = 3000;
+const POLL_TIMEOUT_MS = 60000;
 
 export default function DoneScreen() {
   const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
@@ -20,11 +25,47 @@ export default function DoneScreen() {
   const [order] = useState(() => loadLastOrder(storeSlug));
   const [opened, setOpened] = useState<number[]>([]);
   const [failed, setFailed] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus | null>(order?.payment?.status ?? null);
+  const [chargeStatus, setChargeStatus] = useState<ChargeStatus | null>(null);
+
+  // Al volver del checkout se consulta el estado real: los parámetros de la URL de MP no confirman nada.
+  useEffect(() => {
+    // Sin checkout_url Mercado Pago no llegó a iniciar el cobro: no hay nada que consultar.
+    if (!order || order.payment.method !== 'mercadopago' || !order.checkout_url) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
+
+    const poll = async () => {
+      try {
+        const current = await getPublicPaymentStatus(order.order_id);
+        if (!active) return;
+        setPaymentStatus(current.status);
+        setChargeStatus(current.charge_status);
+        if (shouldStopPaymentPolling(current.status, current.charge_status)) return;
+      } catch {
+        // Sin conexión se sigue mostrando el último estado y se reintenta mientras haya tiempo.
+      }
+      if (!active) return;
+      if (Date.now() - startedAt >= POLL_TIMEOUT_MS) return;
+      timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+    };
+
+    void poll();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [order]);
 
   if (!order) return <Redirect href={`/${tenantSlug}/${storeSlug}`} />;
   const { message, labels } = whatsappCopy(order.whatsapp_parts);
   // Órdenes guardadas antes de esta entrega no traen el pago.
   const payment = paymentMethodLabel(order.payment?.method ?? null);
+  const checkoutUnavailable = order.payment.method === 'mercadopago' && !order.checkout_url;
+  const onlinePayment = order.payment.method === 'mercadopago' && !checkoutUnavailable
+    ? nextDonePaymentUi(paymentStatus, chargeStatus)
+    : null;
 
   // Called straight from the press handler so web popup blockers allow it.
   const open = (index: number) => {
@@ -55,6 +96,30 @@ export default function DoneScreen() {
           </Text>
           {payment ? (
             <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{`Pago: ${payment}`}</Text>
+          ) : null}
+          {checkoutUnavailable ? (
+            <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>
+              No pudimos iniciar el pago online. Podés pagar en el local.
+            </Text>
+          ) : null}
+          {onlinePayment ? (
+            <View style={styles.paymentState}>
+              <Text
+                accessibilityRole="alert"
+                style={[
+                  styles.paymentTitle,
+                  {
+                    color: onlinePayment.tone === 'failed' ? colors.dangerText : colors.ink,
+                    fontFamily: fonts.medium,
+                  },
+                ]}
+              >
+                {onlinePayment.title}
+              </Text>
+              {onlinePayment.hint ? (
+                <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{onlinePayment.hint}</Text>
+              ) : null}
+            </View>
           ) : null}
           <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{message}</Text>
           {failed ? (
@@ -95,5 +160,7 @@ const styles = StyleSheet.create({
   heading: { fontSize: Typography.subtitle },
   number: { fontSize: Typography.display },
   message: { fontSize: Typography.bodyLarge, textAlign: 'center' },
+  paymentState: { alignItems: 'center', gap: Spacing.xs },
+  paymentTitle: { fontSize: Typography.bodyLarge, textAlign: 'center' },
   error: { fontSize: Typography.body, textAlign: 'center' },
 });

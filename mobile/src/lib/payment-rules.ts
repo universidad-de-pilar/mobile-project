@@ -1,5 +1,5 @@
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
-import { ApiError, type PaymentMethod, type PaymentStatus } from '@/lib/api';
+import { ApiError, type ChargeStatus, type PaymentMethod, type PaymentStatus } from '@/lib/api';
 import { formatPrice } from '@/lib/format-price';
 
 /** Etiqueta del medio; `sin_definir` es el alta del backoffice con el pago todavía sin cobrar. */
@@ -20,6 +20,18 @@ const STATUS_LABELS: Record<PaymentStatus, string> = {
 /** `null` en órdenes anteriores a la funcionalidad: no hay estado de pago para mostrar. */
 export const paymentStatusLabel = (status: PaymentStatus | null): string | null =>
   status ? STATUS_LABELS[status] : null;
+
+const CHARGE_STATUS_LABELS: Record<ChargeStatus, string> = {
+  pendiente: 'Pago pendiente',
+  pagado: 'Pagado',
+  cancelado: 'Pago cancelado',
+  vencido: 'Pago vencido',
+  fallido: 'Pago fallido',
+};
+
+/** Estado del cobro online de Mercado Pago, separado del estado de pago de la orden. */
+export const chargeStatusLabel = (status: ChargeStatus | null): string | null =>
+  status ? CHARGE_STATUS_LABELS[status] : null;
 
 export type PaymentAction = { key: 'cash' | 'refund'; label: string };
 

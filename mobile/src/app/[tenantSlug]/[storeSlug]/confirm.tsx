@@ -1,6 +1,6 @@
 import { Link, Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { StoreHeader } from '@/components/store-header';
@@ -17,6 +17,7 @@ import { formatCents } from '@/lib/format-price';
 import { saveLastOrder } from '@/lib/last-order';
 import { loadSourceScreen } from '@/lib/source-screen';
 import { buildOrderInput, MAX_NAME, MAX_NOTE } from '@/lib/order-rules';
+import { shouldRedirectToCheckout } from '@/lib/checkout-rules';
 import { selectPaymentMethod } from '@/lib/payment-choice';
 import { paymentMethodLabel } from '@/lib/payment-rules';
 import { isTenantSuspended } from '@/lib/tenant-rules';
@@ -73,6 +74,13 @@ export default function ConfirmScreen() {
     try {
       const order = await createOrder(storeSlug, input);
       saveLastOrder(storeSlug, order);
+      // Checkout online: solo web, misma pestaña; el retorno de MP cae en done y sessionStorage sobrevive (E3-5).
+      if (Platform.OS === 'web' && shouldRedirectToCheckout(order)) {
+        setSent(true);
+        clearCart();
+        window.location.href = order.checkout_url;
+        return;
+      }
       setSent(true);
       router.replace(`/${tenantSlug}/${storeSlug}/done`);
       clearCart();
