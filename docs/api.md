@@ -81,6 +81,8 @@ Códigos de error de R2 de la personalización del catálogo (HU-31): `INVALID_T
 
 Códigos de error de la base de pagos (entrega 1 de `docs/pendientes/metodos-de-pago.md`, HU-33): `INVALID_PAYMENT_TRANSITION` (409, `details: { "from", "to" }`), `AT_LEAST_ONE_PAYMENT_METHOD` (409), `PAYMENT_METHOD_REQUIRED` (400) y `PAYMENT_METHOD_NOT_OFFERED` (400, `details: { "payment_method" }`).
 
+Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
+
 ### 1.5 Paginación, fechas y dinero
 
 - Solo `GET /orders` pagina: `?page=1&limit=20` (`page` ≥ 1; `limit` de 1 a 100, por defecto 20). Respuesta `{ "data": [...], "meta": { "page", "limit", "total" } }`. Las demás listas devuelven un arreglo JSON simple (catálogo hasta 200 productos por local, playlist y pantallas son pocas filas).
@@ -90,7 +92,7 @@ Códigos de error de la base de pagos (entrega 1 de `docs/pendientes/metodos-de-
 
 ### 1.6 Variables de entorno nuevas
 
-`WEB_ORIGIN_TEMPLATE` (por ejemplo `https://mostrador.io/{slug}`; en desarrollo `http://localhost:8081/{slug}`), `UPLOADS_DIR`, `WHATSAPP_MAX_PART_CHARS` (1500), `PLAYER_POLL_SECONDS` (30). Ya existen `JWT_SECRET`, `JWT_EXPIRE_SECONDS` y `DB_*`.
+`WEB_ORIGIN_TEMPLATE` (por ejemplo `https://mostrador.io/{slug}`; en desarrollo `http://localhost:8081/{slug}`), `UPLOADS_DIR`, `WHATSAPP_MAX_PART_CHARS` (1500), `PLAYER_POLL_SECONDS` (30). Ya existen `JWT_SECRET`, `JWT_EXPIRE_SECONDS` y `DB_*`. La conexión con Mercado Pago usa solo `MP_TOKENS_KEY` (32 bytes en base64, clave AES-256-GCM); sin ella el backend arranca y solo responde 503 en los endpoints de credenciales (ver `docs/deploy.md`).
 
 ## 2. Autenticación existente (no se renombra)
 
@@ -1013,18 +1015,30 @@ Query:
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
 - Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto no disponible o que no es del local).
 
-### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`)
+### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`, credenciales de Mercado Pago)
 
-- `GET /payment-methods`: permiso `orders:read`. Devuelve los medios configurados del comercio:
+- `GET /payment-methods`: permiso `orders:read`. Devuelve los medios configurados del comercio y el estado de la conexión con Mercado Pago:
 
 ```json
-{ "cash": { "active": true }, "mercadopago": { "active": false, "connection": "none" } }
+{ "cash": { "active": true }, "mercadopago": { "active": true, "connection": "connected", "account": { "nickname": "MP-TIENDA", "site_id": "MLA" } } }
 ```
 
-`connection` es `none` en la entrega 1: Mercado Pago todavía no se conecta. `active` es la configuración del comercio; el cliente público solo ve los medios ofrecidos (sección 11).
-- `PATCH /payment-methods`: permiso `payments:manage`. Request `{ "cash": true|false }`, el único campo de la entrega 1 (un `mercadopago` enviado se descarta por la validación global). Respuesta 200: el mismo cuerpo que `GET`.
-- Mercado Pago no se puede activar en la entrega 1: se conectará con OAuth en la entrega 2 y hasta entonces `mercadopago.active` queda en `false`.
+`connection` es `none` (no hay credenciales cargadas), `connected` (la cuenta está validada y se ofrece al cliente) o `disconnected` (sigue activo en la configuración pero Mercado Pago rechazó el token: no se ofrece y hay que recargar credenciales). `account` es `null` cuando `connection` es `none`; en los demás casos trae `nickname` y `site_id` conocidos (pueden ser `null`). Nunca se devuelven `access_token` ni `webhook_secret`. `active` es la configuración del comercio; el cliente público solo ve los medios ofrecidos (sección 11).
+- `PATCH /payment-methods`: permiso `payments:manage`. Request `{ "cash": true|false, "mercadopago"?: true|false }`; `cash` es obligatorio.
+  - `mercadopago: true` → 400 `MERCADOPAGO_REQUIRES_CREDENTIALS`: el medio solo se activa cargando las credenciales de la cuenta.
+  - `mercadopago: false` → borra la conexión y las credenciales del comercio y apaga el medio (D11). Si `cash` también queda en `false`, 409 `AT_LEAST_ONE_PAYMENT_METHOD` y no se toca nada.
+  - `mercadopago` ausente → se comporta como la entrega 1: solo cambia efectivo.
+  - Respuesta 200: el mismo cuerpo que `GET`.
 - Errores: 400 de validación; 403 sin el permiso; 409 `AT_LEAST_ONE_PAYMENT_METHOD` si la operación dejaría al comercio sin ningún medio activo.
+
+#### `PUT /payment-methods/mercadopago/credentials`
+
+- Permiso: `payments:manage`. Guarda o reemplaza las credenciales propias del comercio y activa Mercado Pago. Es idempotente: recargar credenciales reemplaza las anteriores y mantiene `connection: "connected"` (PP5).
+- Request: `{ "access_token": "APP_USR-...", "webhook_secret"?: "..." }`. `access_token` es obligatorio, se recorta y mide entre 20 y 500 caracteres; no se valida el prefijo (el prefijo `APP_USR` no distingue entorno, PP2). `webhook_secret` es opcional, hasta 255 caracteres (PP1). No se pide `public_key` (PP3).
+- Efectos: valida el token contra `GET https://api.mercadopago.com/users/me` (Bearer) y obtiene `user_id`, `nickname` y `site_id`; verifica que el `user_id` no esté vinculado a otro comercio; guarda el token y el secreto cifrados con AES-256-GCM (`MP_TOKENS_KEY`) y activa `mercadopago_enabled`. Un re-`PUT` sin `webhook_secret` conserva el secreto ya guardado; con `webhook_secret` lo reemplaza (PP9). Nunca devuelve ni registra en logs los secretos.
+- Respuesta **200**: `PaymentMethodsResponse` con `mercadopago.connection: "connected"` y `account` (sección 9.7).
+- Errores: 400 `MP_INVALID_CREDENTIALS` (Mercado Pago responde un 4xx distinto de 429 en `users/me`, por ejemplo 401 o 403: token inválido, revocado o sin acceso; no se persiste nada); 409 `MP_ACCOUNT_ALREADY_LINKED` (la cuenta ya pertenece a otro comercio, por pre-chequeo o unique); 502 `MERCADOPAGO_UNAVAILABLE` (429, 5xx o error de red; no se persiste nada); 503 `MERCADOPAGO_NOT_CONFIGURED` (falta `MP_TOKENS_KEY` válida); 403 sin el permiso.
+- Sin refresh ni vencimiento por tiempo: el Access Token propio se invalida al regenerarlo o revocarlo (al regenerar, el token viejo sigue activo 12 h). El estado solo pasa a `disconnected` cuando una llamada a Mercado Pago responde 401 al usarlo (P8, entrega 3). El host `api.mercadopago.com` y los códigos de error de `users/me` son supuestos a validar en sandbox.
 
 ### 9.8 `POST /orders/:orderId/payment/cash`
 
@@ -1134,7 +1148,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 ### `GET /public/payment-methods`
 - Auth: `@Public()`. Mismo `X-Tenant-Slug` que el resto de `/public`. HU-33.
-- Respuesta 200: `{ "offered": ["cash"] }`, con los medios que el cliente puede elegir en el autopedido. Se ofrecen los medios activos del comercio; Mercado Pago solo se ofrece si además está conectado, cosa que todavía no ocurre en la entrega 1. La configuración del comercio exige al menos un medio activo (`AT_LEAST_ONE_PAYMENT_METHOD`).
+- Respuesta 200: `{ "offered": ["cash"] }`, con los medios que el cliente puede elegir en el autopedido. Se ofrecen los medios activos del comercio; Mercado Pago se ofrece solo si además está conectado (`mp_connection = connected`). La configuración del comercio exige al menos un medio activo (`AT_LEAST_ONE_PAYMENT_METHOD`), pero un comercio con Mercado Pago activo y desconectado puede no ofrecer ninguno.
 - Errores: 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED` (comercio suspendido, igual que el catálogo público).
 
 ### `POST /public/stores/:storeSlug/orders`
@@ -1160,7 +1174,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 | `customer_name` | texto hasta **50** caracteres, opcional |
 | `note` | texto hasta **200** caracteres, opcional |
 | `source_screen_id` | UUID, opcional; el valor de `?src=` de la URL del QR. Si no existe, es de otro local/tenant o está desactivada, el pedido se guarda igual con origen `null` (no se bloquea al cliente) |
-| `payment_method` | opcional: `cash` o `mercadopago` (HU-33). Si falta y el comercio ofrece un solo medio, se usa ese; si ofrece varios, 400 `PAYMENT_METHOD_REQUIRED`; si el medio no se ofrece, 400 `PAYMENT_METHOD_NOT_OFFERED` |
+| `payment_method` | opcional: `cash` o `mercadopago` (HU-33). Si falta y el comercio ofrece un solo medio, se usa ese; si ofrece varios, 400 `PAYMENT_METHOD_REQUIRED`; si el medio no se ofrece, 400 `PAYMENT_METHOD_NOT_OFFERED`. Si no hay ningún medio ofrecido, se ignora y la orden queda con `payment_method` nulo y pago `pendiente` (P1) |
 | `location` | objeto opcional en el contrato, **obligatorio si el local tiene ubicación guardada** (RF-037, R2). Lo envía la web con la Geolocation API |
 | `location.latitude` / `location.longitude` | número; latitud de -90 a 90, longitud de -180 a 180 |
 | `location.accuracy` | número en metros, mayor o igual a 0 |
@@ -1191,7 +1205,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 }
 ```
 
-`payment` refleja lo guardado: `method` es el medio elegido y `status` arranca en `pendiente`. El alta pública siempre guarda un medio (el enviado o el único ofrecido) y el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`.
+`payment` refleja lo guardado: `method` es el medio elegido (o `null` si el comercio no ofrece ninguno) y `status` arranca en `pendiente`. Cuando hay un medio, el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`; sin medio, la línea se omite y el pedido se cobra en el local.
 
 En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y `total` es la **cantidad de partes**; no es el total en dinero. Si el local no tiene número, `"whatsapp_parts": []` y la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" sin abrir WhatsApp.
 - Errores:
@@ -1199,6 +1213,7 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
   - 404 `TENANT_NOT_FOUND` / `STORE_NOT_FOUND`.
   - 400 `PAYMENT_METHOD_REQUIRED` (HU-33): el comercio ofrece varios medios y el body no trae `payment_method`. No se guarda nada.
   - 400 `PAYMENT_METHOD_NOT_OFFERED` (HU-33): `payment_method` no es un medio ofrecido por el comercio; `details: { "payment_method": "mercadopago" }`. No se guarda nada.
+  - Sin medios ofrecidos (`offered: []`): el pedido se registra igual con `payment_method: null` y pago `pendiente` (P1); cualquier `payment_method` enviado se ignora. Se cobra en el local, igual que una orden del backoffice con "Cobrar después".
   - 403 `OUT_OF_RANGE` (RF-037): el cliente está a más de 100 m del local. No se guarda nada; `details: { "distance_m": 340, "max_distance_m": 100 }`. La web muestra "Para hacer el pedido tenés que estar en el local" y conserva el carrito.
   - 422 `LOCATION_REQUIRED` (RF-037): el local tiene ubicación y el body no trae `location` (o está incompleto). La web pide permitir la ubicación.
   - 422 `LOCATION_INACCURATE` (RF-037): `location.accuracy` mayor que 100 m. La web pide reintentar (acercarse a una ventana, activar ubicación precisa).
@@ -1269,7 +1284,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `orders:read` | `GET /orders`, `GET /orders/:id`, `GET /payment-methods` | sí | sí |
 | `orders:create` | `POST /orders` | sí | sí (solo en sus locales asignados) |
 | `orders:update` | `PATCH /orders/:id/status`, `POST /orders/:id/payment/cash`, `POST /orders/:id/payment/refund` | sí | sí (solo en sus locales asignados para los cobros y reembolsos) |
-| `payments:manage` | `PATCH /payment-methods` | sí | no |
+| `payments:manage` | `PATCH /payment-methods`, `PUT /payment-methods/mercadopago/credentials` | sí | no |
 | `employees:read` | `GET /employees` | sí | no |
 | `employees:create` | `POST /employees` | sí | no |
 | `employees:update` | `PATCH /employees/:id`, `PUT /employees/:id/stores`, `PUT /employees/:id/metrics`, `PUT /employees/:id/role` | sí | no |
@@ -1284,7 +1299,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 - Roles sembrados (`roles.name`): `root`, `owner`, `employee` (en el xlsx: Root, Dueño, Empleado). `root` recibe todos los permisos (`001_schema.sql`, para que `/me` lo refleje) y además `PermissionsGuard` le permite **cualquier** permiso en cualquier tenant (administra todo). Un permiso nuevo debe otorgarse también a `root`.
 - `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
 - `catalog_theme:update` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 009) y `employee` no lo tiene (la apariencia cambia la imagen de la marca). No está en los permisos directos que admite hoy `PUT /employees/:id/metrics`, que sigue limitado a `metrics:read`.
-- `payments:manage` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 011) y `employee` no lo tiene. Cobrar en efectivo y marcar un reembolso no usan este permiso: usan `orders:update`, porque son parte de la operación del local.
+- `payments:manage` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 011) y `employee` no lo tiene. Cobrar en efectivo y marcar un reembolso no usan este permiso: usan `orders:update`, porque son parte de la operación del local. También protege la carga de credenciales de Mercado Pago.
 - `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
 - `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
@@ -1296,11 +1311,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 54 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 2; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 55 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 4 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **74** | |
+| **Total** | **75** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 

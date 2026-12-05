@@ -13,6 +13,7 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Nuevas en R1 | `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items` |
 | Nuevas en R2 | `users_permissions` (sección 6.7), `root_audit_log` (sección 6.8) y `catalog_themes` (sección 6.9) |
 | Cambia en la entrega 1 de pagos (HU-33) | `tenants` (`cash_enabled`, `mercadopago_enabled`), `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by`) |
+| Nuevas en la entrega 2 de pagos (HU-33) | `mercadopago_connections` (sección 6.10) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -50,6 +51,8 @@ erDiagram
     users ||--o{ root_audit_log : "acciones root"
     tenants ||--o{ root_audit_log : "afectado"
     tenants ||--o| catalog_themes : "apariencia del catalogo"
+    tenants ||--o| mercadopago_connections : "cuenta de Mercado Pago"
+    users ||--o{ mercadopago_connections : "conecto"
 
     tenants {
         uuid tenant_id PK
@@ -155,6 +158,18 @@ erDiagram
         jsonb metadata "sin contrasenas ni hashes"
         timestamptz created_at
     }
+    mercadopago_connections {
+        uuid tenant_id PK
+        varchar mp_user_id "unico en la plataforma"
+        text access_token_enc "AES-256-GCM"
+        text webhook_secret_enc "AES-256-GCM, opcional"
+        varchar mp_nickname "cuenta conectada"
+        varchar mp_site_id "MLA, MLB..."
+        varchar status "connected o disconnected"
+        uuid connected_by FK
+        timestamptz connected_at
+        timestamptz updated_at
+    }
     catalog_themes {
         uuid tenant_id PK "un tema por comercio"
         jsonb draft "NULL = tema por defecto"
@@ -200,7 +215,7 @@ erDiagram
 | `slug` | VARCHAR(30) | no | | UNIQUE `uq_tenants_slug`; CHECK `ck_tenants_slug_format`: `slug ~ '^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$'`; CHECK `ck_tenants_slug_reserved` (ver script 006): `slug NOT IN ('www','api','app','admin','screen','assets','inspector','manifest','public','expo-dev-plugins')` | Es el **primer segmento de las rutas públicas** del tenant (`mostrador.io/local1`, en local `localhost:8081/local1`); el cliente lo envía en `X-Tenant-Slug` (en el backoffice, que vive en `/admin` sin slug, se envía el comercio activo de la sesión). El patrón exige 3 a 30 caracteres en minúscula, solo letras, números y guion (RF-001) y además no empieza ni termina en guion. Además de las rutas propias de la web (`screen`, `assets`, `inspector`, `manifest`, `public`) se reservan `expo-dev-plugins` y los nombres de la plataforma (`www`, `api`, `app`, `admin`). |
 | `last_order_number` | INTEGER | no | `0` | CHECK `>= 0` | Contador del número público de pedido por tenant; se incrementa con `UPDATE ... RETURNING` dentro de la transacción del pedido. |
 | `cash_enabled` | BOOLEAN | no | `TRUE` | CHECK `ck_tenants_payment_method` (junto con `mercadopago_enabled`): al menos uno activo | Indica si el efectivo se ofrece en el autopedido (HU-33). El default cubre a los comercios existentes y nuevos. Se agrega con `database/scripts/011_payments_base.sql`. |
-| `mercadopago_enabled` | BOOLEAN | no | `FALSE` | mismo CHECK | Indica si Mercado Pago se ofrece. En la entrega 1 no se puede activar (la conexión llega en la entrega 2), por eso el default es `FALSE`. |
+| `mercadopago_enabled` | BOOLEAN | no | `FALSE` | mismo CHECK | Indica si Mercado Pago se ofrece. Se activa al cargar las credenciales de la cuenta (entrega 2); sin conexión el default sigue siendo `FALSE`. |
 
 Índices:
 
@@ -495,19 +510,38 @@ El JSON de cada versión tiene forma cerrada (ver `docs/api.md`, sección 6.1): 
 
 No agrega índices: la PK por `tenant_id` es la única consulta (buscar el tema del comercio) y el borrador se resuelve al publicar.
 
+### 6.10 `mercadopago_connections`
+
+Credenciales propias de la cuenta de Mercado Pago del comercio (HU-33, entrega 2). Una fila por comercio, con el Access Token y el secreto del webhook cifrados y el estado de la conexión. Se crea con `database/scripts/012_mercadopago_connection.sql`.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `tenant_id` | UUID | no | | PK, FK `tenants` | Un solo vínculo por comercio; recargar credenciales actualiza la misma fila. |
+| `mp_user_id` | VARCHAR(30) | no | | UNIQUE `uq_mercadopago_mp_user_id` | `user_id` numérico de Mercado Pago. Es único en toda la plataforma para detectar una cuenta ya vinculada a otro comercio (`MP_ACCOUNT_ALREADY_LINKED`) y para resolver el comercio en el webhook (entrega 3). |
+| `access_token_enc` | TEXT | no | | | Access Token propio del comercio, cifrado con AES-256-GCM y `MP_TOKENS_KEY`; nunca se guarda ni se devuelve en claro. |
+| `webhook_secret_enc` | TEXT | sí | | | Clave secreta del webhook de la aplicación de Mercado Pago, cifrada. `NULL` hasta que se cargue (se usa en la entrega 3). Un re-`PUT` sin secreto conserva el ya guardado (PP9). |
+| `mp_nickname` | VARCHAR(255) | sí | | | `nickname` de `users/me`; solo se muestra como "Cuenta conectada: X". |
+| `mp_site_id` | VARCHAR(10) | sí | | | `site_id` de `users/me` (`MLA`, `MLB`...); dato informativo no sensible. |
+| `status` | VARCHAR(20) | no | | CHECK `status IN ('connected','disconnected')` | `connected`: la cuenta está validada y el medio se ofrece. `disconnected`: Mercado Pago rechazó el token al usarlo; sigue activo en la configuración, no se ofrece y el backoffice pide recargar credenciales. |
+| `connected_by` | UUID | no | | FK `users` | Usuario que cargó las credenciales. Queda como rastro de la última conexión. |
+| `connected_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Momento de la última conexión. |
+| `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Último cambio de credenciales o de estado. |
+
+Desactivar Mercado Pago con `PATCH /payment-methods` borra la fila y las credenciales (D11). No agrega índices: la PK por `tenant_id` resuelve la lectura y la unique `uq_mercadopago_mp_user_id` ya crea su índice.
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
 
-`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`.
+`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`.
 
-El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.6); el script debe copiar ese texto al comentario. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
+El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.10); el script debe copiar ese texto al comentario. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
 
 ## 8. Cómo se aplican los cambios (solo scripts SQL idempotentes)
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `010`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `012`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -552,6 +586,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `root_audit_log` (R2, script 008) | Sin RF propio: deja rastro de las acciones del `root` (panel y modo soporte) |
 | `catalog_themes` (R2, script 009) | Sin RF propio: guarda el borrador y el publicado del tema visual del catálogo (HU-31) |
 | `orders.created_by` (R2, script 010) | Sin RF propio: registra quién cargó la orden desde el backoffice (HU-32) |
+| `mercadopago_connections` (script 012) | Sin RF propio: credenciales cifradas de Mercado Pago por comercio (HU-33, entrega 2) |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado

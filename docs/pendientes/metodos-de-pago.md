@@ -1,6 +1,6 @@
 # Pendiente: métodos de pago (efectivo y Mercado Pago)
 
-Estado: en curso: entrega 1 implementada (2026-11-30). Entregas 2 a 4 pendientes. Decisiones aprobadas; sin RF, estimación ni release asignado.
+Estado: en curso: entregas 1 (2026-11-30) y 2 v2 (2026-12-05) implementadas. Entregas 3 y 4 pendientes. Decisiones aprobadas; sin RF, estimación ni release asignado.
 
 ## Objetivo
 
@@ -23,9 +23,9 @@ Que cada orden registre cómo paga el cliente (efectivo o Mercado Pago) y si el 
 ## Verificado en la documentación de Mercado Pago
 
 - QR presencial: Mercado Pago modela sucursales (`stores`) y cajas (`pos`); cada caja tiene un QR. Con la API de órdenes (`POST /v1/orders`, `type: qr`, modo `static`) la orden de cobro se asigna al QR fijo de la caja y el cliente ve el monto al escanear. La orden de cobro vence (15 minutos por defecto, configurable) y se puede cancelar antes del pago. También existe un modo `dynamic` (un QR por cobro) y uno `hybrid` (ambos).
-- OAuth: Mercado Pago ofrece el flujo `authorization_code` para que una aplicación opere en nombre de un vendedor. El vendedor inicia sesión en Mercado Pago y autoriza; la plataforma recibe un `access_token` (vigencia 180 días) y un `refresh_token` para renovarlo sin intervención del vendedor (requiere el alcance `offline_access`). Recomienda PKCE. El vendedor puede revocar la autorización desde su cuenta.
+- Credenciales propias: el *Access Token* de la aplicación del comercio autentica las APIs de Mercado Pago (Orders, QR, `stores`/`pos`). Se valida con `GET https://api.mercadopago.com/users/me`, que devuelve `id` numérico, `nickname` y `site_id`. El prefijo `APP_USR` no distingue entorno de prueba de producción (las integraciones Checkout API/Pro con Orders usan el mismo prefijo) y las cuentas de prueba también tienen un User ID numérico, sin un patrón público que las detecte. Al regenerar las credenciales en el panel, las viejas siguen activas 12 horas.
 - Reembolsos: la API (`POST /v1/orders/{id}/refund`) resuelve el reembolso en el momento (la orden pasa a `refunded`) o responde error; lo que demora es la acreditación al cliente (resumen de tarjeta según el banco emisor, o su cuenta de Mercado Pago). Puede fallar si el comercio no tiene saldo disponible o si venció el plazo (180 días en general; la referencia del QR presencial indica 90).
-- Fuentes: `mercadopago.com.ar/developers/es/docs/qr-code/payment-processing`, `.../qr-code/create-store-and-pos`, `.../security/oauth/creation`, `.../security/oauth/renewal`, `.../checkout-pro-orders/refunds-cancellations`, `.../reference/in-person-payments/point/orders/refund-order/post`.
+- Fuentes: `mercadopago.com.ar/developers/es/docs/your-integrations/credentials`, `.../your-integrations/notifications/webhooks`, `.../qr-code/payment-processing`, `.../qr-code/create-store-and-pos`, `.../checkout-pro-orders/refunds-cancellations`, `.../reference/in-person-payments/point/orders/refund-order/post`.
 
 ## Decisiones
 
@@ -33,10 +33,10 @@ Que cada orden registre cómo paga el cliente (efectivo o Mercado Pago) y si el 
 | --- | --- | --- |
 | Momento de registro de la orden con Mercado Pago | APROBADA | La orden se registra antes del pago, en `generada` y con pago pendiente; se confirma cuando Mercado Pago notifica el pago aprobado. Mismo modelo para todos los métodos. Una orden abandonada queda con pago pendiente y el empleado puede cancelarla. Se descartó registrarla solo al aprobarse porque requiere guardar el carrito aparte y dos caminos de alta. |
 | Cobro con QR del local para órdenes del backoffice | APROBADA | Pedido por el usuario. Detalle en las decisiones "QR por local", "Modo del QR" y "QR de locales nuevos". |
-| Conexión de la cuenta de Mercado Pago | APROBADA | OAuth (`authorization_code`, con PKCE). La plataforma guarda los tokens del comercio cifrados y renueva el `access_token` antes de su vencimiento. Se descartó pegar la clave de API a mano: exige al comerciante usar el panel de desarrolladores y la clave da acceso total a su cuenta. |
-| Activación de medios de pago | APROBADA | El admin del comercio tiene una vista para activar o desactivar cada medio de pago. Debe quedar al menos uno activo. Activar Mercado Pago inicia el flujo OAuth; el medio queda activo solo si la autorización termina bien. |
-| Alcance de la configuración | APROBADA | Por comercio: un estado por medio de pago y una sola cuenta de Mercado Pago conectada para todos sus locales. Para el QR, cada local se registra como sucursal dentro de esa cuenta. Se descartó la configuración por local porque multiplica OAuth, tokens y la regla de al menos un medio activo. |
-| Pérdida de conexión con Mercado Pago | APROBADA | Si la autorización se revoca o falla la renovación del token, Mercado Pago queda "desconectado": sigue activo en la configuración pero no se ofrece al cliente, y el backoffice muestra al admin un aviso para reconectar. Al reconectar vuelve a ofrecerse sin otro paso. Si era el único medio activo, el pedido se registra igual con pago pendiente y se cobra en el local. Se descartaron bloquear los pedidos (pérdida de ventas) y desactivarlo automáticamente (puede dejar al comercio sin medios activos). |
+| Conexión de la cuenta de Mercado Pago | APROBADA (v2) | Credenciales propias del comercio: el dueño crea su app en el panel de Mercado Pago, pega el *Access Token* de producción en el backoffice y el backend lo valida contra `users/me` y lo guarda cifrado. El comercio activa y desactiva el medio sin depender de nadie más. Reemplaza la decisión previa de OAuth (`authorization_code` con PKCE) aprobada el 2026-12-04, que exigía al comerciante usar el panel de desarrolladores y no permitía que el comercio se conectara solo. |
+| Activación de medios de pago | APROBADA | El admin del comercio tiene una vista para activar o desactivar cada medio de pago. Debe quedar al menos uno activo. Mercado Pago solo se activa cargando credenciales válidas (`PUT /payment-methods/mercadopago/credentials`); el medio queda activo si la validación contra Mercado Pago termina bien. |
+| Alcance de la configuración | APROBADA | Por comercio: un estado por medio de pago y una sola cuenta de Mercado Pago conectada para todos sus locales. Para el QR, cada local se registra como sucursal dentro de esa cuenta. Se descartó la configuración por local porque multiplica la carga de credenciales y la regla de al menos un medio activo. |
+| Pérdida de conexión con Mercado Pago | APROBADA | Si Mercado Pago rechaza el token al usarlo (401), o se revoca, Mercado Pago queda "desconectado": sigue activo en la configuración pero no se ofrece al cliente, y el backoffice muestra al admin un aviso para recargar credenciales. Al recargarlas vuelve a ofrecerse sin otro paso. Si era el único medio activo, el pedido se registra igual con pago pendiente y se cobra en el local. Se descartaron bloquear los pedidos (pérdida de ventas) y desactivarlo automáticamente (puede dejar al comercio sin medios activos). |
 | QR por local | APROBADA | Una caja de Mercado Pago (un QR) por local. Al activar Mercado Pago se crean automáticamente una sucursal y una caja por cada local activo; el QR se descarga desde el backoffice para imprimirlo. Un solo cobro pendiente por local a la vez: el backoffice no permite generar otro hasta que se pague, venza o se cancele. Se descartó gestionar varias cajas por local por el alcance extra. A verificar en el entorno de pruebas: qué responde Mercado Pago si se asigna una segunda orden a una caja con una pendiente. |
 | Modo del QR | APROBADA | Estático (`config.qr.mode = static`): la orden de cobro se asigna al QR impreso de la caja del local. Se descartaron híbrido (QR extra en pantalla como respaldo, no requerido) y dinámico (no usa el QR del local). |
 | QR de locales nuevos | APROBADA | Con Mercado Pago conectado, al dar de alta un local se crean su sucursal y su caja automáticamente. Si Mercado Pago falla, el alta del local no falla: el local queda "sin QR" y el admin ve la acción "Generar QR" para reintentar. Se descartó la generación manual en cada local porque es fácil de olvidar. |
@@ -46,25 +46,57 @@ Que cada orden registre cómo paga el cliente (efectivo o Mercado Pago) y si el 
 
 ## Decisiones de implementación (D1-D15)
 
-Aprobadas el 2026-11-29/30 junto con el diseño de `diseno-mercado-pago.md` y el contrato de la entrega 1. Rigen la implementación por entregas.
+Aprobadas el 2026-11-29/30 junto con el contrato de la entrega 1. La entrega 2 v2 implementó D2, D4, D8, D9, D11 y D12 con las precisiones P1-P9 y PP1-PP9 de las secciones siguientes. Rigen la implementación por entregas.
 
 | ID | Decisión | Estado | Detalle |
 | --- | --- | --- | --- |
 | D1 | Orders API de Mercado Pago para checkout online y QR | APROBADA | Se usa la Orders API (`POST /v1/orders`) para el checkout online y el cobro por QR; no la Preferences API. |
-| D2 | Sin SDK de Mercado Pago | APROBADA | Las llamadas se hacen con `fetch` y el cifrado con `node:crypto`; no se agrega la dependencia del SDK. |
-| D3 | `POST /webhooks/mercadopago` sin `X-Tenant-Slug` | APROBADA | La ruta queda exenta en el middleware; el tenant se resuelve por `user_id` y la firma es obligatoria. |
-| D4 | Vuelta del OAuth en el backoffice web | APROBADA | La página de vuelta del backoffice envía `code` y `state` autenticados al backend. |
+| D2 | Sin SDK de Mercado Pago | APROBADA | Las llamadas se hacen con `fetch` y el cifrado con `node:crypto`; no se agrega la dependencia del SDK. Implementada en la entrega 2. |
+| D3 | `POST /webhooks/mercadopago` sin `X-Tenant-Slug` | APROBADA (enmendada) | La ruta queda exenta en el middleware; el tenant se resuelve por `user_id` (`mp_user_id` unique). La firma es obligatoria para las notificaciones online, validada con el secreto del comercio (`webhook_secret_enc`, uno por aplicación, entrega 3). Las notificaciones de QR no se pueden firmar: hay que re-consultar la orden contra Mercado Pago antes de confirmar el pago. |
+| D4 | Carga de credenciales en el backoffice | APROBADA (enmendada) | El admin pega el *Access Token* de producción de su app de Mercado Pago en el formulario de Medios de pago (web y nativo); el backend lo valida contra `users/me`. Sin redirección ni página de vuelta. Implementada en la entrega 2 v2. |
 | D5 | Mercado Pago caído al confirmar un pedido online | APROBADA | La orden queda con pago pendiente y se cobra en el local; no se pierde la venta. |
 | D6 | Vencimiento del checkout y cancelación | APROBADA | El checkout vence a los 30 minutos; cancelar la orden cancela el cobro de Mercado Pago; un pago aprobado sobre una orden cancelada pasa a "a reembolsar". |
 | D7 | WhatsApp y estado público del pago | APROBADA | El WhatsApp se ofrece al volver del checkout con el estado del pago; hay un endpoint público de estado de pago por `order_id`. |
-| D8 | Renovación del token al usarlo | APROBADA | Se renueva al usar el token, sin tareas programadas; si falla, Mercado Pago queda desconectado. |
-| D9 | Clave de cifrado de tokens | APROBADA | `MP_TOKENS_KEY` en variable de entorno y cifrado AES-256-GCM. |
+| D8 | Vigencia del token y desconexión | APROBADA (enmendada) | El *Access Token* propio no se renueva ni vence por tiempo: se invalida al regenerarlo o revocarlo. Una respuesta 401 de Mercado Pago al usarlo lo marca `disconnected` (sin tareas programadas); 429, 5xx y errores de red no. Implementada en la entrega 2 v2. |
+| D9 | Clave de cifrado de tokens | APROBADA | `MP_TOKENS_KEY` en variable de entorno y cifrado AES-256-GCM. Implementada en la entrega 2. |
 | D10 | Órdenes anteriores a la funcionalidad | APROBADA | Quedan con `payment_status` `NULL`, fuera de las métricas de pago y sin acciones de pago; se confirmó que son de desarrollo. |
-| D11 | Desactivar Mercado Pago | APROBADA | Borra la conexión y los tokens; reactivar repite OAuth. |
-| D12 | Permisos de pagos | APROBADA | `payments:manage` (root, owner); efectivo, QR y reembolso con `orders:update`. |
+| D11 | Desactivar Mercado Pago | APROBADA | Borra la conexión y las credenciales; reactivar exige volver a cargarlas. Implementada en la entrega 2 v2. |
+| D12 | Permisos de pagos | APROBADA | `payments:manage` (root, owner); efectivo, QR y reembolso con `orders:update`. Implementada en la entrega 2 v2 para la carga de credenciales. |
 | D13 | Medios activos como columnas del comercio | APROBADA | `tenants.cash_enabled` (default `true`) y `tenants.mercadopago_enabled` (default `false`), con al menos uno activo. |
 | D14 | `payment_method` opcional en el alta pública | APROBADA | Si falta y hay un solo medio ofrecido, se usa ese; si hay varios, 400. |
 | D15 | "Cobrar después" en el backoffice | APROBADA | Deja `payment_method` en `NULL` hasta que se cobra. |
+
+## Decisiones de implementación de la entrega 2 (P1-P9)
+
+Aprobadas el 2026-12-04 junto con el diseño de la conexión de Mercado Pago. Son el contrato de la entrega 2 y la base para la entrega 3.
+
+| ID | Decisión | Estado | Detalle |
+| --- | --- | --- | --- |
+| P1 | Alta pública sin medios ofrecidos | APROBADA | Si `offered` es vacío, la orden se registra con `payment_method` `NULL` y pago `pendiente`; no es un error. Se cobra en el local. Un `payment_method` enviado se ignora. |
+| P2 | Selector mínimo en el autopedido | APROBADA | Con más de un medio se muestra el selector; con uno solo se usa ese. Elegir Mercado Pago deja la orden pendiente, sin checkout ni redirección (entrega 3). |
+| P3 | Formulario de credenciales en web y nativo | APROBADA (enmendada, PP4) | Sin redirección, el formulario de Medios de pago funciona en el backoffice web y en la app nativa. Reemplaza la restricción anterior de conectarse solo desde la web. |
+| P4 | PATCH de medios de pago | APROBADA | `cash` sigue obligatorio; `mercadopago:true` responde 400 `MERCADOPAGO_REQUIRES_CREDENTIALS`; `mercadopago:false` borra conexión y credenciales y exige al menos un medio activo. |
+| P5 | Cuenta ya vinculada | APROBADA | Un `mp_user_id` que pertenece a otro comercio responde 409 `MP_ACCOUNT_ALREADY_LINKED`, detectado por la unique y por un pre-chequeo. |
+| P6 | Configuración ausente | APROBADA | Sin `MP_TOKENS_KEY` válida, el backend arranca igual y `PUT credentials` responde 503 `MERCADOPAGO_NOT_CONFIGURED`. La variable se lee de forma perezosa. |
+| P7 | Sin renovación del token | APROBADA (enmendada) | El token propio no se renueva: no hay `refresh_token`, ni ventana de vencimiento, ni `SELECT ... FOR UPDATE`. Se descifra al usarlo. |
+| P8 | Cuándo se desconecta | APROBADA (enmendada) | Solo un 401 de Mercado Pago al usar el token marca `disconnected`; 429, 5xx y errores de red no. No hay `invalid_grant` porque no hay refresh. |
+| P9 | Sin página de vuelta | REEMPLAZADA | Se elimina la página de vuelta y el flujo `code`/`state`; la conexión se resuelve con el formulario de credenciales de Medios de pago. |
+
+## Decisiones de implementación de la entrega 2 v2 (PP1-PP9)
+
+Aprobadas el 2026-12-05 junto con el diseño de credenciales propias. Reemplazan el flujo de autorización anterior y rigen la implementación actual de la entrega 2.
+
+| ID | Decisión | Estado | Detalle |
+| --- | --- | --- | --- |
+| PP1 | `webhook_secret` opcional en esta entrega | APROBADA | Columna `webhook_secret_enc` nullable y campo opcional en el formulario; se usa en la entrega 3. |
+| PP2 | No detectar tokens de prueba | APROBADA | El prefijo `APP_USR` no distingue entorno; la UI avisa "Usá las credenciales de producción de tu app de Mercado Pago." |
+| PP3 | Sin `public_key` | APROBADA | No se usa sin SDK frontend (Orders API server-side). |
+| PP4 | Formulario en web y nativo | APROBADA | Ya no hay redirección; el formulario funciona en ambos. Enmienda P3. |
+| PP5 | `PUT /payment-methods/mercadopago/credentials` idempotente | APROBADA | Recargar reemplaza credenciales y mantiene `connected`. |
+| PP6 | Sin botón "Revalidar" | APROBADA | Diferido; la revalidación ocurre al recargar credenciales. |
+| PP7 | Guardar y mostrar `nickname`/`site_id` | APROBADA | `users/me` aporta ambos; el backoffice muestra "Cuenta conectada: X". No son sensibles. |
+| PP8 | Sin "últimos 4" del token | APROBADA | El `nickname` alcanza para distinguir la cuenta; evita una columna extra. |
+| PP9 | Re-`PUT` sin `webhook_secret` conserva el existente | APROBADA | `COALESCE(EXCLUDED.webhook_secret_enc, actual)`; con secreto lo reemplaza. |
 
 ## Regla de pago confirmado
 
@@ -78,14 +110,14 @@ Aprobadas el 2026-11-29/30 junto con el diseño de `diseno-mercado-pago.md` y el
 
 ## Impacto
 
-- Modelo de datos (script SQL nuevo y `docs/modelo-datos.md`): medios de pago activos por comercio; conexión de Mercado Pago por comercio (tokens cifrados, vencimiento, estado conectado/desconectado); sucursal y caja de Mercado Pago por local; datos de pago de la orden (método, estado pendiente/confirmado/a reembolsar/reembolsado, quién y cuándo confirmó o reembolsó, referencias de Mercado Pago).
-- Backend: alta de orden con método de pago; OAuth con Mercado Pago (inicio, callback, renovación); alta de sucursales y cajas; checkout online y orden de cobro QR; notificaciones de Mercado Pago con validación de firma e idempotentes; endpoints del backoffice para configurar medios, confirmar cobro en efectivo, cancelar con reembolso pendiente y marcar reembolsado, con sus permisos.
+- Modelo de datos (script SQL nuevo y `docs/modelo-datos.md`): medios de pago activos por comercio; conexión de Mercado Pago por comercio (Access Token y secreto del webhook cifrados, `mp_nickname`/`mp_site_id`, estado conectado/desconectado); sucursal y caja de Mercado Pago por local; datos de pago de la orden (método, estado pendiente/confirmado/a reembolsar/reembolsado, quién y cuándo confirmó o reembolsó, referencias de Mercado Pago).
+- Backend: alta de orden con método de pago; carga y validación de credenciales propias de Mercado Pago (`users/me`); `MercadoPagoTokenProvider` que descifra y aplica el estado; alta de sucursales y cajas; checkout online y orden de cobro QR; notificaciones de Mercado Pago con validación de firma e idempotentes; endpoints del backoffice para configurar medios, confirmar cobro en efectivo, cancelar con reembolso pendiente y marcar reembolsado, con sus permisos.
 - Autopedido: selección del método (omitida si hay uno solo) y, con Mercado Pago, redirección al checkout y regreso.
 - Backoffice: vista de medios de pago con aviso de desconexión; descarga del QR por local y acción "Generar QR"; estado del pago en el listado y detalle de órdenes; acciones "Cobrado", "Cobrar con QR" y "Reembolsado".
 - Mensaje de WhatsApp: incluir el método de pago.
 - Métricas: desglose por método de pago, total reembolsado y órdenes pendientes de reembolso.
-- Configuración: credenciales de la aplicación de Mercado Pago de la plataforma (`client_id`, `client_secret`) por entorno, fuera del repositorio.
-- Nueva dependencia (SDK de Mercado Pago) sujeta a aprobación; alternativa: llamadas HTTP directas.
+- Configuración: cada comercio carga su propio *Access Token* desde el backoffice (cifrado con `MP_TOKENS_KEY` en el servidor); sin credenciales de plataforma por entorno.
+- Sin SDK de Mercado Pago (decisión D2): las llamadas se hacen con `fetch` y el cifrado con `node:crypto`.
 
 ## Pendiente de verificar en el entorno de pruebas
 

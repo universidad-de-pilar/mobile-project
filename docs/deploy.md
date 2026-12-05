@@ -14,8 +14,11 @@ Los medios (imágenes de productos y videos de pantallas) se guardan en Cloudina
 | `JWT_EXPIRE_SECONDS` | `600` |
 | `WEB_ORIGIN_TEMPLATE` | `https://mostrador.io/{slug}` |
 | `CLOUDINARY_URL` | `cloudinary://<api_key>:<api_secret>@<cloud_name>`, tipo `SECRET`; si falta, el backend guarda en disco local |
+| `MP_TOKENS_KEY` | Clave de 32 bytes en base64 para AES-256-GCM, tipo `SECRET` (generar con `openssl rand -base64 32` o `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`); cifra el Access Token y el secreto del webhook de cada comercio |
 
 `PORT` no se define: el backend usa 3000, igual que `http_port`. Opcionales: `LOG_MODE=json`, `DB_LOGGING=true`, `CORS_ORIGINS` (orígenes extra separados por comas; por defecto se permite `http://localhost:8081` y `https://mostrador.io`).
+
+La variable `MP_TOKENS_KEY` es opcional: sin ella el backend arranca igual y el efectivo funciona; solo el endpoint de credenciales de Mercado Pago responde 503 `MERCADOPAGO_NOT_CONFIGURED` (P6). La configuración se lee en cada request, no al arrancar.
 
 Los nombres de las variables enlazables (`${db.HOSTNAME}`, `${db.PORT}`, `${db.USERNAME}`, `${db.PASSWORD}`, `${db.DATABASE}`, `${db.CA_CERT}`) y los campos del spec conviene validarlos contra la documentación vigente de App Platform al crear la app.
 
@@ -36,8 +39,16 @@ Los nombres de las variables enlazables (`${db.HOSTNAME}`, `${db.PORT}`, `${db.U
 
 1. *Apps > Create App > GitHub*, autorizar la integración con GitHub y elegir `universidad-de-pilar/mobile-project`, rama `main`. Alternativa: crear la app importando `.do/app.yaml` (`doctl apps create --spec .do/app.yaml`, o *Edit app spec* en la consola).
 2. Verificar que el servicio usa `backend/Dockerfile` con contexto `backend`, puerto 3000, y que el componente de base de datos apunta al cluster existente.
-3. Cargar los secretos `JWT_SECRET` y `CLOUDINARY_URL` como variables de entorno cifradas (tipo *Encrypt*). No van en el repositorio.
+3. Cargar los secretos `JWT_SECRET`, `CLOUDINARY_URL` y `MP_TOKENS_KEY` como variables de entorno cifradas (tipo *Encrypt*). No van en el repositorio.
 4. Crear el despliegue. Después, agregar la app como *Trusted source* del cluster (paso 2.3).
+
+### 4. Mercado Pago (credenciales propias del comercio)
+
+1. Cada comercio crea su propia aplicación en el panel de desarrolladores de Mercado Pago. En *Tus integraciones > Credenciales* copia el **Access Token de producción** de esa aplicación; es lo único que se carga en el backoffice (Medios de pago).
+2. Generar `MP_TOKENS_KEY` con 32 bytes aleatorios en base64. No rotarla sin volver a cargar las credenciales de todos los comercios: los tokens guardados dejarían de descifrarse.
+3. El backend valida el token contra `GET https://api.mercadopago.com/users/me` al guardarlo y muestra el `nickname`/`site_id` de la cuenta conectada. El Access Token propio da acceso total a la cuenta del comercio: se recomienda una app de Mercado Pago dedicada solo a Mostrador.
+4. `webhook_secret` es opcional en esta entrega y se guarda por comercio; se usará en la entrega 3 para validar la firma de las notificaciones (el secreto es por aplicación de Mercado Pago, no global). Las notificaciones por QR no se pueden validar con ese secreto: la entrega 3 re-consulta la orden contra Mercado Pago antes de confirmar un pago.
+5. El token y el secreto se guardan cifrados y nunca se muestran en logs ni en respuestas. El host `api.mercadopago.com` y el contrato 401 de `users/me` son supuestos a validar en sandbox.
 
 ## Base de datos
 

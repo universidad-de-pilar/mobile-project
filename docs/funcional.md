@@ -1200,7 +1200,7 @@ Escenario: Origen backoffice en las métricas
 
 Como dueño quiero configurar qué medios de pago ofrece el comercio y como empleado quiero cobrar y reembolsar una orden para saber siempre si el pedido está pago.
 
-Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`). El detalle de las decisiones y las entregas está en `docs/pendientes/metodos-de-pago.md`; esta historia describe la entrega 1 (efectivo y estado del pago, sin la integración con Mercado Pago).
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`). El detalle de las decisiones y las entregas está en `docs/pendientes/metodos-de-pago.md`; esta historia describe las entregas 1 y 2 implementadas: efectivo y estado del pago, y la conexión de la cuenta de Mercado Pago con su selector en el autopedido. El checkout online y el QR del local llegan en entregas posteriores.
 
 Release: posterior al MVP; se implementa por entregas.
 
@@ -1210,6 +1210,37 @@ Escenario: Configurar los medios de pago del comercio
   Cuando activa o desactiva el efectivo
   Entonces la API responde 200 con los medios activos
   Y el autopedido solo ofrece los medios activos y conectados
+
+Escenario: Conectar la cuenta de Mercado Pago
+  Dado un dueño con el permiso payments:manage en el backoffice (web o nativo)
+  Cuando carga el Access Token de producción de su app de Mercado Pago
+  Entonces el backend valida el token, la conexión queda "connected" y el comercio ofrece Mercado Pago
+  Y las credenciales quedan cifradas y nunca se muestran
+
+Escenario: Credenciales de Mercado Pago inválidas
+  Dado un dueño con el permiso payments:manage
+  Cuando carga un Access Token inválido o revocado
+  Entonces la API responde 400 MP_INVALID_CREDENTIALS y no cambia la conexión
+
+Escenario: Cuenta conectada con credenciales propias
+  Dado un comercio con Mercado Pago conectado
+  Entonces el backoffice muestra "Cuenta conectada: <nickname>" con el nombre de la cuenta
+
+Escenario: Cuenta de Mercado Pago ya vinculada
+  Dado una cuenta de Mercado Pago conectada a otro comercio
+  Cuando otro comercio intenta conectarla
+  Entonces la API responde 409 MP_ACCOUNT_ALREADY_LINKED y no cambia la conexión
+
+Escenario: Desactivar Mercado Pago
+  Dado un comercio con Mercado Pago conectado
+  Cuando el dueño lo desactiva desde Medios de pago
+  Entonces se borran la conexión y las credenciales
+  Y el comercio sigue con al menos un medio activo
+
+Escenario: Reconectar tras perder la conexión
+  Dado un comercio cuyo token de Mercado Pago fue revocado
+  Cuando el dueño recarga las credenciales de la cuenta
+  Entonces la conexión vuelve a "connected" y Mercado Pago se ofrece de nuevo
 
 Escenario: Quedarse sin ningún medio activo
   Dado un comercio que solo tiene efectivo activo
@@ -1227,6 +1258,17 @@ Escenario: Varios medios y ninguno elegido
   Dado un comercio que ofrece más de un medio
   Cuando el pedido se envía sin payment_method
   Entonces la API responde 400 PAYMENT_METHOD_REQUIRED y no se registra nada
+
+Escenario: Selector con varios medios
+  Dado un comercio que ofrece efectivo y Mercado Pago conectado
+  Cuando el cliente confirma el pedido
+  Entonces elige entre ambos medios y la orden guarda el elegido con pago pendiente
+  Y elegir Mercado Pago no redirige al checkout: el cobro online llega en una entrega posterior
+
+Escenario: Sin medios ofrecidos
+  Dado un comercio con Mercado Pago desconectado y el efectivo apagado
+  Cuando el cliente confirma el pedido
+  Entonces la orden se registra sin medio y con pago pendiente
 
 Escenario: Medio no ofrecido
   Dado un comercio que no ofrece Mercado Pago
