@@ -32,10 +32,15 @@ export class CreateOrderUseCase {
         }
 
         const offered = await this.getOfferedPaymentMethods.execute(tenantId);
-        // Con un solo medio ofrecido no hace falta que el cliente lo elija.
-        const paymentMethod = input.payment_method ?? (offered.length === 1 ? offered[0] : undefined);
-        if (!paymentMethod) throw paymentMethodRequired();
-        if (!offered.includes(paymentMethod)) throw paymentMethodNotOffered(paymentMethod);
+        // Sin medios ofrecidos la orden se registra igual, sin medio y con pago pendiente (P1).
+        let paymentMethod: PaymentMethod | null;
+        if (offered.length === 0) {
+            paymentMethod = null;
+        } else {
+            paymentMethod = input.payment_method ?? (offered.length === 1 ? offered[0] : null);
+            if (!paymentMethod) throw paymentMethodRequired();
+            if (!offered.includes(paymentMethod)) throw paymentMethodNotOffered(paymentMethod);
+        }
 
         const order = await placeOrder(this.orderRepository, tenantId, store, { ...input, payment_method: paymentMethod }, null);
 

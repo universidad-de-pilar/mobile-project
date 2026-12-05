@@ -10,28 +10,75 @@ describe("PostgrePaymentRepository", () => {
 
     beforeEach(() => jest.clearAllMocks());
 
-    it("debe leer la configuracion de medios del tenant", async () => {
-        dataSource.query.mockResolvedValue([{ cash_enabled: true, mercadopago_enabled: false }]);
+    it("debe leer la configuracion de medios del tenant y la conexion de Mercado Pago", async () => {
+        dataSource.query.mockResolvedValue([{
+            cash_enabled: true,
+            mercadopago_enabled: false,
+            mp_connection: "none",
+            mp_nickname: null,
+            mp_site_id: null,
+        }]);
 
         await expect(repository.getConfig("t1")).resolves.toEqual({
             cash_enabled: true,
             mercadopago_enabled: false,
+            mp_connection: "none",
+            mp_nickname: null,
+            mp_site_id: null,
         });
 
         const [sql, params] = dataSource.query.mock.calls[0];
-        expect(sql).toContain("SELECT cash_enabled, mercadopago_enabled FROM tenants WHERE tenant_id = $1");
+        const compact = sql.replace(/\s+/g, " ");
+        expect(compact).toContain("SELECT t.cash_enabled, t.mercadopago_enabled, coalesce(c.status, 'none') AS mp_connection");
+        expect(compact).toContain("c.mp_nickname, c.mp_site_id");
+        expect(compact).toContain("LEFT JOIN mercadopago_connections c ON c.tenant_id = t.tenant_id");
+        expect(compact).toContain("WHERE t.tenant_id = $1");
         expect(params).toEqual(["t1"]);
     });
 
     it("debe actualizar solo el efectivo del tenant y devolver el estado completo", async () => {
-        dataSource.query.mockResolvedValue([{ cash_enabled: false, mercadopago_enabled: true }]);
+        dataSource.query.mockResolvedValue([{
+            cash_enabled: false,
+            mercadopago_enabled: true,
+            mp_connection: "connected",
+            mp_nickname: "MP-TIENDA",
+            mp_site_id: "MLA",
+        }]);
 
         await repository.updateCash("t1", false);
 
         const [sql, params] = dataSource.query.mock.calls[0];
-        expect(sql).toContain("UPDATE tenants SET cash_enabled = $2 WHERE tenant_id = $1");
-        expect(sql).toContain("RETURNING cash_enabled, mercadopago_enabled");
+        const compact = sql.replace(/\s+/g, " ");
+        expect(compact).toContain("UPDATE tenants SET cash_enabled = $2 WHERE tenant_id = $1");
+        expect(compact).toContain("RETURNING tenant_id, cash_enabled, mercadopago_enabled");
+        expect(compact).toContain("c.mp_nickname, c.mp_site_id");
+        expect(compact).toContain("LEFT JOIN mercadopago_connections c ON c.tenant_id = u.tenant_id");
         expect(params).toEqual(["t1", false]);
+    });
+
+    it("debe borrar la conexion y apagar Mercado Pago en la misma sentencia", async () => {
+        dataSource.query.mockResolvedValue([{
+            cash_enabled: true,
+            mercadopago_enabled: false,
+            mp_connection: "none",
+            mp_nickname: null,
+            mp_site_id: null,
+        }]);
+
+        await expect(repository.disableMercadoPago("t1", true)).resolves.toEqual({
+            cash_enabled: true,
+            mercadopago_enabled: false,
+            mp_connection: "none",
+            mp_nickname: null,
+            mp_site_id: null,
+        });
+
+        const [sql, params] = dataSource.query.mock.calls[0];
+        const compact = sql.replace(/\s+/g, " ");
+        expect(compact).toContain("DELETE FROM mercadopago_connections WHERE tenant_id = $1");
+        expect(compact).toContain("mercadopago_enabled = false");
+        expect(compact).toContain("null::text AS mp_nickname, null::text AS mp_site_id");
+        expect(params).toEqual(["t1", true]);
     });
 
     describe("findOrderPayment", () => {

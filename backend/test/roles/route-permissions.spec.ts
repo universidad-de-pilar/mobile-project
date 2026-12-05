@@ -104,6 +104,11 @@ describe('Permisos requeridos por ruta', () => {
     expect(EMPLOYEE).not.toContain('payments:manage');
   });
 
+  it('PUT credentials de Mercado Pago exige payments:manage (root y owner, no employee)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, PaymentMethodsController.prototype.saveCredentials)).toEqual(['payments:manage']);
+    expect(EMPLOYEE).not.toContain('payments:manage');
+  });
+
   it('cobrar en efectivo y marcar reembolsado exigen orders:update', () => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, OrdersController.prototype.cash)).toEqual(['orders:update']);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, OrdersController.prototype.refund)).toEqual(['orders:update']);

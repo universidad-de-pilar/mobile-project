@@ -14,6 +14,8 @@ export interface OrderPaymentState {
 export interface IPaymentRepository {
     getConfig(tenantId: string): Promise<PaymentMethodsConfig>;
     updateCash(tenantId: string, cash: boolean): Promise<PaymentMethodsConfig>;
+    // Desactivar Mercado Pago borra la conexion y las credenciales en la misma sentencia (D11).
+    disableMercadoPago(tenantId: string, cash: boolean): Promise<PaymentMethodsConfig>;
     findOrderPayment(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderPaymentState | null>;
     // false cuando la orden ya no estaba en el estado de origen (carrera perdida).
     confirmCash(tenantId: string, orderId: string, userId: string): Promise<boolean>;

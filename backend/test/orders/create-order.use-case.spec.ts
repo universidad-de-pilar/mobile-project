@@ -104,6 +104,27 @@ describe('CreateOrderUseCase', () => {
     expect(orderRepository.transaction).not.toHaveBeenCalled();
   });
 
+  it('debe registrar la orden sin medio y con pago pendiente si no hay medios ofrecidos (P1)', async () => {
+    offeredMethods.execute.mockResolvedValue([]);
+
+    const result = await useCase.execute('t1', 'palermo', dto());
+
+    expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({
+      payment_method: null, payment_status: 'pendiente',
+    }));
+    expect(result.payment).toEqual({ method: null, status: 'pendiente' });
+    expect(result.whatsapp_parts[0].text).not.toContain('Pago:');
+  });
+
+  it('debe ignorar el payment_method enviado si no hay medios ofrecidos (P1)', async () => {
+    offeredMethods.execute.mockResolvedValue([]);
+
+    const result = await useCase.execute('t1', 'palermo', dto({ payment_method: 'mercadopago' }));
+
+    expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({ payment_method: null }));
+    expect(result.payment).toEqual({ method: null, status: 'pendiente' });
+  });
+
   it('debe fallar con 400 PAYMENT_METHOD_NOT_OFFERED si el medio no esta habilitado', async () => {
     const error: any = await useCase.execute('t1', 'palermo', dto({ payment_method: 'mercadopago' })).catch((e) => e);
 

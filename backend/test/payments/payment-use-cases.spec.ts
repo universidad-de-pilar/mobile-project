@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { ConfirmCashPaymentUseCase } from "src/payments/application/confirm-cash-payment.use-case";
 import { GetOfferedPaymentMethodsUseCase } from "src/payments/application/get-offered-payment-methods.use-case";
 import { GetPaymentMethodsUseCase } from "src/payments/application/get-payment-methods.use-case";
@@ -16,18 +16,26 @@ describe("Casos de uso de pagos", () => {
     const repository = {
         getConfig: jest.fn(),
         updateCash: jest.fn(),
+        disableMercadoPago: jest.fn(),
         findOrderPayment: jest.fn(),
         confirmCash: jest.fn(),
         markRefunded: jest.fn(),
         markToRefund: jest.fn(),
     };
     const tenantRepository = { allowedStoreIds: jest.fn() };
-    const config = { cash_enabled: true, mercadopago_enabled: false };
+    const config = {
+        cash_enabled: true,
+        mercadopago_enabled: false,
+        mp_connection: "none" as const,
+        mp_nickname: null,
+        mp_site_id: null,
+    };
 
     beforeEach(() => {
         jest.clearAllMocks();
         repository.getConfig.mockResolvedValue(config);
         repository.updateCash.mockResolvedValue(config);
+        repository.disableMercadoPago.mockResolvedValue({ ...config, mp_connection: "none" });
         tenantRepository.allowedStoreIds.mockResolvedValue(null);
         repository.findOrderPayment.mockResolvedValue({
             store_id: "s1",
@@ -45,11 +53,14 @@ describe("Casos de uso de pagos", () => {
             repository.getConfig.mockResolvedValue({
                 cash_enabled: true,
                 mercadopago_enabled: false,
+                mp_connection: "none",
+                mp_nickname: null,
+                mp_site_id: null,
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual({
                 cash: { active: true },
-                mercadopago: { active: false, connection: "none" },
+                mercadopago: { active: false, connection: "none", account: null },
             });
         });
 
@@ -57,11 +68,33 @@ describe("Casos de uso de pagos", () => {
             repository.getConfig.mockResolvedValue({
                 cash_enabled: false,
                 mercadopago_enabled: true,
+                mp_connection: "none",
+                mp_nickname: null,
+                mp_site_id: null,
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual({
                 cash: { active: false },
-                mercadopago: { active: true, connection: "none" },
+                mercadopago: { active: true, connection: "none", account: null },
+            });
+        });
+
+        it("debe distinguir la conexion caida de la cuenta vinculada", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "disconnected",
+                mp_nickname: "MP-TIENDA",
+                mp_site_id: "MLA",
+            });
+
+            await expect(useCase().execute("t1")).resolves.toEqual({
+                cash: { active: true },
+                mercadopago: {
+                    active: true,
+                    connection: "disconnected",
+                    account: { nickname: "MP-TIENDA", site_id: "MLA" },
+                },
             });
         });
     });
@@ -73,10 +106,12 @@ describe("Casos de uso de pagos", () => {
             repository.getConfig.mockResolvedValue({
                 cash_enabled: true,
                 mercadopago_enabled: true,
+                mp_connection: "connected",
             });
             repository.updateCash.mockResolvedValue({
                 cash_enabled: false,
                 mercadopago_enabled: true,
+                mp_connection: "connected",
             });
 
             const result = await useCase().execute("t1", { cash: false });
@@ -88,25 +123,106 @@ describe("Casos de uso de pagos", () => {
         it("debe fallar con 409 AT_LEAST_ONE_PAYMENT_METHOD si queda ningun medio activo", async () => {
             await expectCode(useCase().execute("t1", { cash: false }), ConflictException, "AT_LEAST_ONE_PAYMENT_METHOD");
             expect(repository.updateCash).not.toHaveBeenCalled();
+            expect(repository.disableMercadoPago).not.toHaveBeenCalled();
+        });
+
+        it("debe rechazar con 400 MERCADOPAGO_REQUIRES_CREDENTIALS activar Mercado Pago", async () => {
+            await expectCode(useCase().execute("t1", { cash: true, mercadopago: true }), BadRequestException, "MERCADOPAGO_REQUIRES_CREDENTIALS");
+            expect(repository.updateCash).not.toHaveBeenCalled();
+            expect(repository.disableMercadoPago).not.toHaveBeenCalled();
+        });
+
+        it("debe borrar la conexion al desactivar Mercado Pago", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "connected",
+            });
+            repository.disableMercadoPago.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: false,
+                mp_connection: "none",
+                mp_nickname: null,
+                mp_site_id: null,
+            });
+
+            const result = await useCase().execute("t1", { cash: true, mercadopago: false });
+
+            expect(repository.disableMercadoPago).toHaveBeenCalledWith("t1", true);
+            expect(repository.updateCash).not.toHaveBeenCalled();
+            expect(result.mercadopago).toEqual({ active: false, connection: "none", account: null });
+        });
+
+        it("debe rechazar desactivar Mercado Pago si el efectivo tambien queda apagado", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "connected",
+            });
+
+            await expectCode(
+                useCase().execute("t1", { cash: false, mercadopago: false }),
+                ConflictException,
+                "AT_LEAST_ONE_PAYMENT_METHOD",
+            );
+            expect(repository.disableMercadoPago).not.toHaveBeenCalled();
+        });
+
+        it("debe traducir a 409 el CHECK de la base cuando la carrera apaga el efectivo", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "connected",
+            });
+            repository.updateCash.mockRejectedValue({ code: "23514" });
+
+            await expectCode(useCase().execute("t1", { cash: false }), ConflictException, "AT_LEAST_ONE_PAYMENT_METHOD");
+        });
+
+        it("debe traducir a 409 el CHECK de la base cuando la carrera desactiva Mercado Pago", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "connected",
+            });
+            repository.disableMercadoPago.mockRejectedValue({ driverError: { code: "23514" } });
+
+            await expectCode(
+                useCase().execute("t1", { cash: true, mercadopago: false }),
+                ConflictException,
+                "AT_LEAST_ONE_PAYMENT_METHOD",
+            );
         });
     });
 
     describe("GetOfferedPaymentMethodsUseCase", () => {
         const useCase = () => new GetOfferedPaymentMethodsUseCase(repository);
 
-        it("debe ofrecer solo los medios activos; Mercado Pago aun no conectado no se ofrece", async () => {
+        it("debe ofrecer solo los medios activos; Mercado Pago desconectado no se ofrece", async () => {
             repository.getConfig.mockResolvedValue({
                 cash_enabled: true,
                 mercadopago_enabled: true,
+                mp_connection: "none",
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual(["cash"]);
+        });
+
+        it("debe ofrecer Mercado Pago activo y conectado", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "connected",
+            });
+
+            await expect(useCase().execute("t1")).resolves.toEqual(["cash", "mercadopago"]);
         });
 
         it("debe devolver la lista vacia si el comercio no ofrece ninguno", async () => {
             repository.getConfig.mockResolvedValue({
                 cash_enabled: false,
                 mercadopago_enabled: true,
+                mp_connection: "disconnected",
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual([]);

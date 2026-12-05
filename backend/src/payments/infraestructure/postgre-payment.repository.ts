@@ -13,14 +13,41 @@ export class PostgrePaymentRepository implements IPaymentRepository {
     ) {}
 
     async getConfig(tenantId: string): Promise<PaymentMethodsConfig> {
-        const rows = await this.dataSource.query("SELECT cash_enabled, mercadopago_enabled FROM tenants WHERE tenant_id = $1", [tenantId]);
+        const rows = await this.dataSource.query(
+            `SELECT t.cash_enabled, t.mercadopago_enabled, coalesce(c.status, 'none') AS mp_connection,
+                    c.mp_nickname, c.mp_site_id
+             FROM tenants t
+             LEFT JOIN mercadopago_connections c ON c.tenant_id = t.tenant_id
+             WHERE t.tenant_id = $1`,
+            [tenantId],
+        );
         return rows[0];
     }
 
     async updateCash(tenantId: string, cash: boolean): Promise<PaymentMethodsConfig> {
         const rows = await this.dataSource.query(
-            `UPDATE tenants SET cash_enabled = $2 WHERE tenant_id = $1
-             RETURNING cash_enabled, mercadopago_enabled`,
+            `WITH updated AS (
+                 UPDATE tenants SET cash_enabled = $2 WHERE tenant_id = $1
+                 RETURNING tenant_id, cash_enabled, mercadopago_enabled
+             )
+             SELECT u.cash_enabled, u.mercadopago_enabled, coalesce(c.status, 'none') AS mp_connection,
+                    c.mp_nickname, c.mp_site_id
+             FROM updated u
+             LEFT JOIN mercadopago_connections c ON c.tenant_id = u.tenant_id`,
+            [tenantId, cash],
+        );
+        return rows[0];
+    }
+
+    async disableMercadoPago(tenantId: string, cash: boolean): Promise<PaymentMethodsConfig> {
+        // El DELETE de la conexion y el UPDATE del comercio son una sola sentencia atomica.
+        const rows = await this.dataSource.query(
+            `WITH deleted AS (
+                 DELETE FROM mercadopago_connections WHERE tenant_id = $1
+             )
+             UPDATE tenants SET cash_enabled = $2, mercadopago_enabled = false WHERE tenant_id = $1
+             RETURNING cash_enabled, mercadopago_enabled, 'none'::text AS mp_connection,
+                       null::text AS mp_nickname, null::text AS mp_site_id`,
             [tenantId, cash],
         );
         return rows[0];
