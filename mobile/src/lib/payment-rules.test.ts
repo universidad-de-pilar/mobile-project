@@ -1,6 +1,7 @@
 import { ApiError } from './api';
 import {
   cancelConfirmText,
+  mercadopagoConnectionMessage,
   paymentActions,
   paymentErrorMessage,
   paymentMethodLabel,
@@ -83,6 +84,44 @@ describe('paymentErrorMessage', () => {
     expect(paymentErrorMessage(new ApiError(500, null, 'x'))).toBe('No se pudo actualizar el pago.');
     expect(paymentErrorMessage(new Error('x'), 'No se pudieron guardar los medios de pago.')).toBe(
       'No se pudieron guardar los medios de pago.',
+    );
+  });
+
+  it('explains the Mercado Pago connection errors', () => {
+    expect(paymentErrorMessage(new ApiError(503, 'MERCADOPAGO_NOT_CONFIGURED', 'x'))).toBe(
+      'Mercado Pago no está configurado en el servidor.',
+    );
+    expect(paymentErrorMessage(new ApiError(400, 'MERCADOPAGO_REQUIRES_CREDENTIALS', 'x'))).toBe(
+      'Cargá las credenciales de tu cuenta de Mercado Pago para activarlo.',
+    );
+    expect(paymentErrorMessage(new ApiError(409, 'MP_ACCOUNT_ALREADY_LINKED', 'x'))).toBe(
+      'Esa cuenta de Mercado Pago ya está conectada a otro comercio.',
+    );
+    expect(paymentErrorMessage(new ApiError(400, 'MP_INVALID_CREDENTIALS', 'x'))).toBe(
+      'Mercado Pago rechazó el token. Verificá que sea el correcto y esté activo.',
+    );
+    expect(paymentErrorMessage(new ApiError(502, 'MERCADOPAGO_UNAVAILABLE', 'x'))).toBe(
+      'Mercado Pago no está disponible en este momento. Probá más tarde.',
+    );
+    expect(paymentErrorMessage(new ApiError(409, 'MP_DISCONNECTED', 'x'))).toBe(
+      'Se perdió la conexión con Mercado Pago. Recargá las credenciales.',
+    );
+    expect(paymentErrorMessage(new ApiError(409, 'MERCADOPAGO_NOT_CONNECTED', 'x'))).toBe(
+      'La cuenta de Mercado Pago todavía no está conectada.',
+    );
+  });
+});
+
+describe('mercadopagoConnectionMessage', () => {
+  it('describes the three connection states', () => {
+    expect(mercadopagoConnectionMessage('connected')).toBe(
+      'La cuenta está conectada. Los clientes pueden elegir Mercado Pago.',
+    );
+    expect(mercadopagoConnectionMessage('disconnected')).toBe(
+      'Se perdió la conexión con Mercado Pago. Recargá las credenciales para volver a ofrecerlo.',
+    );
+    expect(mercadopagoConnectionMessage('none')).toBe(
+      'Cargá las credenciales de tu cuenta de Mercado Pago para ofrecerlo en el autopedido.',
     );
   });
 });

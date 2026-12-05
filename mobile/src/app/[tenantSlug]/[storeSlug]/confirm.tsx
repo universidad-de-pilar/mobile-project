@@ -1,6 +1,6 @@
 import { Link, Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { StoreHeader } from '@/components/store-header';
@@ -12,11 +12,13 @@ import { TextField } from '@/components/ui/mostrador/text-field';
 import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
-import { ApiError, createOrder } from '@/lib/api';
+import { ApiError, createOrder, getOfferedPaymentMethods, type PaymentMethod } from '@/lib/api';
 import { formatCents } from '@/lib/format-price';
 import { saveLastOrder } from '@/lib/last-order';
 import { loadSourceScreen } from '@/lib/source-screen';
 import { buildOrderInput, MAX_NAME, MAX_NOTE } from '@/lib/order-rules';
+import { selectPaymentMethod } from '@/lib/payment-choice';
+import { paymentMethodLabel } from '@/lib/payment-rules';
 import { isTenantSuspended } from '@/lib/tenant-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 
@@ -33,14 +35,40 @@ export default function ConfirmScreen() {
   const [reviewCart, setReviewCart] = useState(false);
   const [suspended, setSuspended] = useState(false);
   const [lock] = useState(createSubmitLock);
+  const [offered, setOffered] = useState<PaymentMethod[] | null>(null);
+  const [chosen, setChosen] = useState<PaymentMethod | null>(null);
+  const [methodsError, setMethodsError] = useState<string | null>(null);
+  const [methodsAttempt, setMethodsAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getOfferedPaymentMethods()
+      .then((methods) => {
+        if (active) setOffered(methods);
+      })
+      .catch(() => {
+        if (active) setMethodsError('No pudimos cargar los medios de pago. Revisá la conexión e intentá nuevamente.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [methodsAttempt]);
 
   if (lines.length === 0 && !sent) return <Redirect href={`/${tenantSlug}/${storeSlug}/cart`} />;
 
   const submit = async () => {
-    const { input, error: invalid } = buildOrderInput(lines, name, note, loadSourceScreen(storeSlug));
+    const choice = selectPaymentMethod(offered ?? [], chosen);
+    const { input, error: invalid } = buildOrderInput(
+      lines,
+      name,
+      note,
+      loadSourceScreen(storeSlug),
+      choice.method,
+    );
     setReviewCart(false);
-    setError(invalid);
-    if (invalid || !lock.acquire()) return;
+    setError(invalid ?? choice.error);
+    // Sin la lista de medios no se puede resolver el pago: se espera a que cargue o se reintenta.
+    if (invalid || choice.error || !offered || !lock.acquire()) return;
     setSending(true);
     try {
       const order = await createOrder(storeSlug, input);
@@ -134,6 +162,62 @@ export default function ConfirmScreen() {
             El precio final lo calcula el local al registrar la orden.
           </Text>
 
+          {offered && offered.length > 1 ? (
+            <Card style={styles.paymentCard}>
+              <Text style={[styles.paymentTitle, { color: colors.ink, fontFamily: fonts.medium }]}>¿Cómo pagás?</Text>
+              <View accessibilityRole="radiogroup" style={styles.paymentOptions}>
+                {offered.map((method) => {
+                  const selected = chosen === method;
+                  return (
+                    <Pressable
+                      key={method}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      accessibilityLabel={paymentMethodLabel(method) ?? method}
+                      onPress={() => setChosen(method)}
+                      style={({ pressed }) => [
+                        styles.option,
+                        { borderColor: selected ? colors.accent : colors.border, backgroundColor: colors.surface },
+                        pressed && styles.optionPressed,
+                      ]}
+                    >
+                      <View style={[styles.radio, { borderColor: selected ? colors.accent : colors.border }]}>
+                        {selected ? <View style={[styles.radioDot, { backgroundColor: colors.accent }]} /> : null}
+                      </View>
+                      <Text style={[styles.optionText, { color: colors.ink, fontFamily: fonts.body }]}>
+                        {paymentMethodLabel(method) ?? method}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Card>
+          ) : null}
+
+          {!offered && !methodsError ? (
+            <Text style={[styles.hint, { color: colors.muted, fontFamily: fonts.body }]}>
+              Cargando medios de pago…
+            </Text>
+          ) : null}
+
+          {methodsError ? (
+            <View style={[styles.error, { backgroundColor: colors.dangerSoft }]}>
+              <Text accessibilityRole="alert" style={[styles.errorText, { color: colors.dangerText, fontFamily: fonts.medium }]}>
+                {methodsError}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setOffered(null);
+                  setMethodsError(null);
+                  setMethodsAttempt((attempt) => attempt + 1);
+                }}
+              >
+                <Text style={[styles.link, { color: colors.dangerText, fontFamily: fonts.bold }]}>Reintentar</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {error ? (
             <View style={[styles.error, { backgroundColor: colors.dangerSoft }]}>
               <Text accessibilityRole="alert" style={[styles.errorText, { color: colors.dangerText, fontFamily: fonts.medium }]}>
@@ -152,7 +236,13 @@ export default function ConfirmScreen() {
         </ScrollView>
 
         <StickyFooter>
-          <Button title="Confirmar pedido" fullWidth loading={sending} onPress={submit} />
+          <Button
+            title="Confirmar pedido"
+            fullWidth
+            loading={sending}
+            disabled={!offered}
+            onPress={submit}
+          />
         </StickyFooter>
       </SafeAreaView>
     </View>
@@ -171,6 +261,23 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: Typography.large },
   total: { fontSize: Typography.large },
   hint: { fontSize: Typography.caption },
+  paymentCard: { gap: Spacing.sm },
+  paymentTitle: { fontSize: Typography.bodyLarge },
+  paymentOptions: { gap: Spacing.sm },
+  option: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+  },
+  optionPressed: { opacity: 0.85 },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  radioDot: { width: 10, height: 10, borderRadius: 5 },
+  optionText: { fontSize: Typography.bodyLarge },
   error: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.md },
   errorText: { fontSize: Typography.body },
   link: { fontSize: Typography.body, textDecorationLine: 'underline' },

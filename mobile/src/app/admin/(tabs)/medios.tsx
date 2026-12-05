@@ -6,14 +6,23 @@ import { AdminState } from '@/components/admin/admin-state';
 import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
 import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
+import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { Colors, Fonts, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
-import { getPaymentMethods, updatePaymentMethods, type PaymentMethodsConfig } from '@/lib/admin-api';
-import { paymentErrorMessage } from '@/lib/payment-rules';
+import {
+  getPaymentMethods,
+  putMercadoPagoCredentials,
+  updatePaymentMethods,
+  type PaymentMethodsConfig,
+} from '@/lib/admin-api';
+import { mercadopagoConnectionMessage, paymentErrorMessage } from '@/lib/payment-rules';
 
 type Loaded = { key: string; config?: PaymentMethodsConfig };
+
+const PRODUCTION_HINT = 'Usá las credenciales de producción de tu app de Mercado Pago.';
+const TOKEN_TOO_SHORT = 'Ingresá el Access Token de tu cuenta de Mercado Pago.';
 
 export default function PaymentMethodsTab() {
   const { store, me } = useSession();
@@ -29,8 +38,14 @@ export default function PaymentMethodsTab() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [cash, setCash] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [mpBusy, setMpBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [mpMessage, setMpMessage] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [accessToken, setAccessToken] = useState('');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [showToken, setShowToken] = useState(false);
   const key = `${store?.store_id}:${attempt}:${focused}`;
 
   useEffect(() => {
@@ -50,17 +65,45 @@ export default function PaymentMethodsTab() {
 
   const ready = loaded?.key === key ? loaded : null;
   const config = ready?.config;
+  const connection = config?.mercadopago.connection;
+  const account = config?.mercadopago.account;
   const dirty = config ? cash !== config.cash.active : false;
+  const showForm = formOpen || connection === 'none';
+
+  function applyConfig(updated: PaymentMethodsConfig) {
+    setCash(updated.cash.active);
+    setLoaded({ key, config: updated });
+  }
+
+  function clearFeedback() {
+    setSaved(false);
+    setMessage(null);
+    setMpMessage(null);
+  }
+
+  function openCredentials() {
+    clearFeedback();
+    setAccessToken('');
+    setWebhookSecret('');
+    setShowToken(false);
+    setFormOpen(true);
+  }
+
+  function closeCredentials() {
+    setAccessToken('');
+    setWebhookSecret('');
+    setShowToken(false);
+    setFormOpen(false);
+  }
 
   async function save() {
-    if (!config || !dirty || saving) return;
+    if (!config || !dirty || saving || mpBusy) return;
     setSaving(true);
     setSaved(false);
     setMessage(null);
+    setMpMessage(null);
     try {
-      const updated = await updatePaymentMethods({ cash });
-      setCash(updated.cash.active);
-      setLoaded({ key, config: updated });
+      applyConfig(await updatePaymentMethods({ cash }));
       setSaved(true);
     } catch (e) {
       setMessage(paymentErrorMessage(e, 'No se pudieron guardar los medios de pago.'));
@@ -68,6 +111,50 @@ export default function PaymentMethodsTab() {
       setCash(config.cash.active);
     } finally {
       setSaving(false);
+    }
+  }
+
+  /** Desactivar borra la conexión y las credenciales (D11); el efectivo viaja con el valor elegido. */
+  async function disableMercadoPago() {
+    if (!config || saving || mpBusy) return;
+    setMpBusy(true);
+    clearFeedback();
+    try {
+      // El efectivo viaja con el valor ya guardado: no se persiste un cambio sin guardar.
+      const updated = await updatePaymentMethods({ cash: config.cash.active, mercadopago: false });
+      setLoaded({ key, config: updated });
+      closeCredentials();
+    } catch (e) {
+      setMpMessage(paymentErrorMessage(e, 'No pudimos desactivar Mercado Pago.'));
+    } finally {
+      setMpBusy(false);
+    }
+  }
+
+  /** Guarda o reemplaza las credenciales propias; el backend valida el token contra Mercado Pago. */
+  async function saveCredentials() {
+    if (saving || mpBusy) return;
+    const token = accessToken.trim();
+    if (token.length < 20) {
+      setMpMessage(TOKEN_TOO_SHORT);
+      return;
+    }
+    setMpBusy(true);
+    setSaved(false);
+    setMessage(null);
+    setMpMessage(null);
+    try {
+      const secret = webhookSecret.trim();
+      const updated = await putMercadoPagoCredentials({
+        access_token: token,
+        ...(secret ? { webhook_secret: secret } : {}),
+      });
+      setLoaded({ key, config: updated });
+      closeCredentials();
+    } catch (e) {
+      setMpMessage(paymentErrorMessage(e, 'No pudimos guardar las credenciales de Mercado Pago.'));
+    } finally {
+      setMpBusy(false);
     }
   }
 
@@ -102,8 +189,9 @@ export default function PaymentMethodsTab() {
                 setCash(value);
                 setSaved(false);
                 setMessage(null);
+                setMpMessage(null);
               }}
-              disabled={saving}
+              disabled={saving || mpBusy}
             />
           </SwitchRow>
         </FormSection>
@@ -113,10 +201,84 @@ export default function PaymentMethodsTab() {
           title="Mercado Pago"
           description="Cobros online y con el QR del local, desde la cuenta del comercio."
         >
-          <SwitchRow label="Aceptar Mercado Pago" hint="Disponible próximamente.">
-            <Toggle label="Aceptar Mercado Pago" value={false} onValueChange={() => {}} disabled />
+          <SwitchRow label="Aceptar Mercado Pago" hint="Activalo cargando las credenciales de tu cuenta.">
+            <Toggle
+              label="Aceptar Mercado Pago"
+              value={config.mercadopago.active}
+              onValueChange={(value) => {
+                if (!value) void disableMercadoPago();
+              }}
+              disabled={saving || mpBusy || connection !== 'connected'}
+            />
           </SwitchRow>
-          <Text style={styles.hint}>Todavía no se puede conectar la cuenta. Llega en la próxima entrega.</Text>
+          <Text style={[styles.hint, connection === 'disconnected' && styles.warning]}>
+            {mercadopagoConnectionMessage(config.mercadopago.connection)}
+          </Text>
+
+          {connection === 'connected' && account ? (
+            <Text style={styles.account}>
+              {account.nickname ? `Cuenta conectada: ${account.nickname}` : 'Cuenta conectada'}
+            </Text>
+          ) : null}
+
+          {connection === 'connected' && !showForm ? (
+            <View style={styles.actions}>
+              <Button title="Recargar credenciales" size="compact" disabled={mpBusy} onPress={openCredentials} />
+            </View>
+          ) : null}
+
+          {connection === 'disconnected' && !showForm ? (
+            <View style={styles.actions}>
+              <Button title="Recargar credenciales" size="compact" loading={mpBusy} onPress={openCredentials} />
+              <Button title="Desactivar" variant="secondary" size="compact" disabled={mpBusy} onPress={() => void disableMercadoPago()} />
+            </View>
+          ) : null}
+
+          {showForm ? (
+            <View style={styles.form}>
+              <TextField
+                label="Access Token"
+                value={accessToken}
+                onChangeText={setAccessToken}
+                secureTextEntry={!showToken}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="APP_USR-..."
+                editable={!mpBusy}
+              />
+              <Button
+                title={showToken ? 'Ocultar token' : 'Mostrar token'}
+                variant="ghost"
+                size="compact"
+                onPress={() => setShowToken((value) => !value)}
+              />
+              <TextField
+                label="Webhook secret (opcional)"
+                value={webhookSecret}
+                onChangeText={setWebhookSecret}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!mpBusy}
+              />
+              <Text style={styles.hint}>{PRODUCTION_HINT}</Text>
+              <View style={styles.actions}>
+                <Button title="Guardar credenciales" size="compact" loading={mpBusy} onPress={() => void saveCredentials()} />
+                {connection !== 'none' ? (
+                  <Button title="Cancelar" variant="secondary" size="compact" disabled={mpBusy} onPress={closeCredentials} />
+                ) : null}
+                {connection === 'disconnected' ? (
+                  <Button title="Desactivar" variant="secondary" size="compact" disabled={mpBusy} onPress={() => void disableMercadoPago()} />
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
+          {mpMessage ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {mpMessage}
+            </Text>
+          ) : null}
         </FormSection>
       </>
     );
@@ -128,7 +290,15 @@ export default function PaymentMethodsTab() {
       <ScrollView contentContainerStyle={formContent}>
         <PageHeader
           summary={
-            !config ? undefined : dirty ? 'Hay cambios sin guardar' : config.cash.active ? 'Efectivo activo' : 'Efectivo desactivado'
+            !config
+              ? undefined
+              : dirty
+                ? 'Hay cambios sin guardar'
+                : connection === 'disconnected'
+                  ? 'Mercado Pago desconectado'
+                  : config.cash.active
+                    ? 'Efectivo activo'
+                    : 'Efectivo desactivado'
           }
         />
         {body}
@@ -138,7 +308,13 @@ export default function PaymentMethodsTab() {
           message={message ?? (saved ? 'Cambios guardados.' : null)}
           tone={message ? 'error' : 'success'}
         >
-          <Button title="Guardar cambios" size="compact" disabled={!dirty} loading={saving} onPress={() => void save()} />
+          <Button
+            title="Guardar cambios"
+            size="compact"
+            disabled={!dirty || mpBusy}
+            loading={saving}
+            onPress={() => void save()}
+          />
         </SaveBar>
       ) : null}
     </View>
@@ -148,4 +324,9 @@ export default function PaymentMethodsTab() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
+  warning: { color: Colors.danger },
+  account: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  form: { gap: 8 },
 });

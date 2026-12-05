@@ -18,6 +18,11 @@ describe('buildOrderInput', () => {
     expect(buildOrderInput(lines, 'a'.repeat(50), '').error).toBeNull();
     expect(buildOrderInput(lines, 'a'.repeat(51), '').error).toMatch(/50/);
   });
+
+  it('adds the payment method only when one was chosen', () => {
+    expect(buildOrderInput(lines, '', '', null, 'cash').input).toMatchObject({ payment_method: 'cash' });
+    expect(buildOrderInput(lines, '', '', null, null).input).not.toHaveProperty('payment_method');
+  });
 });
 
 describe('whatsappCopy', () => {

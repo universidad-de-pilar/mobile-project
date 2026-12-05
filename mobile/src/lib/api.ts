@@ -213,3 +213,9 @@ export function createOrder(storeSlug: string, input: OrderInput): Promise<Order
     body: JSON.stringify(input),
   });
 }
+
+/** Medios que el comercio ofrece en el autopedido; Mercado Pago solo si está activo y conectado. */
+export async function getOfferedPaymentMethods(): Promise<PaymentMethod[]> {
+  const { offered } = await request<{ offered: PaymentMethod[] }>('/public/payment-methods');
+  return offered;
+}

@@ -1,4 +1,4 @@
-import type { OrderInput, WhatsappPart } from '@/lib/api';
+import type { OrderInput, PaymentMethod, WhatsappPart } from '@/lib/api';
 import { toOrderItems, type CartLine } from '@/lib/cart-rules';
 
 export const MAX_NAME = 50;
@@ -9,6 +9,7 @@ export function buildOrderInput(
   name: string,
   note: string,
   sourceScreenId?: string | null,
+  paymentMethod?: PaymentMethod | null,
 ): { input: OrderInput; error: string | null } {
   const customer_name = name.trim();
   const trimmedNote = note.trim();
@@ -17,6 +18,7 @@ export function buildOrderInput(
     ...(customer_name ? { customer_name } : {}),
     ...(trimmedNote ? { note: trimmedNote } : {}),
     ...(sourceScreenId ? { source_screen_id: sourceScreenId } : {}),
+    ...(paymentMethod ? { payment_method: paymentMethod } : {}),
   };
   let error: string | null = null;
   if (customer_name.length > MAX_NAME) error = `El nombre admite hasta ${MAX_NAME} caracteres.`;

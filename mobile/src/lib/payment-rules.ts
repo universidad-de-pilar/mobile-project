@@ -48,8 +48,24 @@ export function paymentErrorMessage(error: unknown, fallback = 'No se pudo actua
     if (error.code === 'AT_LEAST_ONE_PAYMENT_METHOD') return 'Tiene que quedar al menos un medio de pago activo.';
     if (error.code === 'PAYMENT_METHOD_REQUIRED') return 'Elegí un medio de pago para el pedido.';
     if (error.code === 'PAYMENT_METHOD_NOT_OFFERED') return 'Ese medio de pago no está disponible en este comercio.';
+    if (error.code === 'MERCADOPAGO_NOT_CONFIGURED') return 'Mercado Pago no está configurado en el servidor.';
+    if (error.code === 'MERCADOPAGO_REQUIRES_CREDENTIALS') return 'Cargá las credenciales de tu cuenta de Mercado Pago para activarlo.';
+    if (error.code === 'MP_INVALID_CREDENTIALS') return 'Mercado Pago rechazó el token. Verificá que sea el correcto y esté activo.';
+    if (error.code === 'MP_ACCOUNT_ALREADY_LINKED') return 'Esa cuenta de Mercado Pago ya está conectada a otro comercio.';
+    if (error.code === 'MERCADOPAGO_UNAVAILABLE') return 'Mercado Pago no está disponible en este momento. Probá más tarde.';
+    if (error.code === 'MP_DISCONNECTED') return 'Se perdió la conexión con Mercado Pago. Recargá las credenciales.';
+    if (error.code === 'MERCADOPAGO_NOT_CONNECTED') return 'La cuenta de Mercado Pago todavía no está conectada.';
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return 'No se pudo conectar con el servidor.';
   }
   return fallback;
+}
+
+export type MercadoPagoConnection = 'none' | 'connected' | 'disconnected';
+
+/** Texto del estado de la conexión en Medios de pago. */
+export function mercadopagoConnectionMessage(connection: MercadoPagoConnection): string {
+  if (connection === 'connected') return 'La cuenta está conectada. Los clientes pueden elegir Mercado Pago.';
+  if (connection === 'disconnected') return 'Se perdió la conexión con Mercado Pago. Recargá las credenciales para volver a ofrecerlo.';
+  return 'Cargá las credenciales de tu cuenta de Mercado Pago para ofrecerlo en el autopedido.';
 }

@@ -158,14 +158,23 @@ export const refundPayment = (orderId: string) =>
 
 export type PaymentMethodsConfig = {
   cash: { active: boolean };
-  mercadopago: { active: boolean; connection: 'none' | 'connected' | 'disconnected' };
+  mercadopago: {
+    active: boolean;
+    connection: 'none' | 'connected' | 'disconnected';
+    /** Cuenta conectada; null si todavía no hay credenciales cargadas. */
+    account: { nickname: string | null; site_id: string | null } | null;
+  };
 };
 
 export const getPaymentMethods = () => authRequest<PaymentMethodsConfig>('/payment-methods');
 
-/** En esta entrega el único campo configurable es efectivo; Mercado Pago se activa con OAuth. */
-export const updatePaymentMethods = (input: { cash: boolean }) =>
+/** `mercadopago` solo acepta `false`: activarlo exige cargar las credenciales de la cuenta. */
+export const updatePaymentMethods = (input: { cash: boolean; mercadopago?: boolean }) =>
   authRequest<PaymentMethodsConfig>('/payment-methods', json('PATCH', input));
+
+/** Guarda o reemplaza las credenciales propias del comercio; el backend las valida contra Mercado Pago. */
+export const putMercadoPagoCredentials = (input: { access_token: string; webhook_secret?: string }) =>
+  authRequest<PaymentMethodsConfig>('/payment-methods/mercadopago/credentials', json('PUT', input));
 
 export type SalesMetricsSummary = {
   orders: number;
