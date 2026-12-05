@@ -94,6 +94,8 @@ Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOP
 
 `WEB_ORIGIN_TEMPLATE` (por ejemplo `https://mostrador.io/{slug}`; en desarrollo `http://localhost:8081/{slug}`), `UPLOADS_DIR`, `WHATSAPP_MAX_PART_CHARS` (1500), `PLAYER_POLL_SECONDS` (30). Ya existen `JWT_SECRET`, `JWT_EXPIRE_SECONDS` y `DB_*`. La conexión con Mercado Pago usa solo `MP_TOKENS_KEY` (32 bytes en base64, clave AES-256-GCM); sin ella el backend arranca y solo responde 503 en los endpoints de credenciales (ver `docs/deploy.md`).
 
+`PUBLIC_API_URL` es el origen público del API (`https://api.mostrador.io` en producción; sin ella se usa `http://localhost:<PORT>`). De ahí se deriva la URL del webhook de Mercado Pago que el comercio pega en el panel de su app (`PUBLIC_API_URL` + `/webhooks/mercadopago`), que se muestra en `GET /payment-methods` como `mercadopago.webhook_url`.
+
 ## 2. Autenticación existente (no se renombra)
 
 Implementada en `backend/src/auth/api/auth.controller.ts`. Rutas `@Public()`. No necesitan tenant.
@@ -902,6 +904,16 @@ Lista vacía: `{ "data": [], "meta": { "page": 1, "limit": 20, "total": 0 } }` (
 
 ### 9.2 `GET /orders/:orderId`
 - Permiso: `orders:read`. RF-031. Respuesta 200: `Order`. Errores: 404.
+- El detalle suma `mercadopago_charge`: `null` o el resumen del checkout de Mercado Pago de la orden (E3-9):
+
+```json
+"mercadopago_charge": {
+  "charge_id": "…", "mp_order_id": "ORD…", "checkout_url": "https://…",
+  "status": "pendiente", "expires_at": "2026-12-05T11:00:00.000Z", "created_at": "2026-12-05T10:30:00.000Z"
+}
+```
+
+`status` es `pendiente`, `pagado`, `cancelado`, `vencido` o `fallido`. El listado (`GET /orders`) no incluye este objeto; el timeline de eventos de Mercado Pago queda fuera de esta entrega.
 
 ### 9.3 `PATCH /orders/:orderId/status`
 - Permiso: `orders:update`. RF-032, HU-21.
@@ -913,6 +925,7 @@ Lista vacía: `{ "data": [], "meta": { "page": 1, "limit": 20, "total": 0 } }` (
 
 `status`: uno de los cinco estados.
 - Efecto: si la transición es válida (9.4), guarda `status`, `status_changed_at = ahora` y `status_changed_by` = `sub` del JWT. El cambio de estado y el efecto sobre el pago corren en **una sola transacción**: si el pago estaba `confirmado` y la orden pasa a `cancelada`, el pago queda `a_reembolsar` (HU-33). Si el pago estaba `pendiente`, queda `pendiente` (no hay nada que devolver); si era `null` (orden anterior a la funcionalidad), no se toca.
+- Después del commit, si la orden tenía un cobro de Mercado Pago `pendiente`, se llama a `POST /v1/orders/{mp_order_id}/cancel` (best-effort): si Mercado Pago falla, la cancelación local **no se revierte** (D6). Un pago que Mercado Pago aprueba después deja la orden `cancelada` con el pago `a_reembolsar` (webhook o estado público, 9.10/11.3).
 - Respuesta 200: `Order` actualizado. Cuando la orden quedó `a_reembolsar`, suma `"refund_amount": "<total>"` con el monto a devolver; en los demás casos `refund_amount` es `null`.
 - Errores: 400 estado desconocido; 404; 409 `INVALID_STATUS_TRANSITION` con `details: { "from": "entregada", "to": "generada", "allowed": [] }` (también cuando `to` es igual al estado actual). Si el cambio de pago no se puede aplicar, 409 `INVALID_PAYMENT_TRANSITION` y no se guarda el cambio de estado.
 
@@ -1020,10 +1033,21 @@ Query:
 - `GET /payment-methods`: permiso `orders:read`. Devuelve los medios configurados del comercio y el estado de la conexión con Mercado Pago:
 
 ```json
-{ "cash": { "active": true }, "mercadopago": { "active": true, "connection": "connected", "account": { "nickname": "MP-TIENDA", "site_id": "MLA" } } }
+{
+  "cash": { "active": true },
+  "mercadopago": {
+    "active": true,
+    "connection": "connected",
+    "account": { "nickname": "MP-TIENDA", "site_id": "MLA" },
+    "webhook_secret_loaded": true,
+    "webhook_url": "https://api.mostrador.io/webhooks/mercadopago"
+  }
+}
 ```
 
-`connection` es `none` (no hay credenciales cargadas), `connected` (la cuenta está validada y se ofrece al cliente) o `disconnected` (sigue activo en la configuración pero Mercado Pago rechazó el token: no se ofrece y hay que recargar credenciales). `account` es `null` cuando `connection` es `none`; en los demás casos trae `nickname` y `site_id` conocidos (pueden ser `null`). Nunca se devuelven `access_token` ni `webhook_secret`. `active` es la configuración del comercio; el cliente público solo ve los medios ofrecidos (sección 11).
+`connection` es `none` (no hay credenciales cargadas), `connected` (la cuenta está validada y se ofrece al cliente) o `disconnected` (sigue activo en la configuración pero Mercado Pago rechazó el token: no se ofrece y hay que recargar credenciales). `account` es `null` cuando `connection` es `none`; en los demás casos trae `nickname` y `site_id` conocidos (pueden ser `null`). Nunca se devuelven `access_token` ni `webhook_secret`. `webhook_secret_loaded` solo indica si hay secreto guardado (no su valor) y `webhook_url` es la URL derivada de `PUBLIC_API_URL` que el comercio configura en el panel de su app de Mercado Pago. `active` es la configuración del comercio; el cliente público solo ve los medios ofrecidos (sección 11).
+
+**Cambio de comportamiento (E3-1):** Mercado Pago se ofrece al cliente solo si `active`, `connection: "connected"` **y** `webhook_secret_loaded: true`. Un comercio conectado sin secreto deja de ofrecerlo hasta cargarlo (el admin ve el aviso en Medios de pago); los pedidos siguen registrándose con efectivo o, si no hay otro medio, con pago pendiente y cobro en el local.
 - `PATCH /payment-methods`: permiso `payments:manage`. Request `{ "cash": true|false, "mercadopago"?: true|false }`; `cash` es obligatorio.
   - `mercadopago: true` → 400 `MERCADOPAGO_REQUIRES_CREDENTIALS`: el medio solo se activa cargando las credenciales de la cuenta.
   - `mercadopago: false` → borra la conexión y las credenciales del comercio y apaga el medio (D11). Si `cash` también queda en `false`, 409 `AT_LEAST_ONE_PAYMENT_METHOD` y no se toca nada.
@@ -1034,7 +1058,7 @@ Query:
 #### `PUT /payment-methods/mercadopago/credentials`
 
 - Permiso: `payments:manage`. Guarda o reemplaza las credenciales propias del comercio y activa Mercado Pago. Es idempotente: recargar credenciales reemplaza las anteriores y mantiene `connection: "connected"` (PP5).
-- Request: `{ "access_token": "APP_USR-...", "webhook_secret"?: "..." }`. `access_token` es obligatorio, se recorta y mide entre 20 y 500 caracteres; no se valida el prefijo (el prefijo `APP_USR` no distingue entorno, PP2). `webhook_secret` es opcional, hasta 255 caracteres (PP1). No se pide `public_key` (PP3).
+- Request: `{ "access_token": "APP_USR-...", "webhook_secret"?: "..." }`. `access_token` es obligatorio, se recorta y mide entre 20 y 500 caracteres; no se valida el prefijo (el prefijo `APP_USR` no distingue entorno, PP2). `webhook_secret` es opcional en el contrato y hasta 255 caracteres (PP1, enmendado por E3-1: sin secreto el comercio no ofrece Mercado Pago). No se pide `public_key` (PP3).
 - Efectos: valida el token contra `GET https://api.mercadopago.com/users/me` (Bearer) y obtiene `user_id`, `nickname` y `site_id`; verifica que el `user_id` no esté vinculado a otro comercio; guarda el token y el secreto cifrados con AES-256-GCM (`MP_TOKENS_KEY`) y activa `mercadopago_enabled`. Un re-`PUT` sin `webhook_secret` conserva el secreto ya guardado; con `webhook_secret` lo reemplaza (PP9). Nunca devuelve ni registra en logs los secretos.
 - Respuesta **200**: `PaymentMethodsResponse` con `mercadopago.connection: "connected"` y `account` (sección 9.7).
 - Errores: 400 `MP_INVALID_CREDENTIALS` (Mercado Pago responde un 4xx distinto de 429 en `users/me`, por ejemplo 401 o 403: token inválido, revocado o sin acceso; no se persiste nada); 409 `MP_ACCOUNT_ALREADY_LINKED` (la cuenta ya pertenece a otro comercio, por pre-chequeo o unique); 502 `MERCADOPAGO_UNAVAILABLE` (429, 5xx o error de red; no se persiste nada); 503 `MERCADOPAGO_NOT_CONFIGURED` (falta `MP_TOKENS_KEY` válida); 403 sin el permiso.
@@ -1148,7 +1172,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 ### `GET /public/payment-methods`
 - Auth: `@Public()`. Mismo `X-Tenant-Slug` que el resto de `/public`. HU-33.
-- Respuesta 200: `{ "offered": ["cash"] }`, con los medios que el cliente puede elegir en el autopedido. Se ofrecen los medios activos del comercio; Mercado Pago se ofrece solo si además está conectado (`mp_connection = connected`). La configuración del comercio exige al menos un medio activo (`AT_LEAST_ONE_PAYMENT_METHOD`), pero un comercio con Mercado Pago activo y desconectado puede no ofrecer ninguno.
+- Respuesta 200: `{ "offered": ["cash"] }`, con los medios que el cliente puede elegir en el autopedido. Se ofrecen los medios activos del comercio; Mercado Pago se ofrece solo si además está conectado (`mp_connection = connected`) **y** tiene el secreto del webhook cargado (E3-1). La configuración del comercio exige al menos un medio activo (`AT_LEAST_ONE_PAYMENT_METHOD`), pero un comercio con Mercado Pago activo y desconectado (o sin secreto) puede no ofrecer ninguno.
 - Errores: 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED` (comercio suspendido, igual que el catálogo público).
 
 ### `POST /public/stores/:storeSlug/orders`
@@ -1194,6 +1218,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "note": "Sin hielo",
   "total": "3000.00",
   "payment": { "method": "cash", "status": "pendiente" },
+  "checkout_url": null,
   "created_at": "2026-11-02T15:30:00.000Z",
   "items": [ { "line_number": 1, "product_id": "7c2b…", "product_name": "Agua 500 ml",
                "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" } ],
@@ -1206,6 +1231,8 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 ```
 
 `payment` refleja lo guardado: `method` es el medio elegido (o `null` si el comercio no ofrece ninguno) y `status` arranca en `pendiente`. Cuando hay un medio, el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`; sin medio, la línea se omite y el pedido se cobra en el local.
+
+`checkout_url` (HU-33, entrega 3) es la URL del checkout de Mercado Pago cuando el medio es `mercadopago` y Mercado Pago creó la orden; en cualquier otro caso es `null` (efectivo, sin medio, Mercado Pago no conectado/sin secreto o Mercado Pago caído al crear). La orden queda **siempre** en `generada` con el pago `pendiente`; el pago se confirma recién con el webhook o el estado público (11.2/11.3). Si `checkout_url` es `null`, el cliente paga en el local.
 
 En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y `total` es la **cantidad de partes**; no es el total en dinero. Si el local no tiene número, `"whatsapp_parts": []` y la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" sin abrir WhatsApp.
 - Errores:
@@ -1253,6 +1280,27 @@ Reglas de división:
 4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, local, cliente, nota y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem.** La línea `Total` va al final de la última parte; si no entra en ella, abre una parte nueva.
 5. `url` = `https://wa.me/<numero sin "+">?text=<encodeURIComponent(text)>`, por ejemplo número `+5491112345678` da `https://wa.me/5491112345678?text=...`. Tildes, `&` y saltos de línea quedan codificados.
 6. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.
+
+### 11.2 `GET /public/orders/:orderId/payment`
+
+- Auth: `@Public()`; mismo `X-Tenant-Slug` que el resto de `/public`. HU-33, D7, E3-3. Lo consulta `done.tsx` al volver del checkout.
+- Respuesta 200, **sin PII**:
+
+```json
+{ "method": "mercadopago", "status": "pendiente", "charge_status": "pendiente" }
+```
+
+`method` es `cash`, `mercadopago` o `null`; `status` es `pendiente`, `confirmado`, `a_reembolsar`, `reembolsado` o `null`; `charge_status` es `pendiente`, `pagado`, `cancelado`, `vencido`, `fallido` o `null` (null si la orden no tiene checkout de Mercado Pago).
+- Si el medio es `mercadopago`, hay un cobro `pendiente` y pasaron al menos **5 s** desde la última re-consulta (`last_checked_at`), el servidor consulta `GET /v1/orders/{mp_order_id}` y aplica el resultado (confirmado o `a_reembolsar`; cobro `pagado`/`cancelado`/`vencido`/`fallido`) con un `UPDATE` condicional idempotente. Un error de Mercado Pago no rompe el GET: se devuelve el estado local y se registra el intento; un 401 deja la conexión `disconnected`.
+- Errores: 400 si `orderId` no es UUID; 404 `ORDER_NOT_FOUND` (no existe o es de otro comercio); 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED`.
+
+### 11.3 `POST /webhooks/mercadopago`
+
+- Auth: `@Public()` y ruta exenta de `X-Tenant-Slug` en el middleware. La llama Mercado Pago server-to-server; el tenant se resuelve por `data.id` (query) contra `mercadopago_charges.mp_order_id` (D3/E3-2).
+- Query: `?data.id=<ORD…>&type=order`. Headers: `x-signature: ts=<ms>,v1=<hmac hex>` y `x-request-id`.
+- **No se confía en el cuerpo**: se re-consulta `GET https://api.mercadopago.com/v1/orders/{data.id}` con el token del comercio y se valida `external_reference == order_id` y `user_id == mp_user_id`. La firma se valida antes: manifest `id:{data.id en minúsculas};request-id:{x-request-id};ts:{ts};` (pares ausentes omitidos), HMAC-SHA256 hex con el `webhook_secret` descifrado del comercio y comparación en tiempo constante. **Sin tolerancia de `ts`** (C2): los reintentos llegan horas después y la repetición es inofensiva.
+- Respuestas: **200** (vacío) si se procesó, si la notificación no es `type=order` o si la orden no es nuestra; **401** `INVALID_WEBHOOK_SIGNATURE` si la firma no valida; **500** `MERCADOPAGO_WEBHOOK_FAILED` si falta el secreto, la conexión está caída o falla la re-consulta (Mercado Pago reintenta 0/15/30 min/6 h/48 h/96 h…). Siempre responde en menos de 22 s.
+- Idempotencia: `UPDATE orders ... WHERE payment_status = 'pendiente'` + estado del cobro; un reintento afecta 0 filas y solo agrega un evento `webhook` a la auditoría (`mercadopago_charge_events`). El JSON guardado es una **lista blanca** (sin `payer`, email, tarjeta ni identificación).
 
 ### `GET /media/*`
 - Auth: `@Public()`. Archivos estáticos servidos desde `UPLOADS_DIR`. RF-012, RF-018, RF-024. Las URL `image_url`, `url` y las imágenes del tema son rutas de este tipo (`/media/<tenant_id>/products/<uuid>.<ext>`, `/media/<tenant_id>/content/<uuid>.<ext>`, `/media/<tenant_id>/themes/<uuid>.webp`). Encabezados: `Cache-Control: public, max-age=31536000, immutable`. No lista directorios. 404 si no existe. Los nombres son UUID no adivinables; el contenido de un tenant es público para quien conozca la URL.

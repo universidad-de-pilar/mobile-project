@@ -1200,7 +1200,7 @@ Escenario: Origen backoffice en las métricas
 
 Como dueño quiero configurar qué medios de pago ofrece el comercio y como empleado quiero cobrar y reembolsar una orden para saber siempre si el pedido está pago.
 
-Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`). El detalle de las decisiones y las entregas está en `docs/pendientes/metodos-de-pago.md`; esta historia describe las entregas 1 y 2 implementadas: efectivo y estado del pago, y la conexión de la cuenta de Mercado Pago con su selector en el autopedido. El checkout online y el QR del local llegan en entregas posteriores.
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`). El detalle de las decisiones y las entregas está en `docs/pendientes/metodos-de-pago.md`; esta historia describe las entregas 1, 2 y 3 implementadas: efectivo y estado del pago, la conexión de la cuenta de Mercado Pago con su selector en el autopedido, y el checkout online con webhook firmado y estado público del pago. El QR del local llega en la entrega 4.
 
 Release: posterior al MVP; se implementa por entregas.
 
@@ -1260,10 +1260,10 @@ Escenario: Varios medios y ninguno elegido
   Entonces la API responde 400 PAYMENT_METHOD_REQUIRED y no se registra nada
 
 Escenario: Selector con varios medios
-  Dado un comercio que ofrece efectivo y Mercado Pago conectado
+  Dado un comercio que ofrece efectivo y Mercado Pago conectado y con secreto
   Cuando el cliente confirma el pedido
   Entonces elige entre ambos medios y la orden guarda el elegido con pago pendiente
-  Y elegir Mercado Pago no redirige al checkout: el cobro online llega en una entrega posterior
+  Y elegir Mercado Pago redirige al checkout online en la misma pestaña
 
 Escenario: Sin medios ofrecidos
   Dado un comercio con Mercado Pago desconectado y el efectivo apagado
@@ -1323,6 +1323,57 @@ Escenario: Métricas por medio de pago
   Cuando se consultan las métricas de ventas
   Entonces el desglose distingue efectivo y sin_definir
   Y agrega el total reembolsado y las órdenes pendientes de reembolso
+
+Escenario: Iniciar el checkout online
+  Dado un comercio con Mercado Pago conectado y el secreto del webhook cargado
+  Cuando el cliente confirma un pedido con Mercado Pago
+  Entonces la orden se registra en generada con el pago pendiente
+  Y la respuesta trae una checkout_url de Mercado Pago con vencimiento a 30 minutos
+  Y la web redirige al checkout en la misma pestaña
+
+Escenario: Mercado Pago no puede iniciar el cobro
+  Dado un comercio con Mercado Pago conectado
+  Cuando Mercado Pago está caído, rechaza el token o responde un error de configuración
+  Entonces la orden queda generada con pago pendiente y checkout_url nulo
+  Y el cliente puede pagar en el local
+
+Escenario: Pago online aprobado
+  Dado un checkout de Mercado Pago pendiente
+  Cuando Mercado Pago notifica la orden aprobada con una firma válida
+  Entonces el backend re-consulta la orden, valida que sea del comercio y del pedido
+  Y el pago pasa a confirmado y el cobro a pagado una sola vez
+  Y cada respuesta queda auditada sin datos personales
+
+Escenario: Notificación de pago con firma inválida
+  Dado el webhook de Mercado Pago configurado para el comercio
+  Cuando llega una notificación con la firma alterada
+  Entonces la API responde 401 y no modifica el cobro ni el pago
+
+Escenario: Pago online pendiente
+  Dado un checkout de Mercado Pago pendiente
+  Cuando el cliente vuelve al local sin pagar
+  Entonces la pantalla de retorno muestra "Pago pendiente"
+  Y consulta el estado cada 3 segundos durante 1 minuto
+  Y los botones de WhatsApp siguen visibles
+
+Escenario: Pago aprobado sobre una orden cancelada
+  Dado una orden cancelada con el checkout de Mercado Pago todavía pendiente
+  Cuando Mercado Pago aprueba el pago
+  Entonces el pago pasa a a_reembolsar para que el empleado lo devuelva
+  Y no se confirma como cobrado
+
+Escenario: Cancelar una orden con checkout pendiente
+  Dado una orden con un cobro de Mercado Pago pendiente
+  Cuando el empleado cancela la orden
+  Entonces la cancelación local se guarda primero
+  Y después se pide a Mercado Pago que cancele el cobro
+  Y un fallo de Mercado Pago no revierte la cancelación
+
+Escenario: Comercio conectado sin secreto de webhook
+  Dado un comercio con Mercado Pago conectado pero sin secreto cargado
+  Cuando el cliente consulta los medios de pago
+  Entonces Mercado Pago no se ofrece
+  Y el backoffice muestra el aviso para cargar el secreto del webhook
 ```
 
 ## 9. Trazabilidad

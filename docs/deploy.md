@@ -15,6 +15,7 @@ Los medios (imágenes de productos y videos de pantallas) se guardan en Cloudina
 | `WEB_ORIGIN_TEMPLATE` | `https://mostrador.io/{slug}` |
 | `CLOUDINARY_URL` | `cloudinary://<api_key>:<api_secret>@<cloud_name>`, tipo `SECRET`; si falta, el backend guarda en disco local |
 | `MP_TOKENS_KEY` | Clave de 32 bytes en base64 para AES-256-GCM, tipo `SECRET` (generar con `openssl rand -base64 32` o `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`); cifra el Access Token y el secreto del webhook de cada comercio |
+| `PUBLIC_API_URL` | Origen público del API, `https://api.mostrador.io` en producción (en desarrollo `http://localhost:3000`). De ahí sale la URL del webhook que el comercio configura en su app de Mercado Pago. Si falta, el backend usa `http://localhost:<PORT>` y la URL mostrada en Medios de pago no sirve para producción |
 
 `PORT` no se define: el backend usa 3000, igual que `http_port`. Opcionales: `LOG_MODE=json`, `DB_LOGGING=true`, `CORS_ORIGINS` (orígenes extra separados por comas; por defecto se permite `http://localhost:8081` y `https://mostrador.io`).
 
@@ -47,8 +48,23 @@ Los nombres de las variables enlazables (`${db.HOSTNAME}`, `${db.PORT}`, `${db.U
 1. Cada comercio crea su propia aplicación en el panel de desarrolladores de Mercado Pago. En *Tus integraciones > Credenciales* copia el **Access Token de producción** de esa aplicación; es lo único que se carga en el backoffice (Medios de pago).
 2. Generar `MP_TOKENS_KEY` con 32 bytes aleatorios en base64. No rotarla sin volver a cargar las credenciales de todos los comercios: los tokens guardados dejarían de descifrarse.
 3. El backend valida el token contra `GET https://api.mercadopago.com/users/me` al guardarlo y muestra el `nickname`/`site_id` de la cuenta conectada. El Access Token propio da acceso total a la cuenta del comercio: se recomienda una app de Mercado Pago dedicada solo a Mostrador.
-4. `webhook_secret` es opcional en esta entrega y se guarda por comercio; se usará en la entrega 3 para validar la firma de las notificaciones (el secreto es por aplicación de Mercado Pago, no global). Las notificaciones por QR no se pueden validar con ese secreto: la entrega 3 re-consulta la orden contra Mercado Pago antes de confirmar un pago.
-5. El token y el secreto se guardan cifrados y nunca se muestran en logs ni en respuestas. El host `api.mercadopago.com` y el contrato 401 de `users/me` son supuestos a validar en sandbox.
+4. `webhook_secret` se guarda por comercio y desde la entrega 3 es **obligatorio para ofrecer Mercado Pago**: sin él, el comercio conectado deja de ofrecerlo al cliente hasta cargarlo (E3-1; el admin ve el aviso en Medios de pago). El secreto es por aplicación de Mercado Pago, no global.
+5. El token y el secreto se guardan cifrados y nunca se muestran en logs ni en respuestas. El host `api.mercadopago.com` de `users/me` está verificado (2026-12-05); los códigos de error de `users/me` siguen siendo supuesto. Para probar sin dinero real se usan cuentas de prueba de Mercado Pago (vendedor y comprador) con el Access Token de producción de la app de la cuenta vendedor de prueba; ver `docs/testing.md`, entrega 3, paso 0.
+
+### 5. Webhook de Mercado Pago (configuración en el panel del comercio)
+
+Cada comercio configura el webhook en **su propia app** de Mercado Pago; no hay URL de plataforma compartida. Pasos para el dueño del comercio:
+
+1. En el panel de Mercado Pago, entrar a *Tus integraciones* y abrir la aplicación cuya *Access Token* se cargó en Mostrador.
+2. Ir a *Webhooks > Configuración*. En el selector **Test/Producción** elegir el ambiente que corresponda. La URL es la misma en ambos para Mostrador; el secreto puede ser distinto por ambiente.
+3. En *Eventos*, marcar **Order (Mercado Pago)** (`order`). No hace falta marcar pagos sueltos: el backend re-consulta la orden completa.
+4. Pegar la URL que muestra **Medios de pago > Mercado Pago > URL del webhook** (se arma con `PUBLIC_API_URL`; en producción es `https://api.mostrador.io/webhooks/mercadopago`). Usar el botón *Copiar URL* para evitar errores.
+5. Guardar. Mercado Pago genera una **clave secreta** para esa app. Copiarla y cargarla en Medios de pago, campo *Webhook secret*, junto con el Access Token (o con *Recargar credenciales* si la cuenta ya estaba conectada). Sin ese secreto el comercio no ofrece Mercado Pago (E3-1).
+6. Probar con *Simulate notification* de la sección Test o con una compra de prueba; el estado del pedido se actualiza por el webhook y por el polling de la pantalla de retorno.
+
+Si Mercado Pago responde 401 al usar el token, la conexión pasa a `disconnected`, el medio deja de ofrecerse y el backoffice pide recargar credenciales. El token viejo sigue activo hasta 12 h después de regenerarlo.
+
+**Migración de la entrega 2 a la 3:** los comercios que ya estaban `connected` sin `webhook_secret` guardado dejan de ofrecer Mercado Pago hasta que el dueño copie el secreto del panel. Los pedidos existentes no cambian; si el comercio no tiene otro medio activo, los pedidos nuevos se registran con pago pendiente y se cobran en el local.
 
 ## Base de datos
 

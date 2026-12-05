@@ -1,6 +1,6 @@
 # Pendiente: métodos de pago (efectivo y Mercado Pago)
 
-Estado: en curso: entregas 1 (2026-11-30) y 2 v2 (2026-12-05) implementadas. Entregas 3 y 4 pendientes. Decisiones aprobadas; sin RF, estimación ni release asignado.
+Estado: en curso: entregas 1 (2026-11-30), 2 v2 (2026-12-05) y 3 (2026-12-05) implementadas. Entrega 4 (QR) pendiente. Decisiones aprobadas; sin RF, estimación ni release asignado.
 
 ## Objetivo
 
@@ -52,7 +52,7 @@ Aprobadas el 2026-11-29/30 junto con el contrato de la entrega 1. La entrega 2 v
 | --- | --- | --- | --- |
 | D1 | Orders API de Mercado Pago para checkout online y QR | APROBADA | Se usa la Orders API (`POST /v1/orders`) para el checkout online y el cobro por QR; no la Preferences API. |
 | D2 | Sin SDK de Mercado Pago | APROBADA | Las llamadas se hacen con `fetch` y el cifrado con `node:crypto`; no se agrega la dependencia del SDK. Implementada en la entrega 2. |
-| D3 | `POST /webhooks/mercadopago` sin `X-Tenant-Slug` | APROBADA (enmendada) | La ruta queda exenta en el middleware; el tenant se resuelve por `user_id` (`mp_user_id` unique). La firma es obligatoria para las notificaciones online, validada con el secreto del comercio (`webhook_secret_enc`, uno por aplicación, entrega 3). Las notificaciones de QR no se pueden firmar: hay que re-consultar la orden contra Mercado Pago antes de confirmar el pago. |
+| D3 | `POST /webhooks/mercadopago` sin `X-Tenant-Slug` | APROBADA (enmendada) | La ruta queda exenta en el middleware; el tenant se resuelve por `data.id` (query) contra `mercadopago_charges.mp_order_id` (E3-2), con `user_id`/`mp_user_id` como validación cruzada y `external_reference == order_id` en la re-consulta. La firma es obligatoria para las notificaciones online, validada con el secreto del comercio (`webhook_secret_enc`, uno por aplicación). Las notificaciones de QR no se pueden firmar: hay que re-consultar la orden contra Mercado Pago antes de confirmar el pago. |
 | D4 | Carga de credenciales en el backoffice | APROBADA (enmendada) | El admin pega el *Access Token* de producción de su app de Mercado Pago en el formulario de Medios de pago (web y nativo); el backend lo valida contra `users/me`. Sin redirección ni página de vuelta. Implementada en la entrega 2 v2. |
 | D5 | Mercado Pago caído al confirmar un pedido online | APROBADA | La orden queda con pago pendiente y se cobra en el local; no se pierde la venta. |
 | D6 | Vencimiento del checkout y cancelación | APROBADA | El checkout vence a los 30 minutos; cancelar la orden cancela el cobro de Mercado Pago; un pago aprobado sobre una orden cancelada pasa a "a reembolsar". |
@@ -88,7 +88,7 @@ Aprobadas el 2026-12-05 junto con el diseño de credenciales propias. Reemplazan
 
 | ID | Decisión | Estado | Detalle |
 | --- | --- | --- | --- |
-| PP1 | `webhook_secret` opcional en esta entrega | APROBADA | Columna `webhook_secret_enc` nullable y campo opcional en el formulario; se usa en la entrega 3. |
+| PP1 | `webhook_secret` opcional al cargar credenciales | APROBADA (enmendada por E3-1) | Columna `webhook_secret_enc` nullable y campo opcional en el formulario; desde la entrega 3 el secreto es obligatorio para **ofrecer** Mercado Pago: un comercio conectado sin secreto no lo ofrece hasta cargarlo. Un re-`PUT` sin secreto conserva el guardado (PP9). |
 | PP2 | No detectar tokens de prueba | APROBADA | El prefijo `APP_USR` no distingue entorno; la UI avisa "Usá las credenciales de producción de tu app de Mercado Pago." |
 | PP3 | Sin `public_key` | APROBADA | No se usa sin SDK frontend (Orders API server-side). |
 | PP4 | Formulario en web y nativo | APROBADA | Ya no hay redirección; el formulario funciona en ambos. Enmienda P3. |
@@ -97,6 +97,33 @@ Aprobadas el 2026-12-05 junto con el diseño de credenciales propias. Reemplazan
 | PP7 | Guardar y mostrar `nickname`/`site_id` | APROBADA | `users/me` aporta ambos; el backoffice muestra "Cuenta conectada: X". No son sensibles. |
 | PP8 | Sin "últimos 4" del token | APROBADA | El `nickname` alcanza para distinguir la cuenta; evita una columna extra. |
 | PP9 | Re-`PUT` sin `webhook_secret` conserva el existente | APROBADA | `COALESCE(EXCLUDED.webhook_secret_enc, actual)`; con secreto lo reemplaza. |
+
+## Decisiones de implementación de la entrega 3 (E3-1 a E3-9)
+
+Aprobadas el 2026-12-05 junto con el diseño del checkout online. Rigen la implementación actual de la entrega 3.
+
+| ID | Decisión | Estado | Detalle |
+| --- | --- | --- | --- |
+| E3-1 | Webhook por panel del comercio; secreto obligatorio para ofrecer | APROBADA | Cada comercio configura el evento "Order (Mercado Pago)" en su app con la URL derivada de `PUBLIC_API_URL` (`.../webhooks/mercadopago`). `offeredPaymentMethods` exige `active && connected && webhook_secret_loaded`; Medios de pago muestra la URL (con copiar) y un aviso si falta el secreto. `GET /payment-methods` suma `webhook_secret_loaded` y `webhook_url` (no sensibles). |
+| E3-2 | Tenant del webhook por `data.id` | APROBADA | Se busca el cobro por `lower(mp_order_id) = lower(data.id)`; de ahí sale el tenant. La re-consulta valida `external_reference == order_id` y `user_id == mp_user_id` normalizado con `String()`. Nunca se confirma solo con el payload. |
+| E3-3 | Re-consulta pública con cooldown | APROBADA | `GET /public/orders/:orderId/payment` re-consulta Mercado Pago solo si el medio es `mercadopago`, el cobro está `pendiente` y pasaron 5 s desde `last_checked_at`; sin rate limiting nuevo. |
+| E3-4 | Solo web | APROBADA | El checkout se abre en la web, misma pestaña. Nativo queda fuera: el autopedido público no propaga tenant en nativo. |
+| E3-5 | `auto_return: all` y tres URLs a `done` | APROBADA | `success_url`, `failure_url` y `pending_url` apuntan a `webOrigin(tenant)/{store}/done`; los parámetros de la URL de MP no confirman nada. |
+| E3-6 | `pendiente -> a_reembolsar` condicionado a orden cancelada | APROBADA | Función pura `mercadopagoPaymentTransition(orderStatus, approved)` + `UPDATE` condicional (`confirmMercadoPago` / `markLateToRefund`). `TRANSITIONS` no cambia. |
+| E3-7 | Webhook sincrónico | APROBADA | Re-consulta + `UPDATE` condicional en < 22 s; 200 si no es nuestra; 401 firma inválida; 500 si falla la re-consulta o falta secreto/conexión para que MP reintente. 401 de MP ⇒ `disconnected`. `PT30M` + `expires_at`; polling 3 s/1 min en `done`; `checkout_url` guardada. |
+| E3-8 | Cooldown público de 5 s | APROBADA | Constante `RE_CONSULT_COOLDOWN_MS = 5000`, medida por `last_checked_at` (C3). |
+| E3-9 | `GET /orders/:id` expone solo el resumen del cobro | APROBADA | Campo `mercadopago_charge` en el detalle (`charge_id`, `mp_order_id`, `checkout_url`, `status`, `expires_at`, `created_at`); el timeline de `mercadopago_charge_events` queda diferido. |
+
+## Correcciones del orquestador a la entrega 3 (C1 a C4)
+
+Prevalecen sobre el diseño original del 2026-12-05.
+
+| ID | Corrección | Detalle |
+| --- | --- | --- |
+| C1 | Auditoría completa y sin huérfanos | El cobro se inserta **antes** de llamar a MP con `mp_order_id`, `checkout_url` y `expires_at` en `NULL` y `status = 'pendiente'`; con 201 se completa; si falla queda `status = 'fallido'`. Siempre se escribe un evento `create` (respuesta filtrada o `mp_status` NULL y `{ error: <kind> }` sin secretos). La orden sigue quedando `generada`/`pendiente` y `checkout_url: null` si MP falla (D5). |
+| C2 | Sin tolerancia de `ts` en la firma | Los reintentos de Mercado Pago llegan horas después; la repetición es inofensiva (re-consulta + `UPDATE` condicional). Se elimina la tolerancia de 5 minutos. |
+| C3 | Cooldown con `last_checked_at` | Columna nueva en `mercadopago_charges`, actualizada en cada intento de re-consulta aunque el estado no cambie; `updated_at` queda para cambios de estado. |
+| C4 | Un único ítem en la orden MP | `{ title: "Pedido #<order_number>", unit_price: total, quantity: 1 }` para que `total_amount` coincida siempre con la suma de ítems. |
 
 ## Regla de pago confirmado
 

@@ -812,6 +812,47 @@ Automated (`backend/test/orders`):
 
 Pending: supertest con base para el orden por fecha, los filtros en SQL, la paginación, el aislamiento por tenant (404 de otra orden, TC-170), los 400 de validación y el 403 sin permiso; TC-098 (Maestro) y TC-171 (k6).
 
+### Checkout online con Mercado Pago (HU-33, entrega 3)
+
+Automated (`backend/test/payments` y `backend/test/orders`):
+- `webhook-signature.spec.ts`: manifest con `id`/`request-id`/`ts` y separadores exactos; `data.id` en mayúsculas pasa a minúsculas; pares ausentes omitidos; firma válida; firma vieja aceptada (sin tolerancia de `ts`, C2); data.id o secreto distintos rechazados; longitud distinta rechazada sin lanzar; cabecera malformada o ausente.
+- `mp-response-filter.spec.ts`: conserva solo la lista blanca; descarta `payer`, email, `client_token`, tarjeta, `additional_info`, `metadata` y claves desconocidas; filtra `transactions.payments` y extrae `mp_payment_id`; payload nulo/vacío.
+- `postgre-mercadopago-charge.repository.spec.ts`: insert con estado `pendiente` y campos MP en NULL (C1); complete; markFailed; updateStatus; `last_checked_at` (C3); búsqueda por `mp_order_id` case-insensitive; búsqueda por orden; evento con JSON serializado.
+- `create-mercadopago-checkout.use-case.spec.ts`: 201 → cobro completo + evento `create` + `checkout_url`; un único ítem con el total (C4); 401 → `markDisconnected` y cobro fallido; 4xx de configuración; 429/5xx/red → fallido; respuesta sin id/URL → fallido; fallo de insert no llama a MP; sin conexión → fallido. Cada fallo deja evento `create` con `{ error: <kind> }` sin secretos.
+- `process-mercadopago-webhook.use-case.spec.ts`: tipo distinto de `order` ignorado; orden desconocida 200; sin secreto 500; firma inválida 401; fallo de re-consulta 500; 401 de MP → `markDisconnected` + 500; `external_reference`/`user_id` que no coinciden 200; aprobado confirma idempotente; aprobado sobre cancelada → `a_reembolsar`; `canceled`/`expired`/`failed` actualizan el cobro; `created` lo deja pendiente; re-consulta con el id original.
+- `get-public-payment-status.use-case.spec.ts`: 404; `{ method, status, charge_status }` sin PII; cooldown de 5 s respeta `last_checked_at` (C3); re-consulta y confirma; aprobado sobre cancelada; estados terminales; error de MP devuelve el estado actual; 401 desconecta; orden re-consultada que no es nuestra no se toca; efectivo no re-consulta.
+- `payment-status.spec.ts`: `mercadopagoPaymentTransition` confirma, pasa a `a_reembolsar` sobre cancelada y no cambia sin aprobación; `TRANSITIONS` intacto.
+- `mercadopago-client.spec.ts`: create/get/cancel con Bearer y `X-Idempotency-Key`; mapeo 401 → `invalid_credentials`, otro 4xx → `configuration`, 429/5xx/red → `unavailable`; nunca ecoa el token.
+- `payment-use-cases.spec.ts`: `offeredPaymentMethods` exige `connected` **y** secreto cargado (E3-1); la respuesta de medios suma `webhook_secret_loaded` y `webhook_url`.
+- `orders/create-order.use-case.spec.ts`: `checkout_url` en la respuesta; MP solo se llama con `mercadopago` y slug; null si MP falla o con efectivo.
+- `orders/orders-admin.use-cases.spec.ts`: cancelar con cobro `pendiente` llama a `POST /cancel` después del commit; un fallo de MP no revierte la cancelación.
+- `roles/route-permissions.spec.ts`: webhook público, sin permisos y con `@HttpCode(200)`; estado público sin sesión.
+- `tenants/tenant.middleware.spec.ts`: `/webhooks/mercadopago` exento de `X-Tenant-Slug`; una ruta parecida no.
+
+Automated (`mobile/src/lib`):
+- `checkout-rules.test.ts`: `shouldRedirectToCheckout` (solo MP con URL), `nextDonePaymentUi` (pendiente, cobrado, a reembolsar, reembolsado, vencido/cancelado/fallido) y `shouldStopPaymentPolling`.
+- `payment-rules.test.ts`: etiqueta de `charge_status`.
+
+Manual (sandbox con cuentas de prueba; verificado el 2026-12-05):
+0. Preparación: las credenciales de prueba de la app con un comprador invitado fallan en el checkout con "Una de las partes con la que intentás hacer el pago es de prueba". Lo que funciona: en el panel de Mercado Pago, *Cuentas de prueba*, crear una cuenta vendedor y otra comprador; con la cuenta vendedor de prueba crear la app (Checkout Pro con API Orders), cargar en Medios de pago su Access Token **de producción** y la clave secreta de su webhook, y en el checkout iniciar sesión con la cuenta comprador de prueba (navegador en incógnito, sin sesiones reales de Mercado Pago o Mercado Libre).
+1. Con la cuenta conectada y el secreto cargado, confirmar un pedido con Mercado Pago. Se abre el checkout en la misma pestaña; la orden queda `generada`/`pendiente` hasta pagar.
+2. Pagar con las tarjetas de prueba (`APRO` aprueba, `CONT` queda pendiente, `OTHE` rechaza). Al volver a `done`, el polling debe mostrar "Cobrado" o "Pago pendiente" en ≤ 1 min.
+3. Repetir la notificación desde el panel (Simulate notification) y verificar que el pago no se confirma dos veces (un evento `webhook` nuevo, sin cambio de estado).
+4. Cancelar una orden con checkout pendiente: la orden queda cancelada y el cobro se cancela en Mercado Pago (o queda vencido si la cancelación falla).
+5. Con Mercado Pago conectado pero sin secreto: `GET /public/payment-methods` no ofrece `mercadopago` y Medios de pago muestra el aviso; al cargar el secreto vuelve a ofrecerse.
+
+**Cómo simular el webhook**
+- En el panel de Mercado Pago de la app: *Webhooks > Configuración > Test*, URL `https://<tu-api-publica>/webhooks/mercadopago` y evento **Order (Mercado Pago)**. Usar *Simulate notification*: Mercado Pago envía un POST real firmado con la clave Test. La respuesta debe ser 200 vacío; 401 indica que el `webhook_secret` cargado no es el de ese ambiente.
+- Local: exponer el backend con un túnel (por ejemplo `ngrok http 3000`) y poner esa URL pública en `PUBLIC_API_URL` o directamente en el panel Test. El manifest usa `data.id` del query y `x-request-id`/`x-signature`, así que también se puede reproducir con `curl` calculando el HMAC:
+
+```bash
+# Windows PowerShell: calcula ts y v1 con node y hace el POST firmado
+node -e "const c=require('node:crypto');const s='<webhook_secret>';const id='ORDTST...';const req='req-manual';const ts=Date.now().toString();const m='id:'+id.toLowerCase()+';request-id:'+req+';ts:'+ts+';';console.log(JSON.stringify({ts,sig:c.createHmac('sha256',s).update(m).digest('hex')}))"
+# luego: POST /webhooks/mercadopago?data.id=<ORDTST...>&type=order con x-request-id: req-manual y x-signature: ts=<ts>,v1=<sig>
+```
+
+- Una firma inválida debe responder 401 y no tocar el cobro; una orden que no existe en `mercadopago_charges` responde 200 sin cambios.
+
 ### Pantallas (#80, RF-020)
 
 Automated (`backend/test/screens/screens.use-cases.spec.ts`):
