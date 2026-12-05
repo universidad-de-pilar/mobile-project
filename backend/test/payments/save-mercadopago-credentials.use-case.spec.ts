@@ -43,6 +43,7 @@ describe("SaveMercadoPagoCredentialsUseCase", () => {
             mp_connection: "connected",
             mp_nickname: "MP-TIENDA",
             mp_site_id: "MLA",
+            mp_webhook_secret_loaded: true,
         });
         client.validateAccessToken.mockResolvedValue(account);
     });
@@ -85,6 +86,8 @@ describe("SaveMercadoPagoCredentialsUseCase", () => {
             active: true,
             connection: "connected",
             account: { nickname: "MP-TIENDA", site_id: "MLA" },
+            webhook_secret_loaded: true,
+            webhook_url: expect.stringMatching(/\/webhooks\/mercadopago$/),
         });
     });
 

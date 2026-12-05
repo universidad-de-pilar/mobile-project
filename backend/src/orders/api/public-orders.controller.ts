@@ -12,6 +12,6 @@ export class PublicOrdersController {
   @Public()
   @Post(':storeSlug/orders')
   create(@CurrentTenant() tenant: Tenant, @Param('storeSlug') storeSlug: string, @Body() dto: CreateOrderDto) {
-    return this.createOrder.execute(tenant.tenant_id, storeSlug, dto);
+    return this.createOrder.execute(tenant.tenant_id, storeSlug, dto, tenant.slug);
   }
 }

@@ -21,6 +21,8 @@ describe("Casos de uso de pagos", () => {
         confirmCash: jest.fn(),
         markRefunded: jest.fn(),
         markToRefund: jest.fn(),
+        confirmMercadoPago: jest.fn(),
+        markLateToRefund: jest.fn(),
     };
     const tenantRepository = { allowedStoreIds: jest.fn() };
     const config = {
@@ -29,6 +31,7 @@ describe("Casos de uso de pagos", () => {
         mp_connection: "none" as const,
         mp_nickname: null,
         mp_site_id: null,
+        mp_webhook_secret_loaded: false,
     };
 
     beforeEach(() => {
@@ -56,11 +59,16 @@ describe("Casos de uso de pagos", () => {
                 mp_connection: "none",
                 mp_nickname: null,
                 mp_site_id: null,
+                mp_webhook_secret_loaded: false,
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual({
                 cash: { active: true },
-                mercadopago: { active: false, connection: "none", account: null },
+                mercadopago: {
+                    active: false, connection: "none", account: null,
+                    webhook_secret_loaded: false,
+                    webhook_url: expect.stringMatching(/\/webhooks\/mercadopago$/),
+                },
             });
         });
 
@@ -71,11 +79,16 @@ describe("Casos de uso de pagos", () => {
                 mp_connection: "none",
                 mp_nickname: null,
                 mp_site_id: null,
+                mp_webhook_secret_loaded: false,
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual({
                 cash: { active: false },
-                mercadopago: { active: true, connection: "none", account: null },
+                mercadopago: {
+                    active: true, connection: "none", account: null,
+                    webhook_secret_loaded: false,
+                    webhook_url: expect.stringMatching(/\/webhooks\/mercadopago$/),
+                },
             });
         });
 
@@ -86,6 +99,7 @@ describe("Casos de uso de pagos", () => {
                 mp_connection: "disconnected",
                 mp_nickname: "MP-TIENDA",
                 mp_site_id: "MLA",
+                mp_webhook_secret_loaded: false,
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual({
@@ -94,6 +108,8 @@ describe("Casos de uso de pagos", () => {
                     active: true,
                     connection: "disconnected",
                     account: { nickname: "MP-TIENDA", site_id: "MLA" },
+                    webhook_secret_loaded: false,
+                    webhook_url: expect.stringMatching(/\/webhooks\/mercadopago$/),
                 },
             });
         });
@@ -144,13 +160,18 @@ describe("Casos de uso de pagos", () => {
                 mp_connection: "none",
                 mp_nickname: null,
                 mp_site_id: null,
+                mp_webhook_secret_loaded: false,
             });
 
             const result = await useCase().execute("t1", { cash: true, mercadopago: false });
 
             expect(repository.disableMercadoPago).toHaveBeenCalledWith("t1", true);
             expect(repository.updateCash).not.toHaveBeenCalled();
-            expect(result.mercadopago).toEqual({ active: false, connection: "none", account: null });
+            expect(result.mercadopago).toEqual({
+                active: false, connection: "none", account: null,
+                webhook_secret_loaded: false,
+                webhook_url: expect.stringMatching(/\/webhooks\/mercadopago$/),
+            });
         });
 
         it("debe rechazar desactivar Mercado Pago si el efectivo tambien queda apagado", async () => {
@@ -208,14 +229,26 @@ describe("Casos de uso de pagos", () => {
             await expect(useCase().execute("t1")).resolves.toEqual(["cash"]);
         });
 
-        it("debe ofrecer Mercado Pago activo y conectado", async () => {
+        it("debe ofrecer Mercado Pago activo, conectado y con secreto de webhook cargado (E3-1)", async () => {
             repository.getConfig.mockResolvedValue({
                 cash_enabled: true,
                 mercadopago_enabled: true,
                 mp_connection: "connected",
+                mp_webhook_secret_loaded: true,
             });
 
             await expect(useCase().execute("t1")).resolves.toEqual(["cash", "mercadopago"]);
+        });
+
+        it("no debe ofrecer Mercado Pago conectado si falta el secreto del webhook (E3-1)", async () => {
+            repository.getConfig.mockResolvedValue({
+                cash_enabled: true,
+                mercadopago_enabled: true,
+                mp_connection: "connected",
+                mp_webhook_secret_loaded: false,
+            });
+
+            await expect(useCase().execute("t1")).resolves.toEqual(["cash"]);
         });
 
         it("debe devolver la lista vacia si el comercio no ofrece ninguno", async () => {

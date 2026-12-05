@@ -50,6 +50,9 @@ services:
       - key: MP_TOKENS_KEY
         scope: RUN_TIME
         type: SECRET
+      - key: PUBLIC_API_URL
+        scope: RUN_TIME
+        value: https://api.mostrador.io
 
 databases:
   - name: db

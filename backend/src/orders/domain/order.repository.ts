@@ -75,6 +75,15 @@ export interface OrderSummary {
     status_changed_by: string | null;
 }
 
+export interface MercadoPagoChargeSummary {
+    charge_id: string;
+    mp_order_id: string | null;
+    checkout_url: string | null;
+    status: string;
+    expires_at: Date | null;
+    created_at: Date;
+}
+
 export interface OrderDetail extends OrderSummary {
     items: {
         line_number: number;
@@ -84,6 +93,8 @@ export interface OrderDetail extends OrderSummary {
         quantity: number;
         line_total: string;
     }[];
+    // Solo el resumen del cobro (E3-9); el timeline de eventos queda diferido.
+    mercadopago_charge: MercadoPagoChargeSummary | null;
 }
 
 export interface OrderListFilter {

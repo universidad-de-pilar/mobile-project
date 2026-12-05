@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { webhookUrl } from "src/tenants/domain/web-origin";
 import { atLeastOnePaymentMethod } from "../domain/payment.errors";
 import { mercadopagoRequiresCredentials } from "../domain/mercadopago-errors";
 import { toPaymentMethodsResponse, type PaymentMethodsResponse } from "../domain/payment-methods";
@@ -34,7 +35,7 @@ export class UpdatePaymentMethodsUseCase {
             const updated = input.mercadopago === false
                 ? await this.paymentRepository.disableMercadoPago(tenantId, input.cash)
                 : await this.paymentRepository.updateCash(tenantId, input.cash);
-            return toPaymentMethodsResponse(updated);
+            return toPaymentMethodsResponse(updated, webhookUrl());
         } catch (error) {
             // Dos PATCH concurrentes pueden pasar el pre-chequeo: el CHECK de la base decide y se traduce a 409.
             if (isCheckViolation(error)) throw atLeastOnePaymentMethod();

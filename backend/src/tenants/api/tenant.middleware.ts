@@ -9,6 +9,8 @@ const ADMIN_ROUTES = /^\/(auth|me|tenants|users|audit)(\/|\?|$)|^\/metrics\/plat
 const AUTH_ROUTES = /^\/auth(\/|\?|$)/;
 // Rutas propias del usuario que no dependen de un tenant.
 const SELF_ROUTES = /^\/me\/tenants(\/|\?|$)/;
+// Webhook de Mercado Pago: server-to-server, sin X-Tenant-Slug; el tenant se resuelve por la orden MP.
+const WEBHOOK_ROUTES = /^\/webhooks\/mercadopago(\/|\?|$)/;
 
 @Injectable()
 export class TenantMiddleware implements NestMiddleware {
@@ -31,8 +33,8 @@ export class TenantMiddleware implements NestMiddleware {
     // A suspended tenant is known but offline, including its login.
     if (tenant && !tenant.is_active) throw tenantSuspended();
     if (!tenant) {
-      // Login, register y las rutas propias del usuario no necesitan un tenant.
-      if (AUTH_ROUTES.test(req.originalUrl) || SELF_ROUTES.test(req.originalUrl)) return next();
+      // Login, register, las rutas propias del usuario y el webhook de MP no necesitan un tenant.
+      if (AUTH_ROUTES.test(req.originalUrl) || SELF_ROUTES.test(req.originalUrl) || WEBHOOK_ROUTES.test(req.originalUrl)) return next();
       throw tenantNotFound();
     }
 

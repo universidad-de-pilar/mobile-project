@@ -94,6 +94,24 @@ describe('PostgreOrderRepository', () => {
       expect(sql).toContain("'confirmed_at', o.payment_confirmed_at");
       expect(sql).toContain("'refunded_by', o.refunded_by");
     });
+
+    it('debe sumar el resumen del cobro de Mercado Pago al detalle (E3-9)', async () => {
+      dataSource.query.mockResolvedValueOnce([{
+        order_id: 'o1',
+        mercadopago_charge: { charge_id: 'c1', status: 'pendiente' },
+      }]);
+      dataSource.query.mockResolvedValueOnce([]);
+
+      await repository.findById('t1', 'o1');
+
+      const [sql] = dataSource.query.mock.calls[0];
+      const compact = sql.replace(/\s+/g, ' ');
+      expect(compact).toContain('FROM mercadopago_charges mc');
+      expect(compact).toContain("'charge_id', mc.charge_id");
+      expect(compact).toContain("'mp_order_id', mc.mp_order_id");
+      expect(compact).toContain('ORDER BY mc.created_at DESC LIMIT 1');
+      expect(compact).toContain('AS mercadopago_charge');
+    });
   });
 
   describe('changeStatus', () => {

@@ -15,7 +15,7 @@ export class PostgrePaymentRepository implements IPaymentRepository {
     async getConfig(tenantId: string): Promise<PaymentMethodsConfig> {
         const rows = await this.dataSource.query(
             `SELECT t.cash_enabled, t.mercadopago_enabled, coalesce(c.status, 'none') AS mp_connection,
-                    c.mp_nickname, c.mp_site_id
+                    c.mp_nickname, c.mp_site_id, COALESCE((c.webhook_secret_enc IS NOT NULL), false) AS mp_webhook_secret_loaded
              FROM tenants t
              LEFT JOIN mercadopago_connections c ON c.tenant_id = t.tenant_id
              WHERE t.tenant_id = $1`,
@@ -31,7 +31,7 @@ export class PostgrePaymentRepository implements IPaymentRepository {
                  RETURNING tenant_id, cash_enabled, mercadopago_enabled
              )
              SELECT u.cash_enabled, u.mercadopago_enabled, coalesce(c.status, 'none') AS mp_connection,
-                    c.mp_nickname, c.mp_site_id
+                    c.mp_nickname, c.mp_site_id, COALESCE((c.webhook_secret_enc IS NOT NULL), false) AS mp_webhook_secret_loaded
              FROM updated u
              LEFT JOIN mercadopago_connections c ON c.tenant_id = u.tenant_id`,
             [tenantId, cash],
@@ -47,7 +47,7 @@ export class PostgrePaymentRepository implements IPaymentRepository {
              )
              UPDATE tenants SET cash_enabled = $2, mercadopago_enabled = false WHERE tenant_id = $1
              RETURNING cash_enabled, mercadopago_enabled, 'none'::text AS mp_connection,
-                       null::text AS mp_nickname, null::text AS mp_site_id`,
+                       null::text AS mp_nickname, null::text AS mp_site_id, false AS mp_webhook_secret_loaded`,
             [tenantId, cash],
         );
         return rows[0];
@@ -58,7 +58,7 @@ export class PostgrePaymentRepository implements IPaymentRepository {
         const lock = tx ? ' FOR UPDATE' : '';
         return (tx ?? this.dataSource)
             .query(
-                `SELECT store_id, payment_method, payment_status FROM orders
+                `SELECT store_id, status, payment_method, payment_status FROM orders
              WHERE tenant_id = $1 AND order_id = $2${lock}`,
                 [tenantId, orderId],
             )
@@ -90,6 +90,27 @@ export class PostgrePaymentRepository implements IPaymentRepository {
         const [, affected] = await tx.query(
             `UPDATE orders SET payment_status = 'a_reembolsar', updated_at = now()
              WHERE tenant_id = $1 AND order_id = $2 AND payment_status = 'confirmado'`,
+            [tenantId, orderId],
+        );
+        return affected > 0;
+    }
+
+    async confirmMercadoPago(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<boolean> {
+        // Mismo patron que confirmCash: no confirma una orden cancelada ni un pago ya resuelto.
+        const [, affected] = await (tx ?? this.dataSource).query(
+            `UPDATE orders SET payment_method = 'mercadopago', payment_status = 'confirmado',
+                    payment_confirmed_at = now(), updated_at = now()
+             WHERE tenant_id = $1 AND order_id = $2 AND payment_status = 'pendiente' AND status <> 'cancelada'`,
+            [tenantId, orderId],
+        );
+        return affected > 0;
+    }
+
+    async markLateToRefund(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<boolean> {
+        // Pago aprobado sobre una orden ya cancelada: queda a reembolsar (D6).
+        const [, affected] = await (tx ?? this.dataSource).query(
+            `UPDATE orders SET payment_status = 'a_reembolsar', updated_at = now()
+             WHERE tenant_id = $1 AND order_id = $2 AND payment_status = 'pendiente' AND status = 'cancelada'`,
             [tenantId, orderId],
         );
         return affected > 0;

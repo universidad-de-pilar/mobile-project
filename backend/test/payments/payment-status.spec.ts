@@ -2,6 +2,7 @@ import {
     allowedPaymentTransitions,
     assertPaymentTransition,
     invalidPaymentTransition,
+    mercadopagoPaymentTransition,
     PAYMENT_METHODS,
     paymentMethodLabel,
 } from "src/payments/domain/payment-status";
@@ -49,6 +50,26 @@ describe("Estado del pago", () => {
         expect(error.getResponse()).toMatchObject({
             code: "INVALID_PAYMENT_TRANSITION",
             details: { from: "confirmado", to: "confirmado" },
+        });
+    });
+
+    describe("mercadopagoPaymentTransition", () => {
+        it("debe confirmar un pago aprobado sobre una orden abierta", () => {
+            expect(mercadopagoPaymentTransition("generada", true)).toBe("confirmado");
+            expect(mercadopagoPaymentTransition("en_preparacion", true)).toBe("confirmado");
+        });
+
+        it("debe pasar a a_reembolsar un pago aprobado sobre una orden cancelada (D6)", () => {
+            expect(mercadopagoPaymentTransition("cancelada", true)).toBe("a_reembolsar");
+        });
+
+        it("no debe cambiar el pago cuando MP no aprobo", () => {
+            expect(mercadopagoPaymentTransition("generada", false)).toBeNull();
+            expect(mercadopagoPaymentTransition("cancelada", false)).toBeNull();
+        });
+
+        it("no debe tocar la matriz general de transiciones", () => {
+            expect(allowedPaymentTransitions("pendiente")).toEqual(["confirmado"]);
         });
     });
 

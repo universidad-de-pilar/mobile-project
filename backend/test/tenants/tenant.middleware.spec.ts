@@ -118,4 +118,22 @@ describe('TenantMiddleware', () => {
       });
     });
   });
+
+  describe('Mercado Pago webhook', () => {
+    it.each(['/webhooks/mercadopago', '/webhooks/mercadopago?data.id=ORD1&type=order'])(
+      'goes through without a tenant on %s',
+      async (path) => {
+        const { req, next } = await run({}, path);
+        expect(req.tenant).toBeUndefined();
+        expect(repository.findBySlug).not.toHaveBeenCalled();
+        expect(next).toHaveBeenCalled();
+      },
+    );
+
+    it('does not exempt other webhook-like routes', async () => {
+      await expect(run({}, '/webhooks/mercadopagox')).rejects.toMatchObject({
+        response: { code: 'TENANT_NOT_FOUND' },
+      });
+    });
+  });
 });

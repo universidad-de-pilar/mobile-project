@@ -16,6 +16,8 @@ import { AuditController } from 'src/audit/api/audit.controller';
 import { CatalogThemeController } from 'src/catalog-theme/api/catalog-theme.controller';
 import { PaymentMethodsController } from 'src/payments/api/payment-methods.controller';
 import { PublicPaymentMethodsController } from 'src/payments/api/public-payment-methods.controller';
+import { PublicOrderPaymentController } from 'src/payments/api/public-order-payment.controller';
+import { WebhooksController } from 'src/payments/api/webhooks.controller';
 import { IS_PUBLIC_KEY } from 'src/auth/api/public.decorator';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
@@ -122,6 +124,17 @@ describe('Permisos requeridos por ruta', () => {
   it('la lista pública de medios no exige sesión ni permisos', () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, PublicPaymentMethodsController.prototype.get)).toBe(true);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, PublicPaymentMethodsController.prototype.get)).toBeUndefined();
+  });
+
+  it('el webhook de Mercado Pago es público, sin permisos y responde 200', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, WebhooksController.prototype.receive)).toBe(true);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, WebhooksController.prototype.receive)).toBeUndefined();
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, WebhooksController.prototype.receive)).toBe(200);
+  });
+
+  it('el estado público de pago no exige sesión ni permisos', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, PublicOrderPaymentController.prototype.get)).toBe(true);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, PublicOrderPaymentController.prototype.get)).toBeUndefined();
   });
 
   it('MetricsController exige metrics:read en todas sus rutas', () => {

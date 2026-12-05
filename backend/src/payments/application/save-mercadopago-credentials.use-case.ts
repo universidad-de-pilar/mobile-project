@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { UNIT_OF_WORK, type IUnitOfWork } from "src/db/unit-of-work";
+import { webhookUrl } from "src/tenants/domain/web-origin";
 import { getMercadoPagoConfig } from "../domain/mercadopago-config";
 import {
     MERCADOPAGO_CONNECTION_REPOSITORY,
@@ -69,7 +70,7 @@ export class SaveMercadoPagoCredentialsUseCase {
             throw error;
         }
 
-        return toPaymentMethodsResponse(await this.paymentRepository.getConfig(tenantId));
+        return toPaymentMethodsResponse(await this.paymentRepository.getConfig(tenantId), webhookUrl());
     }
 
     private async validate(accessToken: string) {

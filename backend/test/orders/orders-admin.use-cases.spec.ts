@@ -19,12 +19,20 @@ describe('Orders admin use cases', () => {
   const tx = { query: jest.fn() };
   const unitOfWork = { run: jest.fn((work: any) => work(tx)) };
   const paymentRepository = { findOrderPayment: jest.fn(), markToRefund: jest.fn() };
+  const chargeRepository = { findByOrderId: jest.fn(), updateStatus: jest.fn(), appendEvent: jest.fn() };
+  const mercadoPagoClient = { cancelOrder: jest.fn() };
+  const mercadoPagoTokens = { getAccessToken: jest.fn(), markDisconnected: jest.fn() };
 
   beforeEach(() => {
     jest.clearAllMocks();
     tenantRepository.isStoreOfTenant.mockResolvedValue(true);
     tenantRepository.allowedStoreIds.mockResolvedValue(null);
     paymentRepository.findOrderPayment.mockResolvedValue({ store_id: 's1', payment_method: null, payment_status: null });
+    chargeRepository.findByOrderId.mockResolvedValue(null);
+    chargeRepository.updateStatus.mockResolvedValue(true);
+    chargeRepository.appendEvent.mockResolvedValue(undefined);
+    mercadoPagoTokens.getAccessToken.mockResolvedValue('token');
+    mercadoPagoTokens.markDisconnected.mockResolvedValue(undefined);
   });
 
   describe('ListOrdersUseCase', () => {
@@ -98,6 +106,7 @@ describe('Orders admin use cases', () => {
   describe('ChangeOrderStatusUseCase', () => {
     const useCase = () => new ChangeOrderStatusUseCase(
       orderRepository as any, tenantRepository as any, unitOfWork as any, paymentRepository as any,
+      chargeRepository as any, mercadoPagoClient as any, mercadoPagoTokens as any,
     );
 
     it('debe fallar con ORDER_NOT_FOUND si no existe', async () => {
@@ -198,6 +207,65 @@ describe('Orders admin use cases', () => {
       expect(paymentRepository.markToRefund).not.toHaveBeenCalled();
       expect(result.refund_amount).toBeNull();
       expect(result.payment.status).toBe('pendiente');
+    });
+
+    it('debe cancelar el cobro pendiente en Mercado Pago despues del commit', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment('pendiente') })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'cancelada', total: '100.00', payment: payment('pendiente') });
+      orderRepository.changeStatus.mockResolvedValue(true);
+      paymentRepository.findOrderPayment.mockResolvedValue({ store_id: 's1', payment_method: 'mercadopago', payment_status: 'pendiente' });
+      chargeRepository.findByOrderId.mockResolvedValue({
+        charge_id: 'c1', status: 'pendiente', mp_order_id: 'ORDTST1', order_id: 'o1', tenant_id: 't1',
+      });
+      mercadoPagoClient.cancelOrder.mockResolvedValue({ id: 'ORDTST1', status: 'canceled', status_detail: 'canceled_transaction' });
+
+      const result: any = await useCase().execute('t1', 'o1', 'u1', 'cancelada');
+
+      expect(mercadoPagoClient.cancelOrder).toHaveBeenCalledWith('ORDTST1', 'token', expect.any(String));
+      expect(chargeRepository.updateStatus).toHaveBeenCalledWith('c1', 'cancelado');
+      expect(chargeRepository.appendEvent).toHaveBeenCalledWith(expect.objectContaining({
+        charge_id: 'c1', event_type: 'cancel', mp_status: 'canceled', mp_payment_id: null,
+      }));
+      expect(result.refund_amount).toBeNull();
+    });
+
+    it('no debe revertir la cancelacion si Mercado Pago rechaza el cancel', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment('pendiente') })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'cancelada', total: '100.00', payment: payment('pendiente') });
+      orderRepository.changeStatus.mockResolvedValue(true);
+      chargeRepository.findByOrderId.mockResolvedValue({
+        charge_id: 'c1', status: 'pendiente', mp_order_id: 'ORDTST1', order_id: 'o1', tenant_id: 't1',
+      });
+      mercadoPagoClient.cancelOrder.mockRejectedValue(new Error('MP caido'));
+
+      const result: any = await useCase().execute('t1', 'o1', 'u1', 'cancelada');
+
+      expect(result).toMatchObject({ status: 'cancelada', refund_amount: null });
+      expect(chargeRepository.updateStatus).not.toHaveBeenCalled();
+      // D8: el cancel fallido deja su evento de auditoria sin secretos.
+      expect(chargeRepository.appendEvent).toHaveBeenCalledWith(expect.objectContaining({
+        charge_id: 'c1',
+        event_type: 'cancel',
+        mp_status: null,
+        mp_payment_id: null,
+        mp_response_json: { error: 'unexpected' },
+      }));
+    });
+
+    it('no debe romper la cancelacion si tambien falla la auditoria del cancel (D8)', async () => {
+      orderRepository.findById
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'generada', total: '100.00', payment: payment('pendiente') })
+        .mockResolvedValueOnce({ order_id: 'o1', status: 'cancelada', total: '100.00', payment: payment('pendiente') });
+      orderRepository.changeStatus.mockResolvedValue(true);
+      chargeRepository.findByOrderId.mockResolvedValue({
+        charge_id: 'c1', status: 'pendiente', mp_order_id: 'ORDTST1', order_id: 'o1', tenant_id: 't1',
+      });
+      mercadoPagoClient.cancelOrder.mockRejectedValue(new Error('MP caido'));
+      chargeRepository.appendEvent.mockRejectedValue(new Error('db down'));
+
+      await expect(useCase().execute('t1', 'o1', 'u1', 'cancelada')).resolves.toMatchObject({ status: 'cancelada' });
     });
 
     it('debe cancelar una orden anterior a la funcionalidad (pago NULL) sin acciones de pago', async () => {

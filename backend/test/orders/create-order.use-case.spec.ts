@@ -13,7 +13,8 @@ describe('CreateOrderUseCase', () => {
   };
   const orderRepository = { findStoreBySlug: jest.fn(), transaction: jest.fn((work: any) => work(tx)) };
   const offeredMethods = { execute: jest.fn() };
-  const useCase = new CreateOrderUseCase(orderRepository as any, offeredMethods as any);
+  const checkout = { execute: jest.fn() };
+  const useCase = new CreateOrderUseCase(orderRepository as any, offeredMethods as any, checkout as any);
   const agua = { product_id: 'p1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
   const sandwich = { product_id: 'p2', name: 'Sándwich', price: '8500.00', is_available: true };
 
@@ -26,6 +27,8 @@ describe('CreateOrderUseCase', () => {
     tx.nextOrderNumber.mockResolvedValue(123);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });
     tx.insertItems.mockResolvedValue(undefined);
+    offeredMethods.execute.mockResolvedValue(['cash']);
+    checkout.execute.mockResolvedValue(null);
   });
 
   const dto = (extra: object = {}) => ({
@@ -168,6 +171,41 @@ describe('CreateOrderUseCase', () => {
 
     expect(tx.isActiveScreen).not.toHaveBeenCalled();
     expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({ source_screen_id: null, customer_name: null, note: null }));
+  });
+
+  it('debe crear el checkout de Mercado Pago y devolver su checkout_url', async () => {
+    offeredMethods.execute.mockResolvedValue(['mercadopago']);
+    checkout.execute.mockResolvedValue('https://www.mercadopago.com.ar/checkout/v1/redirect?pref=1');
+
+    const result = await useCase.execute('t1', 'palermo', dto({ payment_method: 'mercadopago' }), 'local1');
+
+    expect(checkout.execute).toHaveBeenCalledWith('t1', 'local1', store, expect.objectContaining({
+      order_id: 'o1', order_number: 123, total: '11500.00',
+    }));
+    expect(result).toMatchObject({
+      checkout_url: 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref=1',
+      payment: { method: 'mercadopago', status: 'pendiente' },
+    });
+  });
+
+  it('debe responder checkout_url null si Mercado Pago no pudo iniciar el cobro', async () => {
+    offeredMethods.execute.mockResolvedValue(['mercadopago']);
+    checkout.execute.mockResolvedValue(null);
+
+    const result = await useCase.execute('t1', 'palermo', dto({ payment_method: 'mercadopago' }), 'local1');
+
+    expect(result.checkout_url).toBeNull();
+    expect(result.payment).toEqual({ method: 'mercadopago', status: 'pendiente' });
+  });
+
+  it('no debe crear checkout con efectivo ni sin slug del comercio', async () => {
+    const cash = await useCase.execute('t1', 'palermo', dto({ payment_method: 'cash' }), 'local1');
+    offeredMethods.execute.mockResolvedValue(['mercadopago']);
+    const sinSlug = await useCase.execute('t1', 'palermo', dto({ payment_method: 'mercadopago' }));
+
+    expect(cash.checkout_url).toBeNull();
+    expect(sinSlug.checkout_url).toBeNull();
+    expect(checkout.execute).not.toHaveBeenCalled();
   });
 
   it('debe registrar el pedido y devolver whatsapp_parts [] si el local no tiene numero', async () => {

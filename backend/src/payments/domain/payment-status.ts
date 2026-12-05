@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import type { OrderStatus } from "src/orders/domain/order-status";
 
 export const PAYMENT_METHODS = ["cash", "mercadopago"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -15,6 +16,13 @@ const TRANSITIONS: Record<PaymentStatus, PaymentStatus[]> = {
 
 // NULL = orden anterior a la funcionalidad: no tiene ninguna transicion.
 export const allowedPaymentTransitions = (from: PaymentStatus | null): PaymentStatus[] => (from === null ? [] : TRANSITIONS[from]);
+
+// D6: un pago aprobado sobre una orden cancelada no se confirma, queda a reembolsar.
+// TRANSITIONS no cambia: la regla condicionada al estado de la orden vive aca (P10/E3-6).
+export const mercadopagoPaymentTransition = (orderStatus: OrderStatus, approved: boolean): PaymentStatus | null => {
+    if (!approved) return null;
+    return orderStatus === "cancelada" ? "a_reembolsar" : "confirmado";
+};
 
 export const invalidPaymentTransition = (from: PaymentStatus | null, to: PaymentStatus) =>
     new ConflictException({

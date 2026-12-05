@@ -122,7 +122,18 @@ export class PostgreOrderRepository implements IOrderRepository {
 
     async findById(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderDetail | null> {
         const executor = tx ?? this.dataSource;
-        const rows = await executor.query(`${SUMMARY_SELECT} WHERE o.tenant_id = $1 AND o.order_id = $2`, [tenantId, orderId]);
+        // El resumen del cobro MP solo viaja en el detalle, no en el listado (E3-9).
+        const rows = await executor.query(
+            `SELECT detail.*,
+                    (SELECT json_build_object(
+                                'charge_id', mc.charge_id, 'mp_order_id', mc.mp_order_id, 'checkout_url', mc.checkout_url,
+                                'status', mc.status, 'expires_at', mc.expires_at, 'created_at', mc.created_at)
+                     FROM mercadopago_charges mc
+                     WHERE mc.tenant_id = $1 AND mc.order_id = $2
+                     ORDER BY mc.created_at DESC LIMIT 1) AS mercadopago_charge
+             FROM (${SUMMARY_SELECT} WHERE o.tenant_id = $1 AND o.order_id = $2) detail`,
+            [tenantId, orderId],
+        );
         if (!rows[0]) return null;
         const items = await executor.query(
             `SELECT line_number, product_id, product_name, unit_price, quantity, line_total

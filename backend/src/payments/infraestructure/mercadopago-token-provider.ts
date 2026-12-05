@@ -26,6 +26,19 @@ export class MercadoPagoTokenProvider {
         return decryptToken(connection.access_token_enc, config.tokensKey);
     }
 
+    // Secreto del webhook descifrado; null si el comercio no lo cargo (E3-1).
+    async getWebhookSecret(tenantId: string): Promise<string | null> {
+        const connection = await this.repository.findConnection(tenantId);
+        if (!connection?.webhook_secret_enc) return null;
+        return decryptToken(connection.webhook_secret_enc, getMercadoPagoConfig().tokensKey);
+    }
+
+    // user_id de la cuenta conectada; el payload de MP lo puede traer como string o number.
+    async getMpUserId(tenantId: string): Promise<string | null> {
+        const connection = await this.repository.findConnection(tenantId);
+        return connection?.mp_user_id ?? null;
+    }
+
     // Al detectar un 401 de Mercado Pago al usar el token (entrega 3) se persiste el estado desconectado (P8).
     async markDisconnected(tenantId: string): Promise<void> {
         await this.unitOfWork.run((tx) => this.repository.markDisconnected(tx, tenantId));

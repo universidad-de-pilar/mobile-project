@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { CreateMercadoPagoCheckoutUseCase } from "src/payments/application/create-mercadopago-checkout.use-case";
 import { GetOfferedPaymentMethodsUseCase } from "src/payments/application/get-offered-payment-methods.use-case";
 import { paymentMethodNotOffered, paymentMethodRequired } from "src/payments/domain/payment.errors";
 import type { PaymentMethod } from "src/payments/domain/payment-status";
@@ -22,9 +23,10 @@ export class CreateOrderUseCase {
         @Inject(ORDER_REPOSITORY)
         private readonly orderRepository: IOrderRepository,
         private readonly getOfferedPaymentMethods: GetOfferedPaymentMethodsUseCase,
+        private readonly createMercadopagoCheckout: CreateMercadoPagoCheckoutUseCase,
     ){}
 
-    async execute(tenantId: string, storeSlug: string, input: CreateOrderInput){
+    async execute(tenantId: string, storeSlug: string, input: CreateOrderInput, tenantSlug?: string){
 
         const store = await this.orderRepository.findStoreBySlug(tenantId, storeSlug);
         if (!store){
@@ -44,8 +46,14 @@ export class CreateOrderUseCase {
 
         const order = await placeOrder(this.orderRepository, tenantId, store, { ...input, payment_method: paymentMethod }, null);
 
+        // La orden ya quedo registrada: si MP falla, se cobra en el local y checkout_url es null (D5).
+        const checkoutUrl = paymentMethod === "mercadopago" && tenantSlug
+            ? await this.createMercadopagoCheckout.execute(tenantId, tenantSlug, store, order)
+            : null;
+
         return {
             ...order,
+            checkout_url: checkoutUrl,
             whatsapp_parts: buildWhatsappParts(
                 store,
                 {
