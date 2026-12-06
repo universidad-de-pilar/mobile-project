@@ -1,12 +1,12 @@
 # Pendiente: catálogo avanzado
 
-Estado: planificación con decisiones transversales aprobadas. F1 implementada, revisada y commiteada (`9b2919d`); F2 implementada y revisada, commiteada en backend `0e5abe2` y mobile `ce04c5a`, pendiente de validación del usuario. Sin RF, estimación en horas ni release asignado. Este documento fija objetivo, alcance, fases y decisiones abiertas; cada fase pasa después por análisis, diseño y aprobación antes de tocar código.
+Estado: planificación con decisiones transversales aprobadas. F1 implementada, revisada y commiteada (`9b2919d`); F2 implementada y revisada, commiteada en backend `0e5abe2` y mobile `ce04c5a`; F3 implementada y revisada en las tres entregas (script `016` y backend; backoffice mobile; autopedido mobile), sin commitear, pendiente de validación del usuario. Sin RF, estimación en horas ni release asignado. Este documento fija objetivo, alcance, fases y decisiones abiertas; cada fase pasa después por análisis, diseño y aprobación antes de tocar código.
 
 ## Objetivo
 
 Que el catálogo modele lo que un comercio gastronómico necesita para vender: precios configurables y condicionales, variantes, modificadores, combos, disponibilidad por día y horario, etiquetas y menús compartidos entre locales.
 
-## Situación actual (verificada antes de F1 y F2)
+## Situación actual (verificada antes de F1, F2 y F3)
 
 - `products` (`backend/src/products/domain/product.entity.ts`): un solo `price`, un solo `category_id`, `is_available`, `sku` y `gluten_free`. Cuelga del local (`store_id`).
 - `categories` (`backend/src/categories/domain/category.entity.ts`): plana, sin jerarquía ni horarios. Cuelga del local (`store_id`).
@@ -15,7 +15,7 @@ Que el catálogo modele lo que un comercio gastronómico necesita para vender: p
 - Consumidores del precio y de la línea del pedido: `orders/application/place-order.ts` (recalcula precios en el servidor, RNF-001), el mensaje de WhatsApp (`orders/domain/whatsapp-message.ts`), el checkout de Mercado Pago (`payments/application/create-mercadopago-checkout.use-case.ts`), el carrito y la tarjeta del autopedido y el editor de productos del backoffice (`mobile/`).
 - `stores` no tiene zona horaria.
 
-Retrato previo a las fases: F1 eliminó `gluten_free` y agregó `tags`/`product_tags`; F2 agregó `stores.timezone`, `product_availability_slots` y `category_availability_slots`. El resto de los puntos sigue siendo el punto de partida del plan.
+Retrato previo a las fases: F1 eliminó `gluten_free` y agregó `tags`/`product_tags`; F2 agregó `stores.timezone`, `product_availability_slots` y `category_availability_slots`; F3 agregó `product_prices` y `product_price_slots` para los precios condicionados y dejó `products.price` como precio base. El resto de los puntos sigue siendo el punto de partida del plan.
 
 ## Alcance
 
@@ -25,7 +25,7 @@ Incluido (confirmado por el usuario):
 | --- | --- |
 | Etiquetas y alérgenos | Reemplazan y generalizan `gluten_free` (vegano, vegetariano, picante, sin TACC, nuevo, etc.). |
 | Disponibilidad | Por producto y por categoría, según días de la semana y franjas horarias. |
-| Precios | El precio sale de `products` a una tabla propia: un producto tiene varios precios. Cada precio puede tener, de forma simplificada, fechas (desde y hasta) y horario (días de la semana y franja horaria). Cubre el precio base, el promocional (con fechas) y el de horario (happy hour). |
+| Precios | El precio **base** sigue en `products.price` (F3-D-1); los precios **condicionados** por fechas (desde y hasta) y horario (días y franja) viven en `product_prices`, con sus franjas en `product_price_slots`. Cubre el promocional (con fechas) y el de horario (happy hour). |
 | Menús | Se crean a nivel tenant y se asocian a uno o más locales del tenant. |
 | Variantes o tamaños | Chica, mediana, grande; cambian el precio base. |
 | Modificadores | Grupos con mínimo, máximo, obligatorio, selección única o múltiple, recargo, opción por defecto, cantidad por opción y opción para quitar ingredientes. Reutilizables entre productos. |
@@ -52,7 +52,7 @@ El tamaño es relativo (S, M, L, XL) y preliminar; la estimación en horas sale 
 | --- | --- | --- | --- | --- |
 | F1 | Etiquetas y alérgenos | S | | No |
 | F2 | Disponibilidad por días y horarios (producto y categoría) | S-M | | Sí: validar disponibilidad al crear el pedido |
-| F3 | Precios en tabla aparte, con fechas y horario | M | F2 (misma forma de días y franja) | Sí: precio vigente al crear el pedido |
+| F3 | Precios condicionados con fechas y horario (el base sigue en `products.price`) | M | F2 (misma forma de días y franja) | Sí: precio vigente al crear el pedido |
 | F4 | Menús por tenant asociados a locales | L | Decisión D2 | Indirecto: catálogo público |
 | F5 | Variantes y modificadores (grupos de opciones) | L-XL | F3 | Sí: líneas con opciones |
 | F6 | Combos y sus hijos | XL | F5 | Sí: líneas jerárquicas |
@@ -60,7 +60,7 @@ El tamaño es relativo (S, M, L, XL) y preliminar; la estimación en horas sale 
 Notas del orden:
 
 - F2 va antes que F3 para que el horario del precio use la misma forma de días y franja que la disponibilidad.
-- F3 migra el `price` actual de cada producto a un precio sin fechas ni horario, para que el catálogo y los pedidos sigan funcionando igual.
+- F3 agrega los precios condicionados en `product_prices` y deja el `price` actual como base, para que el catálogo y los pedidos sigan funcionando igual.
 - F4 no es grande por pantallas sino porque obliga a mover el catálogo del local al tenant (D2). Con D2 aprobada, F1 a F3 se diseñan ya sobre productos y categorías del tenant, aunque la migración de datos se implemente en F4.
 - F5 y F6 comparten el cambio de `order_items`; F6 reutiliza el modelo de F5.
 
@@ -82,7 +82,7 @@ flowchart LR
 | D1 | ¿Combos e hijos de combo son productos o entidades aparte? | APROBADA | Productos. El combo es un producto de tipo combo y sus hijos son productos existentes referenciados. Así comparten precios, disponibilidad, etiquetas, imagen, menús y carrito sin duplicar reglas. Un hijo que no se vende suelto simplemente no se incluye en el menú. Alternativa: entidad `combo` propia; más simple de leer al principio pero duplica precio, disponibilidad y etiquetas. |
 | D2 | ¿Dónde vive el catálogo: local o tenant? | APROBADA | Productos y categorías pasan del local al tenant; el menú elige qué productos se ofrecen y se asocia a locales. Implica migrar datos de varios locales y cambiar el contrato del API. Queda abierto en D10 qué se conserva por local. |
 | D10 | ¿Qué se conserva por local con el catálogo en el tenant? | PENDIENTE | Se resuelve en el análisis. Candidatos: "agotado hoy" por local y cómo migrar productos y categorías repetidos entre locales del mismo tenant. |
-| D3 | Precios en tabla aparte, sin tipos de precio | APROBADA | Un producto tiene varios precios; cada uno con fechas y horario opcionales, simplificado. Se descartaron por ahora los tipos de precio y los varios precios visibles en la tarjeta. |
+| D3 | Precios en tabla aparte (solo los condicionados; el base sigue en `products.price`), sin tipos de precio | APROBADA | Un producto tiene un precio base y varios condicionados; cada condicionado con fechas y horario opcionales, simplificado. Se descartaron por ahora los tipos de precio y los varios precios visibles en la tarjeta. |
 | D4 | ¿Qué precio se cobra cuando varios aplican al mismo momento? | APROBADA | Cada producto tiene un único precio base (sin fechas ni horario, obligatorio). Los precios con fechas u horario no pueden superponerse entre sí (se valida al guardar). En cada momento se cobra el condicionado que aplica; si ninguno aplica, el base. La tarjeta muestra ese mismo precio. Alternativa: un campo de prioridad; más flexible, pero menos predecible para el comercio. |
 | D5 | Etiquetas: lista cerrada o definidas por cada tenant | APROBADA | Híbrida: lista cerrada de plataforma guardada en tabla, con códigos estables, metadatos enviados en el catálogo público y sin CRUD por tenant por ahora. Detalle y valores por defecto en `docs/pendientes/catalogo-avanzado-f1-analisis.md`. |
 | D6 | Zona horaria para disponibilidad y precio por horario | APROBADA (implementada en F2) | Zona horaria IANA por local (columna nueva en `stores`, agregada por el script `015`), con `America/Argentina/Buenos_Aires` por defecto. Se descartó una zona única por tenant porque falla con locales en distintas zonas. |
@@ -110,4 +110,4 @@ flowchart LR
 
 ## Próximo paso
 
-Diseño de F3 (precios en tabla aparte, con fechas y horario). F1 está implementada, revisada y commiteada (`9b2919d`); F2 está implementada y revisada, commiteada en backend `0e5abe2` y mobile `ce04c5a` (análisis y diseño en `docs/pendientes/catalogo-avanzado-f2-analisis.md` y `docs/pendientes/catalogo-avanzado-f2-diseno.md`), pendiente de validación del usuario. Las decisiones transversales (D1, D2, D3, D4, D6, D8) están aprobadas; D5 se aprobó en F1 y D6 se implementó en F2. Queda abierta D10 (qué se conserva por local, se resuelve con datos reales en el análisis de F4).
+Análisis de F4 (menús por tenant asociados a locales). F1 está implementada, revisada y commiteada (`9b2919d`); F2 está implementada y revisada, commiteada en backend `0e5abe2` y mobile `ce04c5a`; F3 está implementada y revisada en las tres entregas (script `016` y backend; backoffice mobile; autopedido mobile), sin commitear, pendiente de validación del usuario. Las decisiones transversales (D1, D2, D3, D4, D6, D8) están aprobadas; D5 se aprobó en F1 y D6 se implementó en F2. El análisis de F4 debe resolver D10 (qué se conserva por local) con datos reales.

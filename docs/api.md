@@ -85,6 +85,8 @@ Códigos de error de etiquetas del catálogo avanzado F1 (sin RF): `TAG_NOT_FOUN
 
 Códigos de error de disponibilidad por días y horarios del catálogo avanzado F2 (sin RF): los errores de **forma** del DTO (campo faltante, `days` fuera de 1 a 127, hora de inicio o fin con formato inválido —el fin admite además `24:00`— o más de 50 franjas) responden **400 de validación**, sin `code` propio. `INVALID_SLOT` (**422**) se usa solo cuando la forma es válida y `end` es igual o anterior a `start`, incluida una franja nocturna cargada como un solo tramo; `SLOT_OVERLAP` (**422**, `details: { "slots": [i, j] }`) cuando dos franjas comparten día y se cruzan. Ambos se reutilizan de la agenda de pantallas en `POST`/`PATCH /products` y `PATCH /categories/:id` (sección 1.7); `INVALID_TIME_ZONE` (400, ya usado por métricas) se reutiliza en `PATCH /stores/:id`.
 
+Códigos de error de precios condicionados del catálogo avanzado F3 (sin RF): los errores de **forma** del DTO (monto que no cumple la regex de dinero, fecha que no es `YYYY-MM-DD` o no es calendario real —`2026-02-30`—, franja malformada, más de 20 precios o más de 10 franjas por precio, `prices: null` en `PATCH`) y el monto menor o igual a 0 responden **400**, sin `code` propio (el monto ≤ 0 sale de `assertPositivePrice`, igual que `price`). `INVALID_PRICE` (**422**, `details: { "price_index": i }`) cuando un condicionado no tiene fechas ni franjas o su `from` es posterior a `to`. `PRICE_OVERLAP` (**422**, `details: { "prices": [i, j] }`) cuando dos condicionados se solapan por fechas y por horario. Los `INVALID_SLOT` y `SLOT_OVERLAP` de las franjas de un precio conservan su forma (`details.slots`) y suman `details.price_index` (F3-N4). Se usan en `POST`/`PATCH /products` (sección 1.8).
+
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
 ### 1.5 Paginación, fechas y dinero
@@ -121,6 +123,29 @@ Un producto y una categoría pueden tener cero o más franjas semanales; el camp
 - Máximo 50 franjas por producto o categoría; la franja 51 responde 400 de validación (no hay `code` propio).
 - La disponibilidad efectiva es `is_available` AND (la categoría no tiene franjas o ahora cae en una) AND (el producto no tiene franjas o ahora cae en una), evaluada en la zona horaria del local. Se guarda aunque la ventana del producto no intersecte la de su categoría: el producto simplemente no se puede pedir en ningún tramo.
 - Las franjas se devuelven ordenadas por `days`, `start` y `end`.
+
+### 1.8 Precios condicionados (`prices`)
+
+Un producto tiene un precio base obligatorio en `price` (sección 1.5) y cero o más precios condicionados en `prices`; cada condicionado tiene la forma:
+
+```json
+{ "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31",
+  "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] }
+```
+
+| Campo | Regla |
+| --- | --- |
+| `amount` | dinero (ver 1.5), mayor que 0; viaja como string de 2 decimales |
+| `from` | fecha calendario `YYYY-MM-DD` o `null`; primer día incluido. `null` = abierto desde siempre |
+| `to` | fecha calendario `YYYY-MM-DD` o `null`; último día incluido. `null` = abierto hasta siempre |
+| `slots` | arreglo de franjas (misma forma y semántica que 1.7) o `[]`; `[]` = todo el día en las fechas del precio |
+
+- Las fechas son inclusivas `[from, to]` y se evalúan en la zona horaria del local (`store.timezone`), nunca en la del servidor ni en la del dispositivo. Un precio **vencido** (`to` anterior a la fecha local) se conserva y nunca aplica.
+- **Regla del conjunto**: cada condicionado necesita fechas o franjas; dos condicionados no pueden solaparse. Dos precios se solapan si sus fechas se intersecan y sus ventanas horarias se cruzan; `slots: []` se cruza con cualquier franja de un precio cuyas fechas se intersequen. Como consecuencia, en cada momento aplica **a lo sumo un** condicionado y, si ninguno aplica, se cobra el base `price`.
+- **Reemplazo de conjunto**: en `POST /products`, `prices` ausente o `null` equivale a `[]`; en `PATCH`, ausente = sin cambios, `[]` = quitar todos y `null` = 400. Dentro de un precio, `from`/`to` ausentes o `null` = abierto y `slots` ausente o `null` = `[]`.
+- **Topes**: máximo 20 precios por producto y 10 franjas por precio; el valor que excede responde 400 de validación.
+- La respuesta normaliza cada precio con las cuatro claves siempre presentes (`from`/`to` a `null` y `slots` a `[]`) y los devuelve en orden canónico: `from` ascendente con `null` primero, `to` ascendente con `null` último, `amount` ascendente y, por último, las franjas. El orden es determinista para que el `ETag` del catálogo público sea estable.
+- El precio base **no** se mueve a una tabla aparte: no se duplica en `prices`, que solo guarda los condicionados (tablas `product_prices` y `product_price_slots`, `docs/modelo-datos.md` 6.16 y 6.17).
 
 ## 2. Autenticación existente (no se renombra)
 
@@ -588,13 +613,14 @@ Esquema `Product`:
   "description": "Sin gas", "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
   "is_available": true, "sort_order": 0, "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
   "slots": [ { "days": 31, "start": "12:00", "end": "15:00" }, { "days": 31, "start": "20:00", "end": "23:00" } ],
+  "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31", "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ],
   "created_at": "…", "updated_at": "…" }
 ```
 
-`image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo. `slots` son las franjas de disponibilidad del producto (forma y semántica en 1.7), ordenadas por `days`, `start`, `end`; `[]` significa sin restricción horaria.
+`image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo. `slots` son las franjas de disponibilidad del producto (forma y semántica en 1.7), ordenadas por `days`, `start`, `end`; `[]` significa sin restricción horaria. `price` sigue siendo el precio base; `prices` son los condicionados (forma y semántica en 1.8), ordenados con el criterio canónico y normalizados con las cuatro claves; `[]` significa solo el base.
 
 ### `GET /products?store_id=<uuid>&category_id=<uuid>&is_available=<true|false>`
-- Permiso: `products:read`. RF-011, RF-013. `store_id` obligatorio; los otros dos filtros son opcionales. Respuesta 200: arreglo de `Product` ordenado por `sort_order`, `name`, con `slots`. Errores: 404 `STORE_NOT_FOUND`.
+- Permiso: `products:read`. RF-011, RF-013. `store_id` obligatorio; los otros dos filtros son opcionales. Respuesta 200: arreglo de `Product` ordenado por `sort_order`, `name`, con `slots` y `prices`. Errores: 404 `STORE_NOT_FOUND`.
 
 ### `GET /products/:productId`
 - Permiso: `products:read`. RF-011. Respuesta 200: `Product`. Errores: 404.
@@ -607,7 +633,8 @@ Esquema `Product`:
 { "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml", "description": "Sin gas",
   "price": "1500.00", "is_available": true, "sort_order": 0, "sku": "AGUA-500",
   "tags": ["sin_tacc", "nuevo"],
-  "slots": [ { "days": 127, "start": "08:00", "end": "22:00" } ] }
+  "slots": [ { "days": 127, "start": "08:00", "end": "22:00" } ],
+  "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31", "slots": [] } ] }
 ```
 
 | Campo | Regla |
@@ -616,17 +643,18 @@ Esquema `Product`:
 | `category_id` | categoría de **ese mismo local**, obligatorio |
 | `name` | texto 1 a 80, obligatorio |
 | `description` | texto hasta 500, opcional |
-| `price` | dinero (ver 1.5), mayor que 0, hasta `9999999.99`, obligatorio |
+| `price` | dinero (ver 1.5), mayor que 0, hasta `9999999.99`, obligatorio; es el precio base |
 | `is_available` | booleano, opcional, por defecto `true` |
 | `sort_order` | entero, opcional, por defecto 0 |
 | `tags` | arreglo de códigos de etiqueta, opcional (ausente = producto sin etiquetas); máximo 5, sin repetidos y solo códigos activos |
 | `slots` | arreglo de franjas, opcional (ausente o `null` = producto sin franjas; máximo 50) |
+| `prices` | arreglo de precios condicionados, opcional (ausente o `null` = solo el base; máximo 20, con hasta 10 franjas cada uno; ver 1.8) |
 
-- Respuesta **201**: `Product` con `image_url: null` y las franjas enviadas. La imagen se sube aparte (`PUT /products/:id/image`).
-- Errores: 400 precio menor o igual a 0 o con más de 2 decimales; 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.7); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
+- Respuesta **201**: `Product` con `image_url: null`, las franjas y los precios enviados. La imagen se sube aparte (`PUT /products/:id/image`).
+- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
 
 ### `PATCH /products/:productId`
-- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `tags`, `slots` (mismas reglas, al menos uno). Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas y la validación de franjas incluidos); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_SLOT` o `SLOT_OVERLAP`.
+- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `tags`, `slots`, `prices` (mismas reglas, al menos uno). Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas ni etiquetas. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP`.
 
 ### `DELETE /products/:productId`
 - Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen. Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
@@ -1073,7 +1101,7 @@ Query:
 | `items`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders` (1 a 50 líneas sin repetir producto, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres) |
 
 - Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
-- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto exista en el local y esté disponible, calcula `line_total` y `total` con los precios vigentes (RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto exista en el local y esté disponible, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
 - La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
 - No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
@@ -1208,7 +1236,9 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
         { "product_id": "7c2b…", "name": "Agua 500 ml", "description": "Sin gas",
           "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
           "tags": ["sin_tacc", "vegano"],
-          "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] }
+          "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ],
+          "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31",
+                        "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ] }
       ] }
   ],
   "tags": {
@@ -1227,8 +1257,10 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 `categories[].slots` y `products[].slots` son las franjas de disponibilidad (forma y semántica en 1.7), ordenadas; `[]` significa siempre disponible. El servidor **no filtra ni evalúa el horario** en el catálogo: sigue enviando solo productos con `is_available = true` y el payload **no depende del tiempo**. La categoría con productos disponibles pero fuera de horario **sí aparece** (con sus `slots` y los de sus productos) para que el cliente la muestre atenuada pero navegable; sus productos se muestran deshabilitados con la ventana efectiva. La ventana que se muestra al cliente es la intersección producto ∩ categoría; si la intersección es vacía, el texto es "No disponible por ahora".
 
+`products[].prices` son los precios condicionados (forma y semántica en 1.8), normalizados y en orden canónico; `[]` significa solo el base `price`. El servidor **tampoco filtra** precios vencidos ni futuros: el cliente evalúa el vigente con la zona del local y su reloj, y un vencido nunca aplica. El payload no incluye campos de tiempo del servidor.
+
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el catálogo, las franjas, las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el catálogo, las franjas, los precios condicionados, las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, los precios viajan siempre en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `GET /public/payment-methods`
@@ -1264,7 +1296,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 | `location.latitude` / `location.longitude` | número; latitud de -90 a 90, longitud de -180 a 180 |
 | `location.accuracy` | número en metros, mayor o igual a 0 |
 
-- **Los precios no se envían ni se confían (integridad del pedido, RNF-001).** Cualquier `price`, `unit_price` o `total` que llegue en el body se descarta. El servidor, en una sola transacción: verifica que cada producto exista en el local y esté disponible; lee el precio vigente; calcula `line_total` y `total`; incrementa `tenants.last_order_number` para obtener `order_number`; guarda `orders` y `order_items` con estado `generada`; y arma el mensaje de WhatsApp.
+- **Los precios no se envían ni se confían (integridad del pedido, RNF-001).** Cualquier `price`, `unit_price` o `total` que llegue en el body se descarta. El servidor, en una sola transacción: verifica que cada producto exista en el local y esté disponible; lee el precio **vigente** de cada producto (el condicionado que aplica en la fecha y hora local del local o, si ninguno, el base) y lo guarda como `unit_price`; calcula `line_total` y `total`; incrementa `tenants.last_order_number` para obtener `order_number`; guarda `orders` y `order_items` con estado `generada`; y arma el mensaje de WhatsApp. Un cambio de precio entre la confirmación del cliente y el alta no bloquea el pedido: se cobra el vigente al registrarlo.
 - Se registra el pedido **aunque el local no tenga `whatsapp_number`** (RF-029, RF-030).
 - **Verificación de ubicación (RF-037, R2).** Si el local tiene ubicación guardada (RF-036), antes de guardar el servidor valida `location`: la precisión debe ser de `LOCATION_MAX_ACCURACY_M` (100 m) o mejor y la distancia (Haversine) entre `location` y la ubicación del local debe ser de `ORDER_MAX_DISTANCE_M` (100 m) o menos; a exactamente 100 m se acepta. Son constantes del servidor (valor propuesto), sin configuración por local. Si el local no tiene ubicación guardada, la verificación no se aplica y `location` se ignora. Las coordenadas se usan solo para la verificación: no se guardan en la orden ni se registran en logs. Limitación conocida: el GPS del cliente puede falsearse; el control disuade pedidos remotos, no garantiza presencia.
 - Respuesta **201**:
