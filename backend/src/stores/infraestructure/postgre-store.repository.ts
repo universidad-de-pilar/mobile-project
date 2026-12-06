@@ -3,8 +3,8 @@ import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
 import { IStoreRepository, StorePatch, StoreRow } from "../domain/store.repository";
 
-const COLUMNS = 'store_id, name, slug, address, phone, whatsapp_number, is_active, created_at';
-const UPDATABLE = ['name', 'address', 'phone', 'whatsapp_number'] as const;
+const COLUMNS = 'store_id, name, slug, address, phone, whatsapp_number, timezone, is_active, created_at';
+const UPDATABLE = ['name', 'address', 'phone', 'whatsapp_number', 'timezone'] as const;
 
 @Injectable()
 export class PostgreStoreRepository implements IStoreRepository {

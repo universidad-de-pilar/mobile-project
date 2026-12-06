@@ -9,14 +9,20 @@ export interface OrderStore {
     name: string;
     slug: string;
     whatsapp_number: string | null;
+    // Zona IANA del local para evaluar las franjas del pedido.
+    timezone: string;
 }
 
 export interface OrderProduct {
     product_id: string;
+    category_id: string;
     name: string;
     price: string;
     is_available: boolean;
 }
+
+export interface OrderProductSlot { product_id: string; days: number; start: string; end: string }
+export interface OrderCategorySlot { category_id: string; days: number; start: string; end: string }
 
 export interface NewOrder {
     store_id: string;
@@ -44,6 +50,9 @@ export interface NewOrderItem {
 // Operations that must share the one transaction of the order.
 export interface IOrderTransaction {
     findProducts(tenantId: string, storeId: string, productIds: string[]): Promise<OrderProduct[]>;
+    // Franjas por lote (sin N+1) para validar la disponibilidad efectiva dentro de la transaccion.
+    findProductSlots(tenantId: string, productIds: string[]): Promise<OrderProductSlot[]>;
+    findCategorySlots(tenantId: string, categoryIds: string[]): Promise<OrderCategorySlot[]>;
     isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean>;
     nextOrderNumber(tenantId: string): Promise<number>;
     insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }>;

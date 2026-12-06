@@ -1,5 +1,7 @@
-import { Transform } from "class-transformer";
-import { IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf, ValidateNested } from "class-validator";
+import { AvailabilitySlotDto } from "src/shared/api/availability-slot.dto";
+import { MAX_SLOTS_PER_OWNER } from "src/shared/domain/schedule";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -35,4 +37,11 @@ export class UpdateCategoryDto {
     @IsDefinedIfSent()
     @IsInt()
     sort_order?: number;
+
+    @IsDefinedIfSent()
+    @IsArray()
+    @ArrayMaxSize(MAX_SLOTS_PER_OWNER)
+    @ValidateNested({ each: true })
+    @Type(() => AvailabilitySlotDto)
+    slots?: AvailabilitySlotDto[];
 }

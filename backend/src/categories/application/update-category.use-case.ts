@@ -1,4 +1,5 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { validateSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import { CATEGORY_REPOSITORY, type ICategoryRepository } from "../domain/category.repository";
 import { CategoryNameTakenError } from "../domain/category.errors";
 
@@ -10,13 +11,19 @@ export class UpdateCategoryUseCase {
         private readonly categoryRepository: ICategoryRepository,
     ){}
 
-    async execute(tenantId: string, categoryId: string, data: { name?: string; sort_order?: number }){
+    async execute(tenantId: string, categoryId: string, data: { name?: string; sort_order?: number; slots?: AvailabilitySlot[] }){
+
+        // Franjas: undefined = sin cambios; [] = quitar todas.
+        if (data.slots !== undefined){
+            validateSlots(data.slots);
+        }
 
         let category;
         try {
             category = await this.categoryRepository.update(tenantId, categoryId, {
                 name: data.name?.trim(),
                 sort_order: data.sort_order,
+                slots: data.slots,
             });
         } catch (error) {
             if (error instanceof CategoryNameTakenError){

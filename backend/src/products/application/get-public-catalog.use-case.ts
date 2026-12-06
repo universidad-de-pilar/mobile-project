@@ -1,13 +1,14 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { CATALOG_THEME_REPOSITORY, type ICatalogThemeRepository } from "src/catalog-theme/domain/catalog-theme.repository";
 import { toPublicTheme } from "src/catalog-theme/domain/theme";
+import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import type { Tenant } from "src/tenants/domain/tenant.entity";
 import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
 import { PRODUCT_REPOSITORY, type CatalogLine, type IProductRepository } from "../domain/product.repository";
 import type { Tag, TagColor } from "../domain/product-tag";
 
 export interface PublicProduct {
-    product_id: string; name: string; description: string | null; price: string; image_url: string | null; tags: string[];
+    product_id: string; name: string; description: string | null; price: string; image_url: string | null; tags: string[]; slots: AvailabilitySlot[];
 }
 
 export interface PublicTagMeta {
@@ -34,22 +35,26 @@ export class GetPublicCatalogUseCase {
             throw new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });
         }
 
-        // Las etiquetas se piden aparte para no tocar la consulta caliente del catalogo ni su indice.
+        // Las etiquetas y franjas se piden aparte para no tocar la consulta caliente del catalogo ni su indice.
         const [lines, theme, tags] = await Promise.all([
             this.productRepository.findCatalog(tenantId, store.store_id),
             this.themeRepository.find(tenantId),
             this.productRepository.listTags(),
         ]);
 
-        const tagsByProduct = await this.tagsByProduct(tenantId, lines, tags);
+        const [tagsByProduct, productSlots, categorySlots] = await Promise.all([
+            this.tagsByProduct(tenantId, lines, tags),
+            this.slotsByProduct(tenantId, lines),
+            this.slotsByCategory(tenantId, lines),
+        ]);
 
         // Lines arrive ordered by category then product, so a Map keeps both orders.
-        const categories = new Map<string, { category_id: string; name: string; products: PublicProduct[] }>();
+        const categories = new Map<string, { category_id: string; name: string; slots: AvailabilitySlot[]; products: PublicProduct[] }>();
         const usedCodes = new Set<string>();
         for (const line of lines){
             let category = categories.get(line.category_id);
             if (!category){
-                category = { category_id: line.category_id, name: line.category_name, products: [] };
+                category = { category_id: line.category_id, name: line.category_name, slots: categorySlots.get(line.category_id) ?? [], products: [] };
                 categories.set(line.category_id, category);
             }
             const productTags = tagsByProduct.get(line.product_id) ?? [];
@@ -63,6 +68,7 @@ export class GetPublicCatalogUseCase {
                 price: line.price,
                 image_url: line.image_path ? `/media/${line.image_path}` : null,
                 tags: productTags,
+                slots: productSlots.get(line.product_id) ?? [],
             });
         }
 
@@ -101,6 +107,40 @@ export class GetPublicCatalogUseCase {
             codes.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
         }
         return byProduct;
+    }
+
+    private async slotsByProduct(tenantId: string, lines: CatalogLine[]): Promise<Map<string, AvailabilitySlot[]>> {
+        const byProduct = new Map<string, AvailabilitySlot[]>();
+        const productIds = [...new Set(lines.map((line) => line.product_id))];
+        if (productIds.length === 0){
+            return byProduct;
+        }
+        for (const row of await this.productRepository.findSlotsByProductIds(tenantId, productIds)){
+            const slots = byProduct.get(row.product_id) ?? [];
+            slots.push({ days: row.days, start: row.start, end: row.end });
+            byProduct.set(row.product_id, slots);
+        }
+        for (const slots of byProduct.values()){
+            slots.sort(compareSlots);
+        }
+        return byProduct;
+    }
+
+    private async slotsByCategory(tenantId: string, lines: CatalogLine[]): Promise<Map<string, AvailabilitySlot[]>> {
+        const byCategory = new Map<string, AvailabilitySlot[]>();
+        const categoryIds = [...new Set(lines.map((line) => line.category_id))];
+        if (categoryIds.length === 0){
+            return byCategory;
+        }
+        for (const row of await this.productRepository.findSlotsByCategoryIds(tenantId, categoryIds)){
+            const slots = byCategory.get(row.category_id) ?? [];
+            slots.push({ days: row.days, start: row.start, end: row.end });
+            byCategory.set(row.category_id, slots);
+        }
+        for (const slots of byCategory.values()){
+            slots.sort(compareSlots);
+        }
+        return byCategory;
     }
 
     private toTagMeta(tags: Tag[], usedCodes: Set<string>): Record<string, PublicTagMeta> {

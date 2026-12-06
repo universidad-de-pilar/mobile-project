@@ -29,4 +29,11 @@ export class UpdateStoreDto {
     @NullableIfSent()
     @Matches(/^\+[1-9][0-9]{7,14}$/, { message: 'whatsapp_number must be in international E.164 format, e.g. +5491112345678' })
     whatsapp_number?: string | null;
+
+    // La validez IANA la decide el caso de uso con Intl, no el DTO.
+    @IsDefinedIfSent()
+    @Transform(trim)
+    @IsString()
+    @MaxLength(64)
+    timezone?: string;
 }

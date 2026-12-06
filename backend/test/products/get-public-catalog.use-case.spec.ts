@@ -25,11 +25,14 @@ const publishedTheme = {
 };
 
 describe('GetPublicCatalogUseCase', () => {
-  const productRepository = { findCatalog: jest.fn(), listTags: jest.fn(), findTagsByProductIds: jest.fn() };
+  const productRepository = {
+    findCatalog: jest.fn(), listTags: jest.fn(), findTagsByProductIds: jest.fn(),
+    findSlotsByProductIds: jest.fn(), findSlotsByCategoryIds: jest.fn(),
+  };
   const tenantRepository = { findActiveStoreBySlug: jest.fn() };
   const themeRepository = { find: jest.fn() };
   const tenant = { tenant_id: 't1', name: 'UNPILAR', slug: 'unpilar' };
-  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo' };
+  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' };
   const useCase = new GetPublicCatalogUseCase(productRepository as any, tenantRepository as any, themeRepository as any);
 
   beforeEach(() => {
@@ -38,6 +41,8 @@ describe('GetPublicCatalogUseCase', () => {
     productRepository.findCatalog.mockResolvedValue([]);
     productRepository.listTags.mockResolvedValue(TAGS);
     productRepository.findTagsByProductIds.mockResolvedValue([]);
+    productRepository.findSlotsByProductIds.mockResolvedValue([]);
+    productRepository.findSlotsByCategoryIds.mockResolvedValue([]);
     themeRepository.find.mockResolvedValue(null);
   });
 
@@ -111,11 +116,63 @@ describe('GetPublicCatalogUseCase', () => {
     const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
 
     expect(products[0]).toEqual({
-      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [],
+      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [],
     });
     expect(products[1]).toEqual({
-      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [],
+      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [],
     });
+  });
+
+  it('debe exponer store.timezone y las franjas de categoria y producto ordenadas', async () => {
+    productRepository.findCatalog.mockResolvedValue([
+      line({ product_id: 'p1', name: 'Agua' }),
+      line({ product_id: 'p2', name: 'Soda' }),
+    ]);
+    productRepository.findSlotsByProductIds.mockResolvedValue([
+      { product_id: 'p1', days: 96, start: '20:00', end: '24:00' },
+      { product_id: 'p1', days: 1, start: '12:00', end: '15:00' },
+    ]);
+    productRepository.findSlotsByCategoryIds.mockResolvedValue([
+      { category_id: 'c1', days: 127, start: '08:00', end: '12:00' },
+    ]);
+
+    const result = await useCase.execute(tenant, 'palermo');
+
+    expect(result.store.timezone).toBe('America/Argentina/Buenos_Aires');
+    expect(result.categories[0].slots).toEqual([{ days: 127, start: '08:00', end: '12:00' }]);
+    // Orden determinista: por days, luego start, luego end.
+    expect(result.categories[0].products[0].slots).toEqual([
+      { days: 1, start: '12:00', end: '15:00' },
+      { days: 96, start: '20:00', end: '24:00' },
+    ]);
+    expect(result.categories[0].products[1].slots).toEqual([]);
+    expect(productRepository.findSlotsByProductIds).toHaveBeenCalledWith('t1', ['p1', 'p2']);
+    expect(productRepository.findSlotsByCategoryIds).toHaveBeenCalledWith('t1', ['c1']);
+  });
+
+  it('no debe consultar franjas con el catalogo vacio', async () => {
+    await useCase.execute(tenant, 'palermo');
+
+    expect(productRepository.findSlotsByProductIds).not.toHaveBeenCalled();
+    expect(productRepository.findSlotsByCategoryIds).not.toHaveBeenCalled();
+  });
+
+  it('el cuerpo no depende del reloj: no usa campos de tiempo', async () => {
+    productRepository.findCatalog.mockResolvedValue([line()]);
+
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+      const first = await useCase.execute(tenant, 'palermo');
+      jest.setSystemTime(new Date('2026-12-07T18:30:00Z'));
+      const second = await useCase.execute(tenant, 'palermo');
+
+      expect(second).toEqual(first);
+      expect(JSON.stringify(second)).not.toContain('server_now');
+      expect(JSON.stringify(second)).not.toContain('available_now');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('debe ordenar las etiquetas por sort_order y armar el mapa solo con los codigos usados', async () => {

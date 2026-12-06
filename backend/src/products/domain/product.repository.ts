@@ -1,3 +1,4 @@
+import type { AvailabilitySlot } from "src/shared/domain/schedule";
 import { Product } from "./product.entity";
 import { Tag } from "./product-tag";
 
@@ -20,6 +21,8 @@ export interface CreateProductData {
     sku: string;
     // Codigos ya validados; el repositorio reemplaza el conjunto dentro de la misma transaccion.
     tag_codes?: string[];
+    // Franjas ya validadas; ausente equivale a [] en el alta.
+    slots?: AvailabilitySlot[];
 }
 
 export interface UpdateProductData {
@@ -32,6 +35,8 @@ export interface UpdateProductData {
     sku?: string;
     // undefined = sin cambios; [] = dejar el producto sin etiquetas.
     tag_codes?: string[];
+    // undefined = sin cambios; [] = dejar el producto sin franjas.
+    slots?: AvailabilitySlot[];
     // Set only by the image use cases, never by the PATCH DTO.
     image_path?: string | null;
 }
@@ -51,6 +56,20 @@ export interface ProductTagLink {
     tag_code: string;
 }
 
+export interface ProductSlotLink {
+    product_id: string;
+    days: number;
+    start: string;
+    end: string;
+}
+
+export interface CategorySlotLink {
+    category_id: string;
+    days: number;
+    start: string;
+    end: string;
+}
+
 export interface IProductRepository{
     findAll(tenantId:string, filters:ProductFilters):Promise<Product[]>;
     findOne(tenantId:string, productId:string):Promise<Product | null>;
@@ -63,4 +82,8 @@ export interface IProductRepository{
     delete(tenantId:string, productId:string):Promise<Product | null>;
     listTags():Promise<Tag[]>;
     findTagsByProductIds(tenantId:string, productIds:string[]):Promise<ProductTagLink[]>;
+    // Una sola consulta por lote (sin N+1); start/end como "HH:MM".
+    findSlotsByProductIds(tenantId:string, productIds:string[]):Promise<ProductSlotLink[]>;
+    // El catalogo publico resuelve las franjas de categoria desde el modulo de productos (sin acoplar a categories).
+    findSlotsByCategoryIds(tenantId:string, categoryIds:string[]):Promise<CategorySlotLink[]>;
 }

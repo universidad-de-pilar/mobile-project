@@ -21,6 +21,25 @@ describe('DTOs de PATCH con null explícito', () => {
     expect(errorsOf(UpdateCategoryDto, { sort_order: 2 })).toEqual([]);
   });
 
+  it('rechaza null y formas inválidas en slots de producto y de categoría', () => {
+    for (const cls of [UpdateProductDto, UpdateCategoryDto]) {
+      expect(errorsOf(cls, { slots: null })).toEqual(['slots']);
+      expect(errorsOf(cls, { slots: [{ days: 0, start: '08:00', end: '12:00' }] })).toEqual(['slots']);
+      expect(errorsOf(cls, { slots: [{ days: 128, start: '08:00', end: '12:00' }] })).toEqual(['slots']);
+      expect(errorsOf(cls, { slots: [{ days: 1, start: '8:00', end: '12:00' }] })).toEqual(['slots']);
+      expect(errorsOf(cls, { slots: [{ days: 1, start: '08:00', end: '25:00' }] })).toEqual(['slots']);
+      expect(errorsOf(cls, { slots: Array.from({ length: 51 }, () => ({ days: 1, start: '08:00', end: '09:00' })) })).toEqual(['slots']);
+      expect(errorsOf(cls, { slots: [] })).toEqual([]);
+      expect(errorsOf(cls, { slots: [{ days: 1, start: '20:00', end: '24:00' }] })).toEqual([]);
+    }
+  });
+
+  it('acepta slots opcional (incluido null) al crear un producto', () => {
+    const base = { store_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10', sku: 'A1' };
+    expect(errorsOf(CreateProductDto, { ...base, slots: null })).toEqual([]);
+    expect(errorsOf(CreateProductDto, { ...base, slots: [{ days: 127, start: '08:00', end: '24:00' }] })).toEqual([]);
+  });
+
   it('rechaza null y SKU vacio o largo en el PATCH de producto', () => {
     expect(errorsOf(UpdateProductDto, { sku: null })).toEqual(['sku']);
     expect(errorsOf(UpdateProductDto, { sku: '   ' })).toEqual(['sku']);

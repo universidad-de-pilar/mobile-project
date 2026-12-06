@@ -46,6 +46,14 @@ describe('public catalog caching', () => {
     expect(res.text).toBe('');
   });
 
+  it('keeps the same ETag for the same body across requests (payload has no time fields)', async () => {
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    const second = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+
+    expect(JSON.stringify(second.body)).not.toContain('server_now');
+    expect(second.headers.etag).toBe(first.headers.etag);
+  });
+
   it('changes the ETag when the catalog changes', async () => {
     const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
     execute.mockResolvedValue({ categories: [] });

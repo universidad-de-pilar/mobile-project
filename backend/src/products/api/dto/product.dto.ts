@@ -1,5 +1,7 @@
-import { Transform } from "class-transformer";
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf, Matches, MaxLength } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf, ValidateNested, Matches, MaxLength } from "class-validator";
+import { AvailabilitySlotDto } from "src/shared/api/availability-slot.dto";
+import { MAX_SLOTS_PER_OWNER } from "src/shared/domain/schedule";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -62,6 +64,13 @@ export class CreateProductDto {
     @IsArray()
     @IsString({ each: true })
     tags?: string[];
+
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(MAX_SLOTS_PER_OWNER)
+    @ValidateNested({ each: true })
+    @Type(() => AvailabilitySlotDto)
+    slots?: AvailabilitySlotDto[];
 }
 
 export class UpdateProductDto {
@@ -102,4 +111,11 @@ export class UpdateProductDto {
     @IsArray()
     @IsString({ each: true })
     tags?: string[];
+
+    @IsDefinedIfSent()
+    @IsArray()
+    @ArrayMaxSize(MAX_SLOTS_PER_OWNER)
+    @ValidateNested({ each: true })
+    @Type(() => AvailabilitySlotDto)
+    slots?: AvailabilitySlotDto[];
 }

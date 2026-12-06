@@ -1,6 +1,7 @@
 import { ConflictException, NotFoundException } from "@nestjs/common";
 
-export interface UnavailableProduct { product_id: string; name?: string; reason: 'unavailable' | 'not_found' }
+// out_of_schedule: el producto esta disponible pero fuera de sus franjas (o las de su categoria).
+export interface UnavailableProduct { product_id: string; name?: string; reason: 'unavailable' | 'not_found' | 'out_of_schedule' }
 
 export const storeNotFound = () =>
     new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });

@@ -1,9 +1,2 @@
-// Intl rechaza zonas desconocidas al construir el formateador; acepta alias IANA validos.
-export const isValidTimeZone = (tz: string): boolean => {
-    try {
-        new Intl.DateTimeFormat('en-US', { timeZone: tz });
-        return true;
-    } catch {
-        return false;
-    }
-};
+// Se movio a shared para que locales lo reuse sin acoplar a metricas; aqui se reexporta.
+export { isValidTimeZone } from "src/shared/domain/time-zone";

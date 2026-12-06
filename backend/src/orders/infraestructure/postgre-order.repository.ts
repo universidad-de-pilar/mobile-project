@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { OrderStatus } from "../domain/order-status";
 import {
-    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderDetail, OrderListFilter, OrderProduct, OrderStore, OrderSummary,
+    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderDetail, OrderListFilter, OrderProduct, OrderProductSlot, OrderStore, OrderSummary,
 } from "../domain/order.repository";
 
 class PostgreOrderTransaction implements IOrderTransaction {
@@ -13,10 +13,31 @@ class PostgreOrderTransaction implements IOrderTransaction {
 
     findProducts(tenantId: string, storeId: string, productIds: string[]): Promise<OrderProduct[]> {
         return this.manager.query(
-            `SELECT product_id, name, price, is_available FROM products
+            `SELECT product_id, category_id, name, price, is_available FROM products
              WHERE tenant_id = $1 AND store_id = $2 AND product_id = ANY($3::uuid[])`,
             [tenantId, storeId, productIds],
         );
+    }
+
+    // Una sola consulta por lote (sin N+1); TIME '24:00:00' queda como "24:00".
+    async findProductSlots(tenantId: string, productIds: string[]): Promise<OrderProductSlot[]> {
+        if (productIds.length === 0) return [];
+        const rows = await this.manager.query(
+            `SELECT product_id, days, start_time::text AS start, end_time::text AS end
+             FROM product_availability_slots WHERE tenant_id = $1 AND product_id = ANY($2::uuid[])`,
+            [tenantId, productIds],
+        );
+        return rows.map((row: OrderProductSlot) => ({ ...row, start: row.start.slice(0, 5), end: row.end.slice(0, 5) }));
+    }
+
+    async findCategorySlots(tenantId: string, categoryIds: string[]): Promise<OrderCategorySlot[]> {
+        if (categoryIds.length === 0) return [];
+        const rows = await this.manager.query(
+            `SELECT category_id, days, start_time::text AS start, end_time::text AS end
+             FROM category_availability_slots WHERE tenant_id = $1 AND category_id = ANY($2::uuid[])`,
+            [tenantId, categoryIds],
+        );
+        return rows.map((row: OrderCategorySlot) => ({ ...row, start: row.start.slice(0, 5), end: row.end.slice(0, 5) }));
     }
 
     async isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean> {
@@ -86,7 +107,7 @@ export class PostgreOrderRepository implements IOrderRepository {
 
     async findStoreBySlug(tenantId: string, slug: string): Promise<OrderStore | null> {
         const rows = await this.dataSource.query(
-            'SELECT store_id, name, slug, whatsapp_number FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1',
+            'SELECT store_id, name, slug, whatsapp_number, timezone FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1',
             [tenantId, slug],
         );
         return rows[0] ?? null;
@@ -94,7 +115,7 @@ export class PostgreOrderRepository implements IOrderRepository {
 
     async findStoreById(tenantId: string, storeId: string): Promise<OrderStore | null> {
         const rows = await this.dataSource.query(
-            'SELECT store_id, name, slug, whatsapp_number FROM stores WHERE tenant_id = $1 AND store_id = $2 AND is_active = true LIMIT 1',
+            'SELECT store_id, name, slug, whatsapp_number, timezone FROM stores WHERE tenant_id = $1 AND store_id = $2 AND is_active = true LIMIT 1',
             [tenantId, storeId],
         );
         return rows[0] ?? null;

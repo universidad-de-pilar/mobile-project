@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import { validateSlots } from "src/shared/domain/schedule";
 import { PRODUCT_REPOSITORY, type IProductRepository, type UpdateProductData } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
 import { assertPositivePrice, categoryNotFound, productNotFound, skuAlreadyExists, skuRequired } from "../domain/product.errors";
@@ -54,6 +55,11 @@ export class UpdateProductUseCase {
         // Cuando viaja, reemplaza todo el conjunto; una etiqueta inactiva ya asignada se conserva.
         if (tags !== undefined){
             changes.tag_codes = validateTagCodes(tags, await this.productRepository.listTags(), current.tags);
+        }
+
+        // Franjas: undefined = sin cambios; [] = quitar todas.
+        if (changes.slots !== undefined){
+            validateSlots(changes.slots);
         }
 
         const product = await this.productRepository.update(tenantId, productId, changes);

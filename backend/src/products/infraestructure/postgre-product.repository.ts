@@ -1,7 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { EntityManager, Repository } from "typeorm";
-import { CatalogLine, CreateProductData, IProductRepository, ProductFilters, ProductTagLink, UpdateProductData } from "../domain/product.repository";
+import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
+import { CatalogLine, CategorySlotLink, CreateProductData, IProductRepository, ProductFilters, ProductSlotLink, ProductTagLink, UpdateProductData } from "../domain/product.repository";
 import { Product } from "../domain/product.entity";
 import { skuAlreadyExists } from "../domain/product.errors";
 import { Tag } from "../domain/product-tag";
@@ -10,7 +11,7 @@ import { ProductOrmEntity } from "./product.orm-entity";
 const UNIQUE_VIOLATION = '23505';
 const pgCode = (error: any): string | undefined => error?.driverError?.code ?? error?.code;
 
-const toProduct = (row: ProductOrmEntity, tags: string[]): Product => ({
+const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlot[]): Product => ({
     product_id: row.product_id,
     store_id: row.store_id,
     category_id: row.category_id,
@@ -22,6 +23,7 @@ const toProduct = (row: ProductOrmEntity, tags: string[]): Product => ({
     sort_order: row.sort_order,
     sku: row.sku,
     tags,
+    slots,
     created_at: row.created_at,
     updated_at: row.updated_at,
 });
@@ -44,7 +46,7 @@ export class PostgreProductRepository implements IProductRepository{
             },
             order: { sort_order: 'ASC', name: 'ASC' },
         });
-        return this.withTags(tenantId, rows);
+        return this.withDetails(tenantId, rows);
     }
 
     async findOne(tenantId: string, productId: string): Promise<Product | null> {
@@ -52,12 +54,12 @@ export class PostgreProductRepository implements IProductRepository{
         if (!row) {
             return null;
         }
-        const [product] = await this.withTags(tenantId, [row]);
+        const [product] = await this.withDetails(tenantId, [row]);
         return product;
     }
 
     // Inner join: categories without available products do not appear.
-    // Las etiquetas se cargan aparte (withTags) para no tocar la consulta caliente ni su indice.
+    // Las etiquetas y franjas se cargan aparte (withDetails) para no tocar la consulta caliente ni su indice.
     findCatalog(tenantId: string, storeId: string): Promise<CatalogLine[]> {
         return this.productDb.manager.query(
             `SELECT c.category_id, c.name AS category_name, p.product_id, p.name, p.description, p.price, p.image_path
@@ -102,13 +104,44 @@ export class PostgreProductRepository implements IProductRepository{
         );
     }
 
+    // Una sola consulta por lote (sin N+1); TIME '24:00:00' queda como "24:00".
+    async findSlotsByProductIds(tenantId: string, productIds: string[]): Promise<ProductSlotLink[]> {
+        if (productIds.length === 0) {
+            return [];
+        }
+        const rows = await this.productDb.manager.query(
+            `SELECT product_id, days, start_time::text AS start, end_time::text AS end
+             FROM product_availability_slots WHERE tenant_id = $1 AND product_id = ANY($2::uuid[])`,
+            [tenantId, productIds],
+        );
+        return rows.map((row: { product_id: string; days: number; start: string; end: string }) => ({
+            product_id: row.product_id, days: row.days, start: row.start.slice(0, 5), end: row.end.slice(0, 5),
+        }));
+    }
+
+    // El catalogo publico necesita las franjas de las categorias de sus lineas; misma forma que las de producto.
+    async findSlotsByCategoryIds(tenantId: string, categoryIds: string[]): Promise<CategorySlotLink[]> {
+        if (categoryIds.length === 0) {
+            return [];
+        }
+        const rows = await this.productDb.manager.query(
+            `SELECT category_id, days, start_time::text AS start, end_time::text AS end
+             FROM category_availability_slots WHERE tenant_id = $1 AND category_id = ANY($2::uuid[])`,
+            [tenantId, categoryIds],
+        );
+        return rows.map((row: { category_id: string; days: number; start: string; end: string }) => ({
+            category_id: row.category_id, days: row.days, start: row.start.slice(0, 5), end: row.end.slice(0, 5),
+        }));
+    }
+
     async create(tenantId: string, data: CreateProductData): Promise<Product> {
-        const { tag_codes, ...fields } = data;
-        // El producto y sus etiquetas se persisten o se revierten juntos.
+        const { tag_codes, slots, ...fields } = data;
+        // El producto, sus etiquetas y sus franjas se persisten o se revierten juntos.
         const productId = await this.productDb.manager.transaction(async (manager) => {
             const repo = manager.getRepository(ProductOrmEntity);
             const saved = await repo.save(repo.create({ ...fields, tenant_id: tenantId })).catch(this.mapSkuConflict);
             await this.replaceTags(manager, tenantId, saved.product_id, tag_codes ?? []);
+            await this.replaceSlots(manager, tenantId, saved.product_id, slots ?? []);
             return saved.product_id;
         });
         // Reload so price comes back as NUMERIC(12,2) text ("1500" -> "1500.00").
@@ -116,7 +149,7 @@ export class PostgreProductRepository implements IProductRepository{
     }
 
     async update(tenantId: string, productId: string, data: UpdateProductData): Promise<Product | null> {
-        const { tag_codes, ...rest } = data;
+        const { tag_codes, slots, ...rest } = data;
         // TypeORM binds undefined keys as NULL; drop them. null (e.g. description) is kept.
         const changes = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
 
@@ -128,8 +161,8 @@ export class PostgreProductRepository implements IProductRepository{
                     return false;
                 }
             } else {
-                // PATCH que solo cambia etiquetas: el UPDATE de updated_at confirma que el producto sigue en el tenant.
-                // Si un borrado concurrente ya lo elimino, affected es 0 y responde 404 antes de tocar product_tags.
+                // PATCH que solo cambia etiquetas o franjas: el UPDATE de updated_at confirma que el producto sigue en el tenant.
+                // Si un borrado concurrente ya lo elimino, affected es 0 y responde 404 antes de tocar las tablas puente.
                 const result = await repo.update({ product_id: productId, tenant_id: tenantId }, { updated_at: new Date() });
                 if (result.affected === 0) {
                     return false;
@@ -137,6 +170,9 @@ export class PostgreProductRepository implements IProductRepository{
             }
             if (tag_codes !== undefined) {
                 await this.replaceTags(manager, tenantId, productId, tag_codes);
+            }
+            if (slots !== undefined) {
+                await this.replaceSlots(manager, tenantId, productId, slots);
             }
             return true;
         });
@@ -160,27 +196,50 @@ export class PostgreProductRepository implements IProductRepository{
         );
     }
 
-    // Una consulta de vinculos por lote y una de la lista de referencia; el orden sale de tags.sort_order.
-    private async withTags(tenantId: string, rows: ProductOrmEntity[]): Promise<Product[]> {
+    // Reemplazo atomico del conjunto de franjas; "end" es palabra reservada, por eso los alias s/e.
+    private async replaceSlots(manager: EntityManager, tenantId: string, productId: string, slots: AvailabilitySlot[]): Promise<void> {
+        await manager.query('DELETE FROM product_availability_slots WHERE product_id = $1 AND tenant_id = $2', [productId, tenantId]);
+        await manager.query(
+            `INSERT INTO product_availability_slots (product_id, tenant_id, days, start_time, end_time)
+             SELECT $1, $2, d.days, d.s::time, d.e::time
+             FROM unnest($3::smallint[], $4::text[], $5::text[]) AS d(days, s, e)`,
+            [productId, tenantId, slots.map((s) => s.days), slots.map((s) => s.start), slots.map((s) => s.end)],
+        );
+    }
+
+    // Etiquetas y franjas en un lote cada una; el orden de las franjas es days, start, end.
+    private async withDetails(tenantId: string, rows: ProductOrmEntity[]): Promise<Product[]> {
         if (rows.length === 0) {
             return [];
         }
-        const [links, tags] = await Promise.all([
-            this.findTagsByProductIds(tenantId, rows.map((row) => row.product_id)),
+        const ids = rows.map((row) => row.product_id);
+        const [links, tags, slotLinks] = await Promise.all([
+            this.findTagsByProductIds(tenantId, ids),
             this.listTags(),
+            this.findSlotsByProductIds(tenantId, ids),
         ]);
         const order = new Map(tags.map((tag, index) => [tag.code, index]));
-        const byProduct = new Map<string, string[]>();
+        const tagsByProduct = new Map<string, string[]>();
         for (const link of links) {
-            const codes = byProduct.get(link.product_id);
+            const codes = tagsByProduct.get(link.product_id);
             if (codes) {
                 codes.push(link.tag_code);
             } else {
-                byProduct.set(link.product_id, [link.tag_code]);
+                tagsByProduct.set(link.product_id, [link.tag_code]);
             }
         }
+        const slotsByProduct = new Map<string, AvailabilitySlot[]>();
+        for (const link of slotLinks) {
+            const slots = slotsByProduct.get(link.product_id) ?? [];
+            slots.push({ days: link.days, start: link.start, end: link.end });
+            slotsByProduct.set(link.product_id, slots);
+        }
         return rows.map((row) =>
-            toProduct(row, (byProduct.get(row.product_id) ?? []).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))),
+            toProduct(
+                row,
+                (tagsByProduct.get(row.product_id) ?? []).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)),
+                (slotsByProduct.get(row.product_id) ?? []).sort(compareSlots),
+            ),
         );
     }
 

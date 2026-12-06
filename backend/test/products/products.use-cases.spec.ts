@@ -157,12 +157,12 @@ describe('Products use cases', () => {
       expect(productRepository.create).toHaveBeenCalled();
     });
 
-    it('debe aplicar defaults: disponible, sort_order 0, descripcion null, nombre recortado y sin etiquetas', async () => {
+    it('debe aplicar defaults: disponible, sort_order 0, descripcion null, nombre recortado, sin etiquetas y sin franjas', async () => {
       await useCase().execute('t1', { ...input, name: '  Agua  ', sku: ' AG-1 ' });
 
       expect(productRepository.create).toHaveBeenCalledWith('t1', {
         store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', tag_codes: [],
+        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', tag_codes: [], slots: [],
       });
       expect(productRepository.skuTaken).toHaveBeenCalledWith('t1', 'AG-1');
     });
@@ -215,6 +215,43 @@ describe('Products use cases', () => {
 
       await expect(useCase().execute('t1', input)).resolves.toMatchObject({ product_id: 'p1', image_url: null });
       expect(productRepository.countByStore).toHaveBeenCalledWith('t1', 's1');
+    });
+
+    it('debe validar y guardar las franjas enviadas', async () => {
+      const slots = [{ days: 31, start: '12:00', end: '15:00' }, { days: 31, start: '20:00', end: '24:00' }];
+
+      await useCase().execute('t1', { ...input, slots });
+
+      expect(productRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({ slots }));
+    });
+
+    it('debe aceptar 24:00 como fin de franja', async () => {
+      const slots = [{ days: 64, start: '20:00', end: '24:00' }];
+
+      await useCase().execute('t1', { ...input, slots });
+
+      expect(productRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({ slots }));
+    });
+
+    it('debe fallar con INVALID_SLOT si el fin no es posterior al inicio', async () => {
+      await expectCode(useCase().execute('t1', { ...input, slots: [{ days: 1, start: '12:00', end: '12:00' }] }), UnprocessableEntityException, 'INVALID_SLOT');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con INVALID_SLOT si la hora no tiene formato HH:MM', async () => {
+      await expectCode(useCase().execute('t1', { ...input, slots: [{ days: 1, start: '8:00', end: '12:00' }] }), UnprocessableEntityException, 'INVALID_SLOT');
+      await expectCode(useCase().execute('t1', { ...input, slots: [{ days: 1, start: '08:00', end: '25:00' }] }), UnprocessableEntityException, 'INVALID_SLOT');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con SLOT_OVERLAP indicando las franjas que chocan', async () => {
+      const error: any = await useCase().execute('t1', { ...input, slots: [
+        { days: 1, start: '08:00', end: '12:00' }, { days: 2, start: '08:00', end: '12:00' }, { days: 1, start: '11:00', end: '13:00' },
+      ] }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect(error.getResponse()).toMatchObject({ code: 'SLOT_OVERLAP', details: { slots: [0, 2] } });
+      expect(productRepository.create).not.toHaveBeenCalled();
     });
   });
 
@@ -296,6 +333,37 @@ describe('Products use cases', () => {
 
       expect(productRepository.listTags).not.toHaveBeenCalled();
       expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name']);
+    });
+
+    it('debe reemplazar las franjas cuando se envian y quitarlas con []', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { slots: [{ days: 31, start: '12:00', end: '15:00' }] });
+      await useCase().execute('t1', 'p1', { slots: [] });
+
+      expect(productRepository.update).toHaveBeenNthCalledWith(1, 't1', 'p1', { slots: [{ days: 31, start: '12:00', end: '15:00' }] });
+      expect(productRepository.update).toHaveBeenNthCalledWith(2, 't1', 'p1', { slots: [] });
+    });
+
+    it('no debe tocar las franjas si no se envian', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { name: 'Soda' });
+
+      expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name']);
+    });
+
+    it('debe rechazar franjas invalidas en el PATCH con INVALID_SLOT', async () => {
+      await expectCode(useCase().execute('t1', 'p1', { slots: [{ days: 1, start: '12:00', end: '08:00' }] }), UnprocessableEntityException, 'INVALID_SLOT');
+      expect(productRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar franjas solapadas en el PATCH con SLOT_OVERLAP', async () => {
+      await expectCode(
+        useCase().execute('t1', 'p1', { slots: [{ days: 1, start: '08:00', end: '12:00' }, { days: 1, start: '11:00', end: '13:00' }] }),
+        UnprocessableEntityException, 'SLOT_OVERLAP',
+      );
+      expect(productRepository.update).not.toHaveBeenCalled();
     });
 
     it('debe conservar una etiqueta inactiva ya asignada al producto', async () => {

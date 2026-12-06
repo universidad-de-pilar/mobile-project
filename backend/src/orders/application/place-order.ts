@@ -1,4 +1,6 @@
 import type { PaymentMethod } from "src/payments/domain/payment-status";
+import { isAvailableAtLocalParts } from "src/shared/domain/availability";
+import { toLocalParts, type AvailabilitySlot } from "src/shared/domain/schedule";
 import { productsUnavailable, type UnavailableProduct } from "../domain/order.errors";
 import type { IOrderRepository, OrderStore } from "../domain/order.repository";
 
@@ -15,10 +17,16 @@ export interface PlaceOrderInput {
 const toCents = (amount: string) => Math.round(Number(amount) * 100);
 const fromCents = (cents: number) => (cents / 100).toFixed(2);
 
+const addSlot = (byOwner: Map<string, AvailabilitySlot[]>, ownerId: string, slot: AvailabilitySlot) => {
+    const slots = byOwner.get(ownerId) ?? [];
+    slots.push(slot);
+    byOwner.set(ownerId, slots);
+};
+
 // Nucleo compartido del alta publica y del alta desde el backoffice.
-// createdBy es null cuando el pedido lo crea un cliente anonimo.
+// createdBy es null cuando el pedido lo crea un cliente anonimo. `now` es inyectable para los tests.
 export async function placeOrder(
-    orderRepository: IOrderRepository, tenantId: string, store: OrderStore, input: PlaceOrderInput, createdBy: string | null,
+    orderRepository: IOrderRepository, tenantId: string, store: OrderStore, input: PlaceOrderInput, createdBy: string | null, now: Date = new Date(),
 ){
     return orderRepository.transaction(async (tx) => {
         const products = await tx.findProducts(tenantId, store.store_id, input.items.map((i) => i.product_id));
@@ -31,6 +39,35 @@ export async function placeOrder(
                 details.push({ product_id: item.product_id, reason: 'not_found' });
             } else if (!product.is_available){
                 details.push({ product_id: item.product_id, name: product.name, reason: 'unavailable' });
+            }
+        }
+        if (details.length > 0){
+            throw productsUnavailable(details);
+        }
+
+        // Todos existen y estan habilitados: validar ahora las franjas de producto y de categoria en la zona del local.
+        const productIds = [...new Set(input.items.map((i) => i.product_id))];
+        const categoryIds = [...new Set(products.map((p) => p.category_id).filter((id): id is string => Boolean(id)))];
+        const [productSlotRows, categorySlotRows] = await Promise.all([
+            tx.findProductSlots(tenantId, productIds),
+            tx.findCategorySlots(tenantId, categoryIds),
+        ]);
+        const productSlots = new Map<string, AvailabilitySlot[]>();
+        for (const row of productSlotRows) addSlot(productSlots, row.product_id, row);
+        const categorySlots = new Map<string, AvailabilitySlot[]>();
+        for (const row of categorySlotRows) addSlot(categorySlots, row.category_id, row);
+
+        // La hora local del local se resuelve una sola vez por pedido y se reutiliza en cada item.
+        const localNow = toLocalParts(now, store.timezone);
+        for (const item of input.items){
+            const product = byId.get(item.product_id)!;
+            const available = isAvailableAtLocalParts({
+                is_available: true,
+                categorySlots: categorySlots.get(product.category_id) ?? [],
+                productSlots: productSlots.get(product.product_id) ?? [],
+            }, localNow);
+            if (!available){
+                details.push({ product_id: item.product_id, name: product.name, reason: 'out_of_schedule' });
             }
         }
         if (details.length > 0){

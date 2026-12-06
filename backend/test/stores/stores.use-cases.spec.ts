@@ -15,7 +15,7 @@ describe('Stores use cases', () => {
   const tenantRepository = { allowedStoreIds: jest.fn() };
   const row = (over: object = {}) => ({
     store_id: 's1', name: 'Palermo', slug: 'palermo', address: null, phone: null,
-    whatsapp_number: '+5491112345678', is_active: true, created_at: new Date(), ...over,
+    whatsapp_number: '+5491112345678', timezone: 'America/Argentina/Buenos_Aires', is_active: true, created_at: new Date(), ...over,
   });
 
   beforeEach(() => {
@@ -94,6 +94,28 @@ describe('Stores use cases', () => {
 
       expect(storeRepository.update).toHaveBeenCalledWith('t1', 's1', { whatsapp_number: null });
       expect(store.whatsapp_number).toBeNull();
+    });
+
+    it('debe validar y guardar la zona horaria IANA', async () => {
+      storeRepository.update.mockImplementation(async (_t, _id, patch) => row(patch));
+
+      const store = await useCase().execute(tenant, 's1', { timezone: 'America/New_York' });
+
+      expect(storeRepository.update).toHaveBeenCalledWith('t1', 's1', { timezone: 'America/New_York' });
+      expect(store.timezone).toBe('America/New_York');
+    });
+
+    it('debe devolver la zona por defecto del local al leerlo', async () => {
+      storeRepository.findById.mockResolvedValue(row());
+
+      const store = await new GetStoreUseCase(storeRepository as any, tenantRepository as any).execute(tenant, 's1', 'u1');
+
+      expect(store.timezone).toBe('America/Argentina/Buenos_Aires');
+    });
+
+    it('debe fallar con 400 INVALID_TIME_ZONE y no tocar la base si la zona es invalida', async () => {
+      await expectCode(useCase().execute(tenant, 's1', { timezone: 'Invalid/Zone' }), BadRequestException, 'INVALID_TIME_ZONE');
+      expect(storeRepository.update).not.toHaveBeenCalled();
     });
 
     it('debe fallar con EMPTY_UPDATE si no se envia ningun campo', async () => {

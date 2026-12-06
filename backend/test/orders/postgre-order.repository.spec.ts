@@ -11,7 +11,7 @@ describe('PostgreOrderRepository', () => {
 
   describe('findStoreById', () => {
     it('debe filtrar por tenant, local y local activo', async () => {
-      const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: null };
+      const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: null, timezone: 'America/Argentina/Buenos_Aires' };
       dataSource.query.mockResolvedValue([store]);
 
       await expect(repository.findStoreById('t1', 's1')).resolves.toEqual(store);
@@ -20,6 +20,7 @@ describe('PostgreOrderRepository', () => {
       expect(sql).toContain('tenant_id = $1');
       expect(sql).toContain('store_id = $2');
       expect(sql).toContain('is_active = true');
+      expect(sql).toContain('timezone');
       expect(params).toEqual(['t1', 's1']);
     });
 
@@ -27,6 +28,32 @@ describe('PostgreOrderRepository', () => {
       dataSource.query.mockResolvedValue([]);
 
       await expect(repository.findStoreById('t1', 's1')).resolves.toBeNull();
+    });
+  });
+
+  describe('franjas del pedido', () => {
+    it('debe leer las franjas de producto por lote y dejar la hora como HH:MM', async () => {
+      manager.query.mockResolvedValue([
+        { product_id: 'p1', days: 1, start: '08:00:00', end: '24:00:00' },
+      ]);
+
+      const rows = await repository.transaction((tx) => tx.findProductSlots('t1', ['p1']));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('product_id = ANY($2::uuid[])');
+      expect(sql).toContain('tenant_id = $1');
+      expect(params).toEqual(['t1', ['p1']]);
+      expect(rows).toEqual([{ product_id: 'p1', days: 1, start: '08:00', end: '24:00' }]);
+    });
+
+    it('debe leer las franjas de categoria y no consultar sin ids', async () => {
+      manager.query.mockResolvedValue([{ category_id: 'c1', days: 2, start: '12:00:00', end: '15:00:00' }]);
+
+      const rows = await repository.transaction((tx) => tx.findCategorySlots('t1', ['c1']));
+      const empty = await repository.transaction((tx) => tx.findCategorySlots('t1', []));
+
+      expect(rows).toEqual([{ category_id: 'c1', days: 2, start: '12:00', end: '15:00' }]);
+      expect(empty).toEqual([]);
     });
   });
 

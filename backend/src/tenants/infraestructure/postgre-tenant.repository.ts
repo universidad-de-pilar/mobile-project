@@ -8,7 +8,7 @@ import { CreateTenantData, ITenantRepository, TenantMembershipRow, TenantPatch, 
 import { TenantOrmEntity } from "./tenant.orm-entity";
 
 const TENANT_COLUMNS = 'tenant_id, name, slug, is_active, created_at';
-const STORE_COLUMNS = 'store_id, name, slug, address, phone, whatsapp_number, is_active, created_at';
+const STORE_COLUMNS = 'store_id, name, slug, address, phone, whatsapp_number, timezone, is_active, created_at';
 const UPDATABLE = ['name', 'is_active'] as const;
 const UNIQUE_VIOLATION = '23505';
 const CHECK_VIOLATION = '23514';
@@ -128,9 +128,9 @@ export class PostgreTenantRepository implements ITenantRepository{
         if (rows.length === 0) return null;
         return rows.map((r: { store_id: string | null }) => r.store_id).filter((id: string | null): id is string => id !== null);
     }
-    async findActiveStoreBySlug(tenantId: string, slug: string): Promise<{ store_id: string; name: string; slug: string } | null> {
+    async findActiveStoreBySlug(tenantId: string, slug: string): Promise<{ store_id: string; name: string; slug: string; timezone: string } | null> {
         const rows = await this.tenantDb.manager.query(
-            "SELECT store_id, name, slug FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1",
+            "SELECT store_id, name, slug, timezone FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1",
             [tenantId, slug],
         );
         return rows[0] ?? null;

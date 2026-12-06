@@ -44,5 +44,5 @@ export interface ITenantRepository{
     isStoreOfTenant(tenantId:string, storeId:string):Promise<boolean>;
     // null = sin restriccion (owner/root); para un empleado, sus locales activos asignados.
     allowedStoreIds(tenantId:string, userId:string):Promise<string[] | null>;
-    findActiveStoreBySlug(tenantId:string, slug:string):Promise<{ store_id:string; name:string; slug:string } | null>;
+    findActiveStoreBySlug(tenantId:string, slug:string):Promise<{ store_id:string; name:string; slug:string; timezone:string } | null>;
 }

@@ -2,10 +2,12 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { CreateOrderUseCase } from 'src/orders/application/create-order.use-case';
 
 describe('CreateOrderUseCase', () => {
-  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: '+5491112345678' };
+  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: '+5491112345678', timezone: 'America/Argentina/Buenos_Aires' };
   const createdAt = new Date('2026-11-02T15:30:00.000Z');
   const tx = {
     findProducts: jest.fn(),
+    findProductSlots: jest.fn(),
+    findCategorySlots: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -15,14 +17,16 @@ describe('CreateOrderUseCase', () => {
   const offeredMethods = { execute: jest.fn() };
   const checkout = { execute: jest.fn() };
   const useCase = new CreateOrderUseCase(orderRepository as any, offeredMethods as any, checkout as any);
-  const agua = { product_id: 'p1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
-  const sandwich = { product_id: 'p2', name: 'Sándwich', price: '8500.00', is_available: true };
+  const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
+  const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', is_available: true };
 
   beforeEach(() => {
     jest.clearAllMocks();
     orderRepository.findStoreBySlug.mockResolvedValue(store);
     offeredMethods.execute.mockResolvedValue(['cash']);
     tx.findProducts.mockResolvedValue([agua, sandwich]);
+    tx.findProductSlots.mockResolvedValue([]);
+    tx.findCategorySlots.mockResolvedValue([]);
     tx.isActiveScreen.mockResolvedValue(true);
     tx.nextOrderNumber.mockResolvedValue(123);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });
@@ -215,5 +219,36 @@ describe('CreateOrderUseCase', () => {
 
     expect(tx.insertOrder).toHaveBeenCalled();
     expect(result.whatsapp_parts).toEqual([]);
+  });
+
+  describe('disponibilidad por horario (reloj fijo)', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('debe lanzar 409 out_of_schedule fuera de la franja y no guardar ni consumir numero', async () => {
+      // Martes 2026-12-08 12:00 en Buenos Aires (UTC-3): el fin 12:00 es exclusivo.
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-08T15:00:00.000Z'));
+      tx.findProductSlots.mockResolvedValue([{ product_id: 'p1', days: 2, start: '08:00', end: '12:00' }]);
+
+      const error: any = await useCase.execute('t1', 'palermo', dto({ items: [{ product_id: 'p1', quantity: 1 }] })).catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toMatchObject({
+        code: 'PRODUCTS_UNAVAILABLE',
+        details: [{ product_id: 'p1', name: 'Agua 500 ml', reason: 'out_of_schedule' }],
+      });
+      expect(tx.nextOrderNumber).not.toHaveBeenCalled();
+      expect(tx.insertOrder).not.toHaveBeenCalled();
+      expect(tx.insertItems).not.toHaveBeenCalled();
+    });
+
+    it('debe registrar dentro de la franja (11:59 local)', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-08T14:59:00.000Z'));
+      tx.findProductSlots.mockResolvedValue([{ product_id: 'p1', days: 2, start: '08:00', end: '12:00' }]);
+
+      const result = await useCase.execute('t1', 'palermo', dto({ items: [{ product_id: 'p1', quantity: 1 }] }));
+
+      expect(result).toMatchObject({ order_number: 123 });
+      expect(tx.insertOrder).toHaveBeenCalled();
+    });
   });
 });

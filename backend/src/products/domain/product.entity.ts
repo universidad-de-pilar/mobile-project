@@ -1,3 +1,5 @@
+import type { AvailabilitySlot } from "src/shared/domain/schedule";
+
 export class Product {
     product_id: string;
     store_id: string;
@@ -11,11 +13,14 @@ export class Product {
     sku: string | null;
     // Codigos de etiqueta ordenados por tags.sort_order.
     tags: string[];
+    // Franjas ordenadas por days, start y end; [] = siempre disponible.
+    slots: AvailabilitySlot[];
     created_at: Date;
     updated_at: Date;
 }
 
-export const toProductResponse = ({ image_path, ...product }: Product) => ({
+export const toProductResponse = ({ image_path, slots, ...product }: Product) => ({
     ...product,
+    slots: slots ?? [],
     image_url: image_path ? `/media/${image_path}` : null,
 });

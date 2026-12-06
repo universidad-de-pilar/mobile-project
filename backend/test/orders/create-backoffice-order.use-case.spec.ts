@@ -2,10 +2,12 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { CreateBackofficeOrderUseCase } from 'src/orders/application/create-backoffice-order.use-case';
 
 describe('CreateBackofficeOrderUseCase', () => {
-  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: '+5491112345678' };
+  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: '+5491112345678', timezone: 'America/Argentina/Buenos_Aires' };
   const createdAt = new Date('2026-11-02T15:30:00.000Z');
   const tx = {
     findProducts: jest.fn(),
+    findProductSlots: jest.fn(),
+    findCategorySlots: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -14,8 +16,8 @@ describe('CreateBackofficeOrderUseCase', () => {
   const orderRepository = { findStoreById: jest.fn(), transaction: jest.fn((work: any) => work(tx)) };
   const tenantRepository = { allowedStoreIds: jest.fn() };
   const useCase = new CreateBackofficeOrderUseCase(orderRepository as any, tenantRepository as any);
-  const agua = { product_id: 'p1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
-  const sandwich = { product_id: 'p2', name: 'Sándwich', price: '8500.00', is_available: true };
+  const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
+  const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', is_available: true };
 
   const dto = (extra: object = {}) => ({
     store_id: 's1',
@@ -28,6 +30,8 @@ describe('CreateBackofficeOrderUseCase', () => {
     orderRepository.findStoreById.mockResolvedValue(store);
     tenantRepository.allowedStoreIds.mockResolvedValue(null);
     tx.findProducts.mockResolvedValue([agua, sandwich]);
+    tx.findProductSlots.mockResolvedValue([]);
+    tx.findCategorySlots.mockResolvedValue([]);
     tx.nextOrderNumber.mockResolvedValue(124);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });
     tx.insertItems.mockResolvedValue(undefined);
@@ -118,5 +122,34 @@ describe('CreateBackofficeOrderUseCase', () => {
     expect(tx.nextOrderNumber).not.toHaveBeenCalled();
     expect(tx.insertOrder).not.toHaveBeenCalled();
     expect(tx.insertItems).not.toHaveBeenCalled();
+  });
+
+  describe('disponibilidad por horario (reloj fijo)', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('debe lanzar 409 out_of_schedule fuera de la franja y no guardar ni consumir numero', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-08T15:00:00.000Z'));
+      tx.findProductSlots.mockResolvedValue([{ product_id: 'p1', days: 2, start: '08:00', end: '12:00' }]);
+
+      const error: any = await useCase.execute('t1', 'u1', { store_id: 's1', items: [{ product_id: 'p1', quantity: 1 }] }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toMatchObject({
+        code: 'PRODUCTS_UNAVAILABLE',
+        details: [{ product_id: 'p1', name: 'Agua 500 ml', reason: 'out_of_schedule' }],
+      });
+      expect(tx.nextOrderNumber).not.toHaveBeenCalled();
+      expect(tx.insertOrder).not.toHaveBeenCalled();
+    });
+
+    it('debe registrar dentro de la franja (11:59 local)', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-08T14:59:00.000Z'));
+      tx.findProductSlots.mockResolvedValue([{ product_id: 'p1', days: 2, start: '08:00', end: '12:00' }]);
+
+      const result = await useCase.execute('t1', 'u1', { store_id: 's1', items: [{ product_id: 'p1', quantity: 1 }] });
+
+      expect(result).toMatchObject({ order_number: 124 });
+      expect(tx.insertOrder).toHaveBeenCalled();
+    });
   });
 });

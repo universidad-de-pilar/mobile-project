@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { CreateCategoryUseCase } from 'src/categories/application/create-category.use-case';
 import { DeleteCategoryUseCase } from 'src/categories/application/delete-category.use-case';
 import { ListCategoriesUseCase } from 'src/categories/application/list-categories.use-case';
@@ -98,6 +98,39 @@ describe('Categories use cases', () => {
       categoryRepository.update.mockRejectedValue(new CategoryNameTakenError());
 
       await expectCode(useCase().execute('t1', 'c1', { name: 'Postres' }), ConflictException, 'CATEGORY_NAME_TAKEN');
+    });
+
+    it('debe reemplazar las franjas cuando se envian y quitarlas con []', async () => {
+      categoryRepository.update.mockResolvedValue({ category_id: 'c1' });
+
+      await useCase().execute('t1', 'c1', { slots: [{ days: 31, start: '12:00', end: '15:00' }] });
+      await useCase().execute('t1', 'c1', { slots: [] });
+
+      expect(categoryRepository.update).toHaveBeenNthCalledWith(1, 't1', 'c1', {
+        name: undefined, sort_order: undefined, slots: [{ days: 31, start: '12:00', end: '15:00' }],
+      });
+      expect(categoryRepository.update).toHaveBeenNthCalledWith(2, 't1', 'c1', { name: undefined, sort_order: undefined, slots: [] });
+    });
+
+    it('no debe tocar las franjas si no se envian', async () => {
+      categoryRepository.update.mockResolvedValue({ category_id: 'c1' });
+
+      await useCase().execute('t1', 'c1', { name: 'Postres' });
+
+      expect(categoryRepository.update).toHaveBeenCalledWith('t1', 'c1', { name: 'Postres', sort_order: undefined, slots: undefined });
+    });
+
+    it('debe fallar con 422 INVALID_SLOT si el fin no es posterior al inicio', async () => {
+      await expectCode(useCase().execute('t1', 'c1', { slots: [{ days: 1, start: '12:00', end: '08:00' }] }), UnprocessableEntityException, 'INVALID_SLOT');
+      expect(categoryRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con 422 SLOT_OVERLAP indicando las franjas que chocan', async () => {
+      await expectCode(
+        useCase().execute('t1', 'c1', { slots: [{ days: 1, start: '08:00', end: '12:00' }, { days: 1, start: '11:00', end: '13:00' }] }),
+        UnprocessableEntityException, 'SLOT_OVERLAP',
+      );
+      expect(categoryRepository.update).not.toHaveBeenCalled();
     });
   });
 
