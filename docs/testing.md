@@ -476,19 +476,24 @@ Los casos de estrés usan, salvo que se indique "meta propuesta", las metas de `
 | TC-303 | HU-33 | Sin RF | Autopedido sin medios ofrecidos | Mercado Pago activo pero desconectado y efectivo apagado | Pedido sin `payment_method` y pedido con `payment_method` | 1. `POST /public/stores/:storeSlug/orders` en cada caso | 201 con `payment: { "method": null, "status": "pendiente" }`; se guarda `payment_method` NULL y se ignora el enviado (P1); el WhatsApp omite la línea `Pago`. Jest: `create-order.use-case.spec.ts` | Funcional feliz | Alta | Sí (Jest) |
 | TC-304 | HU-33 | Sin RF | Script 012 idempotente | Base con los scripts 001 a 011 aplicados | `database/scripts/012_mercadopago_connection.sql` | 1. `npm run db:apply`<br>2. Repetir la ejecución<br>3. Verificar tabla, unique y CHECK | La segunda corrida no cambia nada; existe `mercadopago_connections` con la constraint `uq_mercadopago_mp_user_id`, la unique sola sobre `mp_user_id`, el CHECK de `status` y las columnas `webhook_secret_enc`, `mp_nickname` y `mp_site_id`, todo comentado; no existe una tabla auxiliar de estados de autorización. No ejecutado todavía: requiere base | Funcional feliz | Media | No (manual) |
 | TC-305 | HU-33 | Sin RF | Recargar y desactivar desde el backoffice | Comercio `connected` y comercio `disconnected` | Pantalla Medios de pago | 1. Abrir Medios<br>2. Recargar credenciales<br>3. Desactivar | `connected` muestra **Recargar credenciales**; `disconnected` muestra el aviso, **Recargar credenciales** y **Desactivar**; desactivar borra la conexión y el medio deja de ofrecerse. No automatizado: requiere UI | UI | Media | No (manual) |
+| TC-306 | HU-34 | Sin RF | Asignar y reemplazar las etiquetas de un producto | Dueño con `products:update`; producto con `sin_tacc`; lista cerrada de seis etiquetas | `PATCH /products/:id` con `tags: ["vegano", "sin_tacc"]` y luego con `tags: []` | 200 con `tags` ordenado por `sort_order` (`["sin_tacc", "vegano"]`); el segundo PATCH deja el producto sin etiquetas; el conjunto se reemplaza completo dentro de la transacción del producto. Jest: casos de uso con repositorio simulado; la transacción real queda para supertest con base | Funcional feliz | Alta | Parcial (Jest con repositorio simulado) |
+| TC-307 | HU-34 | Sin RF | Etiquetas inválidas en el alta y la edición | Lista cerrada de etiquetas con una inactiva (`retirada`); producto con `retirada` asignada en otro caso | código desconocido, inactivo nuevo, repetido y seis etiquetas | 1. `POST`/`PATCH` con cada conjunto | 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` y `TOO_MANY_TAGS` con `details`; no se escribe nada; una etiqueta inactiva ya asignada se conserva y se puede quitar, pero no volver a agregar. Jest: `product-tag.spec.ts` y casos de uso | Negativa | Alta | Sí (Jest) |
+| TC-308 | HU-34 | Sin RF, RNF-012 | Límite y concurrencia del conjunto de etiquetas | Producto con 5 etiquetas; dos ediciones simultáneas del mismo producto | 6 etiquetas; dos reemplazos a la vez | 5 se acepta y la sexta responde 400 `TOO_MANY_TAGS`; la PK compuesta y la transacción impiden duplicados y el último escritor deja el conjunto completo (verificación manual). Jest: límite en `validateTagCodes` | Estrés | Media | Parcial (Jest para el límite; concurrencia manual) |
+| TC-309 | HU-34 | Sin RF, RNF-002 | Mapa de etiquetas y ETag del catálogo público | Producto con `sin_tacc` y `vegano`; etiquetas de la lista sin usar | `GET /public/stores/:storeSlug/catalog` antes y después de cambiar las etiquetas | `tags` por producto ordenado por `sort_order` y mapa raíz solo con los códigos usados (`label`, `icon`, `color`); `{}` y `[]` sin etiquetas; el `ETag` cambia y `Cache-Control: public, max-age=5`, `Vary` y el 304 se mantienen. Jest: caso de uso y caché del catálogo | Funcional feliz | Alta | Sí (Jest) |
+| TC-310 | HU-34 | Sin RF | Script 014 idempotente y migración de Sin TACC | Base con los scripts 001 a 013 aplicados y productos con `gluten_free` | `database/scripts/014_product_tags.sql` | 1. `npm run db:apply`<br>2. Repetir la ejecución del script<br>3. Revisar `tags`, `product_tags` y `products` | La segunda corrida no cambia nada; existen `tags` con las seis etiquetas y `product_tags` con PK compuesta e `ix_product_tags_tag`; los productos con `gluten_free = true` quedan con `sin_tacc`; la columna `gluten_free` ya no existe. No ejecutado todavía: requiere base | Funcional feliz | Media | No (manual) |
 
 ### Resumen
 
 | Tipo | Casos |
 | --- | --- |
-| Funcional feliz | 101 |
-| Negativa | 90 |
-| Estrés | 56 |
+| Funcional feliz | 104 |
+| Negativa | 91 |
+| Estrés | 57 |
 | Límite | 28 |
 | Seguridad | 20 |
 | Performance | 4 |
 | UI | 6 |
-| **Total** | **305** |
+| **Total** | **310** |
 
 Casos por release (según el requerimiento al que pertenece cada caso; un caso que cubre requerimientos de ambos releases cuenta como R1):
 
@@ -497,12 +502,13 @@ Casos por release (según el requerimiento al que pertenece cada caso; un caso q
 | R1 | 172 | 51 | 49 | 38 | 19 | 11 | 1 | 3 |
 | R2 | 103 | 34 | 29 | 18 | 9 | 8 | 3 | 2 |
 | Posterior al MVP (HU-33) | 30 | 16 | 12 | 0 | 0 | 1 | 0 | 1 |
-| **Total** | **305** | **101** | **90** | **56** | **28** | **20** | **4** | **6** |
+| Catálogo avanzado F1 (HU-34) | 5 | 3 | 1 | 1 | 0 | 0 | 0 | 0 |
+| **Total** | **310** | **104** | **91** | **57** | **28** | **20** | **4** | **6** |
 
-- Prioridad: Alta 172, Media 125, Baja 8 (incluye TC-260 a TC-267 de HU-31, TC-268 a TC-275 de HU-32 y TC-276 a TC-305 de HU-33).
-- Automatizados (total o parcialmente): 284 de 305; manuales: 21.
+- Prioridad: Alta 175, Media 127, Baja 8 (incluye TC-260 a TC-267 de HU-31, TC-268 a TC-275 de HU-32, TC-276 a TC-305 de HU-33 y TC-306 a TC-310 de HU-34).
+- Automatizados (total o parcialmente): 288 de 310; manuales: 22.
 - Casos por historia: hasta 30 (ver la RTM para el detalle).
-- Cada uno de los 35 RF (RF-001 a RF-035) y los 18 RNF tiene al menos un caso Funcional feliz, uno Negativa y uno Estrés (53 requerimientos, 159 combinaciones mínimas). Ver "Cobertura mínima de tres casos por requerimiento" en la RTM. Los 7 casos de HU-26, los 16 de HU-31, los 8 de HU-32 y los 30 de HU-33 quedan fuera de ese conteo porque esas historias todavía no tienen RF.
+- Cada uno de los 35 RF (RF-001 a RF-035) y los 18 RNF tiene al menos un caso Funcional feliz, uno Negativa y uno Estrés (53 requerimientos, 159 combinaciones mínimas). Ver "Cobertura mínima de tres casos por requerimiento" en la RTM. Los 7 casos de HU-26, los 16 de HU-31, los 8 de HU-32, los 30 de HU-33 y los 5 de HU-34 quedan fuera de ese conteo porque esas historias todavía no tienen RF.
 
 
 ## Matriz de trazabilidad de requisitos (RTM)
@@ -556,6 +562,7 @@ La columna Release (R1 o R2) coincide con la del xlsx de requerimientos. Nota: R
 | HU-31 (sin RF) | Personalización del catálogo público | R2 | Tema por defecto; borrador y publicado; variantes cerradas; imágenes por lugar; permiso `catalog_theme:update` (HU-31) | TC-252, TC-253, TC-254, TC-255, TC-256, TC-257, TC-258, TC-259, TC-260, TC-261, TC-262, TC-263, TC-264, TC-265, TC-266, TC-267 | Funcional feliz, Negativa, Límite, Seguridad | TC-252, TC-253, TC-254, TC-259, TC-260, TC-263, TC-264, TC-265 | TC-255, TC-256, TC-261, TC-266 | — | Parcial: casos de uso, controlador con supertest, contrato de tema y `sharp` real cubiertos con Jest; la vista previa y el recorrido visual de la app quedan para Playwright/manual | — | — |
 | HU-32 (sin RF) | Crear órdenes desde el backoffice | R2 | Alta en local asignado; local ajeno o no asignado; permiso `orders:create`; producto no disponible; validación; origen `backoffice` en métricas; autopedido sin cambios; script 010 (HU-32) | TC-268, TC-269, TC-270, TC-271, TC-272, TC-273, TC-274, TC-275 | Funcional feliz, Negativa, Seguridad | TC-268, TC-273, TC-274, TC-275 | TC-271, TC-272 | — | Parcial: caso de uso, DTO, permisos y SQL de métricas cubiertos con Jest y repositorios simulados; supertest con base y la ejecución del script 010 pendientes | — | — |
 | HU-33 (sin RF) | Medios de pago y estado del pago | Posterior al MVP | Medios activos y al menos uno; elección en el autopedido; cobro en efectivo y reembolso; cancelación con reembolso pendiente; orden cancelada no se cobra; órdenes anteriores; métricas de pago; script 011; credenciales propias de Mercado Pago; validación del token y cifrado; script 012 (HU-33) | TC-276, TC-277, TC-278, TC-279, TC-280, TC-281, TC-282, TC-283, TC-284, TC-285, TC-286, TC-287, TC-288, TC-289, TC-290, TC-291, TC-292, TC-293, TC-294, TC-295, TC-296, TC-297, TC-298, TC-299, TC-300, TC-301, TC-302, TC-303, TC-304, TC-305 | Funcional feliz, Negativa, Seguridad, UI | TC-276, TC-279, TC-282, TC-284, TC-286, TC-288, TC-289, TC-290, TC-291, TC-294, TC-296, TC-300, TC-301, TC-302, TC-303, TC-304 | TC-277, TC-280, TC-281, TC-283, TC-285, TC-287, TC-292, TC-293, TC-295, TC-297, TC-298, TC-299 | — | Parcial: casos de uso, DTO, permisos, SQL, cifrado y repositorios simulados cubiertos con Jest; transacción real, supertest con base, UI de carga de credenciales y la ejecución de los scripts 011 y 012 pendientes | — | — |
+| HU-34 (sin RF) | Etiquetas y alérgenos del producto | Catálogo avanzado F1 | Asignar y reemplazar etiquetas; código desconocido, inactivo o repetido; 5 vs 6; mapa del catálogo y ETag; script 014 (HU-34) | TC-306, TC-307, TC-308, TC-309, TC-310 | Funcional feliz, Negativa, Estrés | TC-306, TC-309, TC-310 | TC-307 | TC-308 | Parcial: lógica de etiquetas, mapa del catálogo público y ETag cubiertos con Jest; transacción real, supertest con base y la ejecución del script 014 pendientes | — | — |
 | RNF-001 | Integridad del pedido y del mensaje | R1 | 100% de coincidencia en ítems, cantidades y total en 50 pedidos de prueba automatizados; 0 diferencias de total. Cada parte del mensaje de hasta 1500 caracteres; los pedidos más largos se dividen en partes numeradas sin cortar ítems. | TC-108, TC-110, TC-181, TC-182 | Funcional feliz, Negativa, Estrés, Límite | TC-110 | TC-181 | TC-182 | Pendiente | — | — |
 | RNF-002 | Tiempo de carga del self-order | R2 | carga < 3 s en 4G simulada (Lighthouse); LCP ≤ 2,5 s; puntaje Lighthouse de performance ≥ 80. | TC-111, TC-183, TC-184, TC-185 | Funcional feliz, Negativa, Estrés, Performance | TC-183 | TC-184 | TC-185 | Pendiente | — | — |
 | RNF-003 | Tiempo de respuesta de la API | R2 | p95 < 500 ms con 50 usuarios concurrentes en catálogo y creación de órdenes (k6); tasa de error < 1%. | TC-112, TC-186, TC-187, TC-188, TC-251 | Funcional feliz, Negativa, Estrés, Performance | TC-186 | TC-187 | TC-188, TC-251 | Pendiente | — | — |
@@ -617,6 +624,7 @@ Lectura hacia atrás: BUG-001 → TC-034 → RF-012 → HU-07. Con eso se identi
 | HU-31 | Personalización del catálogo público | R2 | Sin RF (solicitud de cambio) | TC-252, TC-253, TC-254, TC-255, TC-256, TC-257, TC-258, TC-259, TC-260, TC-261, TC-262, TC-263, TC-264, TC-265, TC-266, TC-267 |
 | HU-32 | Crear órdenes desde el backoffice | R2 | Sin RF (solicitud de cambio) | TC-268, TC-269, TC-270, TC-271, TC-272, TC-273, TC-274, TC-275 |
 | HU-33 | Medios de pago y estado del pago | Posterior al MVP | Sin RF (solicitud de cambio) | TC-276, TC-277, TC-278, TC-279, TC-280, TC-281, TC-282, TC-283, TC-284, TC-285, TC-286, TC-287, TC-288, TC-289, TC-290, TC-291, TC-292, TC-293, TC-294, TC-295, TC-296, TC-297, TC-298, TC-299, TC-300, TC-301, TC-302, TC-303, TC-304, TC-305 |
+| HU-34 | Etiquetas y alérgenos del producto | Catálogo avanzado F1 | Sin RF (solicitud de cambio) | TC-306, TC-307, TC-308, TC-309, TC-310 |
 
 ### Cobertura mínima de tres casos por requerimiento
 
@@ -1072,8 +1080,8 @@ Manual (backend running with the dev seed, owner token of `local1`):
 - `GET /categories?store_id=<uuid>`: ordered by `sort_order`, `name`; store of another tenant: 404 `STORE_NOT_FOUND`; missing or non-UUID `store_id`: 400.
 - `PATCH`/`DELETE` with a category id of another tenant: 404; non-UUID id: 400; delete with products: 409 `CATEGORY_HAS_PRODUCTS`.
 - Employee token: 403 on POST, PATCH and DELETE.
-- SKU: `POST` without `sku`: 400. Same SKU twice in the same tenant, in two stores and with different case (`ab-1` / `AB-1`): second returns 409 `SKU_ALREADY_EXISTS`. Same SKU in another tenant: 201. `PATCH` of a legacy product (null `sku`) without `sku`: 400 `SKU_REQUIRED`; with `sku`: 200. Apply `database/scripts/003_products_gluten_free_sku.sql` twice: no error (idempotent). A concurrent duplicate hits the unique index and also returns 409.
-- Mobile (`product-rules.test.ts`): SKU required, max 64, 409/400 messages in Spanish. Backoffice editor: SKU field and "Sin TACC" switch present; editing a legacy product requires filling the SKU.
+- SKU: `POST` without `sku`: 400. Same SKU twice in the same tenant, in two stores and with different case (`ab-1` / `AB-1`): second returns 409 `SKU_ALREADY_EXISTS`. Same SKU in another tenant: 201. `PATCH` of a legacy product (null `sku`) without `sku`: 400 `SKU_REQUIRED`; with `sku`: 200. A concurrent duplicate hits the unique index and also returns 409.
+- Mobile (`product-rules.test.ts`): SKU required, max 64, 409/400 messages in Spanish. Backoffice editor: SKU field and the "Etiquetas" multi-select (active tags only; an inactive tag already assigned can be removed but not re-added); editing a legacy product requires filling the SKU.
 - Supertest cases TC-026..TC-029 stay pending (no e2e harness with a test DB yet); the pg error mapping (23505, 23503) is only verified manually.
 
 ### Products (#51, RF-011/RF-013)
@@ -1083,7 +1091,7 @@ Automated (`backend/test/products/products.use-cases.spec.ts`, mocked repositori
 - Get: 404 `PRODUCT_NOT_FOUND` for a missing or other-tenant id.
 - Create: 404 `STORE_NOT_FOUND`; 404 `CATEGORY_NOT_FOUND` when the category belongs to another store; price `0`, `0.00`, `0.0`, `-1` rejected with 400, `0.01` accepted (TC-031/TC-032 price logic); defaults (`is_available` true, `sort_order` 0, `description` null, name trimmed); 422 `PRODUCT_LIMIT_REACHED` at 200 products, 199 accepted.
 - Update: 400 with no fields; price 0 rejected; undefined keys are not forwarded; `description: null` is forwarded; 404 `PRODUCT_NOT_FOUND`; changing `category_id` validates the category against the product's store.
-- SKU: create requires `sku` (DTO) and trims it; duplicate in the tenant (checked through the repository, any store or case) returns 409 `SKU_ALREADY_EXISTS`; `gluten_free` defaults to `false`; update of a product without stored SKU and no `sku` in the body returns 400 `SKU_REQUIRED`; update with a taken `sku` (excluding the product itself) returns 409; PATCH DTO rejects `null`, blank and over-64 `sku`.
+- SKU: create requires `sku` (DTO) and trims it; duplicate in the tenant (checked through the repository, any store or case) returns 409 `SKU_ALREADY_EXISTS`; `tags` defaults to `[]` and is validated against the closed list (the four tag errors are in the tags section); update of a product without stored SKU and no `sku` in the body returns 400 `SKU_REQUIRED`; update with a taken `sku` (excluding the product itself) returns 409; PATCH DTO rejects `null`, blank and over-64 `sku`.
 - Delete: 404 `PRODUCT_NOT_FOUND`; returns `image_path` for later file cleanup (T4).
 - Response: `image_path` maps to `image_url` (`/media/<path>` or `null`) and is not exposed.
 
@@ -1106,14 +1114,35 @@ Automated (`backend/test/products/get-public-catalog.use-case.spec.ts`, mocked r
 - Store and catalog are looked up with the tenant id; `is_available = true` filtering, ordering and omission of empty categories are done in SQL (not covered by Jest).
 - Empty catalog returns `categories: []`.
 - Lines are grouped by category keeping the received order.
-- Product shape: `product_id`, `name`, `description` (null kept), `price`, `image_url` (`/media/<path>` or `null`), `gluten_free`; no `store_id`, `is_available` or `sku`.
+- Product shape: `product_id`, `name`, `description` (null kept), `price`, `image_url` (`/media/<path>` or `null`), `tags` (array of codes ordered by `sort_order`, `[]` when the product has none); no `store_id`, `is_available` or `sku`. The root `tags` map carries `label`/`icon`/`color` only for the codes used in the catalog (`{}` when none).
 
 Manual (backend running with the dev seed, `X-Tenant-Slug: local1`, no token):
 - `GET /public/stores/<slug>/catalog`: 200; only available products; categories by `sort_order`, `name`; a category with all products unavailable is absent.
 - Unknown slug, deactivated store, or slug of another tenant: 404 `STORE_NOT_FOUND`. Unknown tenant: 404 `TENANT_NOT_FOUND`.
 - Set a product `is_available=false` via PATCH, then repeat the GET: it is gone (TC-038).
-- Menu: the "Sin TACC" mark (accessibilityLabel `Sin TACC`) appears in the product card and detail sheet only when `gluten_free` is true; it is absent otherwise.
+- Menu: each product renders its `tags` resolved with the catalog `tags` map; the card shows at most 2 (the `sin_tacc` PNG counts as one) and the detail sheet shows all (up to 5), each chip with its own `accessibilityLabel`; a product without tags shows none.
 - Supertest cases (TC-038, TC-040..TC-042) stay pending (no e2e harness with a test DB yet); the SQL ordering and filtering are only verified manually.
+
+### Etiquetas y alérgenos del producto (catálogo avanzado F1, sin RF)
+
+Automated (`cd backend && npm test`):
+- `products/product-tag.spec.ts`: `validateTagCodes` trims and drops blank codes, accepts empty input, rejects an unknown code with `TAG_NOT_FOUND`, a new inactive code with `TAG_INACTIVE`, a repeated code with `TAG_DUPLICATED` (all with `details.code`), accepts an inactive code the product already had, accepts up to 5 and rejects the sixth with `TOO_MANY_TAGS` (`details.limit` 5, `details.count` 6). Mirror of the closed presentation allowlists: `TAG_ICONS` and `TAG_COLORS` without duplicates and every icon token used by the script `014` seed belongs to the allowlist.
+- `products/products.use-cases.spec.ts`: create defaults `tag_codes: []`, passes the trimmed/validated codes, and the four tag errors stop the write; update replaces the whole set (`tag_codes` forwarded), allows a PATCH with only `tags` (and `[]` clears them), does not touch tags when they are absent, and keeps an inactive tag already assigned.
+- `products/get-public-catalog.use-case.spec.ts`: `tags: string[]` per product ordered by `sort_order` (links arrive unordered), root `tags` map with `label`/`icon`/`color` only for the used codes (inactive used tags included), `{}` and `[]` without tags, and one `findTagsByProductIds` call with the catalog product ids (no N+1).
+- `products/public-catalog-cache.spec.ts`: the `ETag` changes when only the tag metadata of the catalog changes; `Cache-Control: public, max-age=5`, `Vary: X-Tenant-Slug` and the 304 stay.
+- `products/update-dto-null.spec.ts`: PATCH rejects `tags: null` and non-array or non-string values; POST accepts an optional string array (and treats `null` as absent); neither DTO exposes `gluten_free`.
+- `roles/route-permissions.spec.ts`: `GET /tags` declares exactly `products:read` (the employee has it).
+- `products/list-tags.use-case.spec.ts`: `GET /tags` maps `label_es` to `label`, keeps `icon`, `color`, `sort_order` and `is_active`, includes inactive tags and preserves the repository order.
+
+Automated (`cd mobile && npm test`):
+- `src/lib/product-tags.test.ts`: mirror of `TAG_ICONS` and `TAG_COLORS` against the backend allowlist, inherited keys (`toString`, `constructor`) resolve to no glyph, tag resolution keeps order and drops codes without metadata, the card shows at most 2 tags (`sin_tacc` included) and the card accessibility label includes the tag labels.
+- `src/lib/api-catalog-tags.test.ts`: `getPublicCatalog` without `tags` returns `{}` and `[]` per product, ignores invalid entries and non-string codes, and an unknown color falls back to `accent`.
+
+Manual (requires a database and a running backend):
+- `POST`/`PATCH /products` with `tags`; a tag of another product or a code of another tenant's catalog never leaks (RNF-012); a product of another tenant returns 404 on `POST`/`PATCH`.
+- `GET /tags` with the owner, root and employee tokens: 200 with the six tags ordered by `sort_order`; without a token: 401; a user that is not a member: 403.
+- Apply `database/scripts/014_product_tags.sql` twice over a clean database and over one with data: the second run changes nothing; a product with `gluten_free = true` ends with the `sin_tacc` tag and the `gluten_free` column no longer exists.
+- Supertest with a test database stays pending (same gap as the rest of the backend); the real transaction and `unnest` replacement are only verified manually.
 
 ### Personalización del catálogo público (HU-31, sin RF)
 

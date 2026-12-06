@@ -1,0 +1,111 @@
+# Pendiente: catálogo avanzado
+
+Estado: planificación con decisiones transversales aprobadas. Sin análisis, diseño ni aprobación de desarrollo. Sin RF, estimación en horas ni release asignado. Este documento fija objetivo, alcance, fases y decisiones abiertas; cada fase pasa después por análisis, diseño y aprobación antes de tocar código.
+
+## Objetivo
+
+Que el catálogo modele lo que un comercio gastronómico necesita para vender: precios configurables y condicionales, variantes, modificadores, combos, disponibilidad por día y horario, etiquetas y menús compartidos entre locales.
+
+## Situación actual (verificada en el código)
+
+- `products` (`backend/src/products/domain/product.entity.ts`): un solo `price`, un solo `category_id`, `is_available`, `sku` y `gluten_free`. Cuelga del local (`store_id`).
+- `categories` (`backend/src/categories/domain/category.entity.ts`): plana, sin jerarquía ni horarios. Cuelga del local (`store_id`).
+- El catálogo es por local por decisión de R1 (`docs/modelo-datos.md`, sección 3). El SKU, en cambio, ya es único por tenant (`docs/testing.md`).
+- `order_items` es plano: `product_id`, `product_name`, `unit_price`, `quantity` (SMALLINT, de 1 a 50) y `line_total` generado. No admite opciones elegidas ni líneas hijas.
+- Consumidores del precio y de la línea del pedido: `orders/application/place-order.ts` (recalcula precios en el servidor, RNF-001), el mensaje de WhatsApp (`orders/domain/whatsapp-message.ts`), el checkout de Mercado Pago (`payments/application/create-mercadopago-checkout.use-case.ts`), el carrito y la tarjeta del autopedido y el editor de productos del backoffice (`mobile/`).
+- `stores` no tiene zona horaria.
+
+## Alcance
+
+Incluido (confirmado por el usuario):
+
+| Bloque | Contenido |
+| --- | --- |
+| Etiquetas y alérgenos | Reemplazan y generalizan `gluten_free` (vegano, vegetariano, picante, sin TACC, nuevo, etc.). |
+| Disponibilidad | Por producto y por categoría, según días de la semana y franjas horarias. |
+| Precios | El precio sale de `products` a una tabla propia: un producto tiene varios precios. Cada precio puede tener, de forma simplificada, fechas (desde y hasta) y horario (días de la semana y franja horaria). Cubre el precio base, el promocional (con fechas) y el de horario (happy hour). |
+| Menús | Se crean a nivel tenant y se asocian a uno o más locales del tenant. |
+| Variantes o tamaños | Chica, mediana, grande; cambian el precio base. |
+| Modificadores | Grupos con mínimo, máximo, obligatorio, selección única o múltiple, recargo, opción por defecto, cantidad por opción y opción para quitar ingredientes. Reutilizables entre productos. |
+| Combos | Fijo (cerrado, el precio lo lleva el combo), configurable (slots con opciones y recargo por opción premium) y upgrade (agrandar por un adicional). |
+| Hijos de combo | Con cantidad, recargo y sus propios modificadores. |
+
+Excluido:
+
+- Modificadores anidados (una opción que abre otro grupo).
+- Combo mitad y mitad.
+- Tipos de precio (por ejemplo `PRECIO_FINAL` y `PRECIO_SIN_IVA`) y la configuración de varios precios visibles en la tarjeta. Quitado por el usuario; puede volver más adelante sobre la tabla de precios.
+- Venta por peso o unidad de medida (cantidad no entera). Quitada por el usuario por el momento. Si vuelve, considerar primero presentaciones fijas como variantes (1/4 kg, 1/2 kg, 1 kg); el peso libre choca con el pago online anticipado, porque el peso real se conoce al pesar.
+- Precio por canal y precio abierto.
+- Subcategorías, producto en varias categorías.
+- Estación de cocina, alícuota de IVA y costo del producto.
+- Control de stock.
+- Promociones (2x1, descuentos, combos automáticos): módulo propio, fuera de este documento.
+
+## Fases (de menor a mayor esfuerzo)
+
+El tamaño es relativo (S, M, L, XL) y preliminar; la estimación en horas sale del análisis de cada fase. El orden respeta el esfuerzo salvo donde una dependencia lo impide.
+
+| Fase | Contenido | Tamaño | Depende de | Toca pedidos |
+| --- | --- | --- | --- | --- |
+| F1 | Etiquetas y alérgenos | S | | No |
+| F2 | Disponibilidad por días y horarios (producto y categoría) | S-M | | Sí: validar disponibilidad al crear el pedido |
+| F3 | Precios en tabla aparte, con fechas y horario | M | F2 (misma forma de días y franja) | Sí: precio vigente al crear el pedido |
+| F4 | Menús por tenant asociados a locales | L | Decisión D2 | Indirecto: catálogo público |
+| F5 | Variantes y modificadores (grupos de opciones) | L-XL | F3 | Sí: líneas con opciones |
+| F6 | Combos y sus hijos | XL | F5 | Sí: líneas jerárquicas |
+
+Notas del orden:
+
+- F2 va antes que F3 para que el horario del precio use la misma forma de días y franja que la disponibilidad.
+- F3 migra el `price` actual de cada producto a un precio sin fechas ni horario, para que el catálogo y los pedidos sigan funcionando igual.
+- F4 no es grande por pantallas sino porque obliga a mover el catálogo del local al tenant (D2). Con D2 aprobada, F1 a F3 se diseñan ya sobre productos y categorías del tenant, aunque la migración de datos se implemente en F4.
+- F5 y F6 comparten el cambio de `order_items`; F6 reutiliza el modelo de F5.
+
+## Diagrama de dependencias
+
+```mermaid
+flowchart LR
+    F1[F1 Etiquetas]
+    F2[F2 Disponibilidad] --> F3[F3 Precios con fechas y horario]
+    F3 --> F5[F5 Variantes y modificadores]
+    D2{{D2 Dueño del catálogo}} --> F4[F4 Menús]
+    F5 --> F6[F6 Combos]
+```
+
+## Decisiones
+
+| ID | Decisión | Estado | Recomendación y motivo |
+| --- | --- | --- | --- |
+| D1 | ¿Combos e hijos de combo son productos o entidades aparte? | APROBADA | Productos. El combo es un producto de tipo combo y sus hijos son productos existentes referenciados. Así comparten precios, disponibilidad, etiquetas, imagen, menús y carrito sin duplicar reglas. Un hijo que no se vende suelto simplemente no se incluye en el menú. Alternativa: entidad `combo` propia; más simple de leer al principio pero duplica precio, disponibilidad y etiquetas. |
+| D2 | ¿Dónde vive el catálogo: local o tenant? | APROBADA | Productos y categorías pasan del local al tenant; el menú elige qué productos se ofrecen y se asocia a locales. Implica migrar datos de varios locales y cambiar el contrato del API. Queda abierto en D10 qué se conserva por local. |
+| D10 | ¿Qué se conserva por local con el catálogo en el tenant? | PENDIENTE | Se resuelve en el análisis. Candidatos: "agotado hoy" por local y cómo migrar productos y categorías repetidos entre locales del mismo tenant. |
+| D3 | Precios en tabla aparte, sin tipos de precio | APROBADA | Un producto tiene varios precios; cada uno con fechas y horario opcionales, simplificado. Se descartaron por ahora los tipos de precio y los varios precios visibles en la tarjeta. |
+| D4 | ¿Qué precio se cobra cuando varios aplican al mismo momento? | APROBADA | Cada producto tiene un único precio base (sin fechas ni horario, obligatorio). Los precios con fechas u horario no pueden superponerse entre sí (se valida al guardar). En cada momento se cobra el condicionado que aplica; si ninguno aplica, el base. La tarjeta muestra ese mismo precio. Alternativa: un campo de prioridad; más flexible, pero menos predecible para el comercio. |
+| D5 | Etiquetas: lista cerrada o definidas por cada tenant | APROBADA | Híbrida: lista cerrada de plataforma guardada en tabla, con códigos estables, metadatos enviados en el catálogo público y sin CRUD por tenant por ahora. Detalle y valores por defecto en `docs/pendientes/catalogo-avanzado-f1-analisis.md`. |
+| D6 | Zona horaria para disponibilidad y precio por horario | APROBADA | Zona horaria IANA por local (columna nueva en `stores`, hoy no existe), con `America/Argentina/Buenos_Aires` por defecto. Se descartó una zona única por tenant porque falla con locales en distintas zonas. |
+| D7 | Cantidad decimal en el pedido para venta por peso | RECHAZADA | La venta por peso queda fuera de alcance por el momento; `order_items.quantity` sigue entera de 1 a 50. |
+| D8 | Forma de `order_items` con opciones y combos | APROBADA | Líneas padre e hijas en la misma tabla: cada opción elegida y cada hijo de combo es una línea que apunta a su línea padre, con snapshot de nombre y precio. El total es la suma de todas las líneas; los pedidos viejos quedan como líneas sin hijas. Se diseña completo en F5 (opciones y combos) para cambiar `order_items` una sola vez. Afecta la inserción del pedido, el backoffice, WhatsApp, Mercado Pago y métricas. Se descartó guardar las opciones como JSON en la línea padre porque complica las métricas y oculta reglas de precio. |
+| D9 | Promociones fuera del catálogo | APROBADA | Módulo propio posterior; no se mezcla con la tabla de precios. |
+
+## Impacto esperado (a confirmar en el análisis)
+
+- Base de datos: tablas nuevas de etiquetas, franjas, precios por producto (con fechas y horario), menús, grupos de opciones y componentes de combo; cambios en `products`, `categories`, `order_items` y posiblemente `stores`. Scripts SQL idempotentes como el resto (`docs/modelo-datos.md`, sección 8).
+- API: cambia la forma del producto (`docs/api.md`), el catálogo público y el body de creación del pedido. Es un cambio de contrato con consumidores en web y backoffice.
+- Pedidos: recálculo de precios en el servidor (RNF-001) con opciones, combos, precio vigente y disponibilidad; mensaje de WhatsApp y checkout de Mercado Pago.
+- Autopedido: tarjeta con el precio vigente, hoja de detalle con opciones y combos, carrito con líneas compuestas.
+- Backoffice: editor de producto, editor de precios del producto, etiquetas, franjas, grupos de opciones, combos y menús.
+- Rendimiento: el catálogo público suma joins; vigilar el presupuesto de `perf/README.md` y el `ETag` actual.
+
+## Riesgos
+
+| Riesgo | Impacto | Mitigación |
+| --- | --- | --- |
+| Diseñar F1 a F3 sobre el catálogo por local y migrarlo en F4 | Retrabajo de datos y contrato | D2 aprobada antes del diseño; las tablas nuevas de F1 a F3 cuelgan de `product_id` y `category_id`, no de `store_id`, para que la migración de F4 no las toque |
+| Cambiar `order_items` dos veces (F5 y F6) | Dos migraciones y dos cambios de contrato | Diseñar D8 completo (opciones y combos) en F5 aunque los combos se implementen en F6 |
+| Pérdida de integridad del total con precios condicionales | Cobro incorrecto | El servidor sigue siendo la única fuente del precio; pruebas de precio vigente en bordes de franja y vigencia |
+| Pedidos históricos ilegibles tras el cambio | Reportes y métricas rotos | Las líneas guardan snapshot completo; los pedidos viejos quedan como líneas simples |
+
+## Próximo paso
+
+Análisis de F1. Las decisiones transversales (D1, D2, D3, D4, D6, D8) están aprobadas. D5 aprobada en el análisis de F1. Queda abierta D10 (qué se conserva por local, se resuelve con datos reales en el análisis de F4).

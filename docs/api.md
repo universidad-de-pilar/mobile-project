@@ -81,6 +81,8 @@ Códigos de error de R2 de la personalización del catálogo (HU-31): `INVALID_T
 
 Códigos de error de la base de pagos (entrega 1 de `docs/pendientes/metodos-de-pago.md`, HU-33): `INVALID_PAYMENT_TRANSITION` (409, `details: { "from", "to" }`), `AT_LEAST_ONE_PAYMENT_METHOD` (409), `PAYMENT_METHOD_REQUIRED` (400) y `PAYMENT_METHOD_NOT_OFFERED` (400, `details: { "payment_method" }`).
 
+Códigos de error de etiquetas del catálogo avanzado F1 (sin RF): `TAG_NOT_FOUND`, `TAG_INACTIVE` y `TAG_DUPLICATED` (400, `details: { "code" }`) y `TOO_MANY_TAGS` (400, `details: { "limit", "count" }`). Se usan en `POST` y `PATCH /products` (sección 6).
+
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
 ### 1.5 Paginación, fechas y dinero
@@ -538,8 +540,6 @@ Esquema `Category`:
 | `store_id` | UUID de un local del tenant, obligatorio |
 | `name` | texto 1 a 80 caracteres (se recortan espacios), obligatorio |
 | `sort_order` | entero, opcional, por defecto 0 |
-| `sku` | texto 1 a 64 (se recorta), obligatorio; único por comercio sin distinguir mayúsculas, entre todos sus locales |
-| `gluten_free` | booleano, opcional, por defecto `false` |
 
 - Respuesta **201**: `Category`. Errores: 404 `STORE_NOT_FOUND`; 409 `CATEGORY_NAME_TAKEN` (mismo nombre en el local sin distinguir mayúsculas).
 
@@ -556,11 +556,11 @@ Esquema `Product`:
 ```json
 { "product_id": "7c2b…", "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml",
   "description": "Sin gas", "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
-  "is_available": true, "sort_order": 0, "sku": "AGUA-500", "gluten_free": false,
+  "is_available": true, "sort_order": 0, "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
   "created_at": "…", "updated_at": "…" }
 ```
 
-`image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `gluten_free` marca el producto "Sin TACC".
+`image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo.
 
 ### `GET /products?store_id=<uuid>&category_id=<uuid>&is_available=<true|false>`
 - Permiso: `products:read`. RF-011, RF-013. `store_id` obligatorio; los otros dos filtros son opcionales. Respuesta 200: arreglo de `Product` ordenado por `sort_order`, `name`. Errores: 404 `STORE_NOT_FOUND`.
@@ -574,7 +574,8 @@ Esquema `Product`:
 
 ```json
 { "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml", "description": "Sin gas",
-  "price": "1500.00", "is_available": true, "sort_order": 0, "sku": "AGUA-500", "gluten_free": false }
+  "price": "1500.00", "is_available": true, "sort_order": 0, "sku": "AGUA-500",
+  "tags": ["sin_tacc", "nuevo"] }
 ```
 
 | Campo | Regla |
@@ -586,12 +587,13 @@ Esquema `Product`:
 | `price` | dinero (ver 1.5), mayor que 0, hasta `9999999.99`, obligatorio |
 | `is_available` | booleano, opcional, por defecto `true` |
 | `sort_order` | entero, opcional, por defecto 0 |
+| `tags` | arreglo de códigos de etiqueta, opcional (ausente = producto sin etiquetas); máximo 5, sin repetidos y solo códigos activos |
 
 - Respuesta **201**: `Product` con `image_url: null`. La imagen se sube aparte (`PUT /products/:id/image`).
-- Errores: 400 precio menor o igual a 0 o con más de 2 decimales; 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
+- Errores: 400 precio menor o igual a 0 o con más de 2 decimales; 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
 
 ### `PATCH /products/:productId`
-- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `gluten_free` (mismas reglas, al menos uno). Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED` incluido); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`.
+- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `tags` (mismas reglas, al menos uno). Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED` y los cuatro códigos de etiquetas incluidos); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`.
 
 ### `DELETE /products/:productId`
 - Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen. Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
@@ -605,6 +607,20 @@ Esquema `Product`:
 
 ### `DELETE /products/:productId/image`
 - Permiso: `products:update`. RF-012. Respuesta 200: `Product` con `image_url: null`. Errores: 404.
+
+### `GET /tags`
+- Permiso: `products:read` (reutilizado; el editor ya exige `products:*` y la lista no es sensible). Catálogo avanzado F1, sin RF.
+- Respuesta **200**: arreglo de etiquetas de plataforma ordenado por `sort_order`, **incluidas las inactivas** (el editor las necesita para mostrar las que ya tiene asignadas un producto):
+
+```json
+[
+  { "code": "sin_tacc", "label": "Sin TACC", "icon": null, "color": "accent", "sort_order": 1, "is_active": true },
+  { "code": "vegano", "label": "Vegano", "icon": "leaf", "color": "success", "sort_order": 2, "is_active": true }
+]
+```
+
+- `label` es el texto en español que pinta el cliente; `icon` y `color` son tokens, nunca rutas ni colores hexadecimales (`icon` es `null` en `sin_tacc`, que se pinta con su imagen PNG; `color` es `accent`, `success` o `danger`). La lista es global (no depende del local) y la semilla vive en `database/scripts/014_product_tags.sql`.
+- Errores: solo los comunes de la sección 1.4 (401 sin sesión, 403 sin permiso o sin pertenencia al comercio).
 
 ## 6.1 Backoffice: apariencia del catálogo público (`/catalog-theme`)
 
@@ -1153,9 +1169,14 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
     { "category_id": "3f1a…", "name": "Bebidas",
       "products": [
         { "product_id": "7c2b…", "name": "Agua 500 ml", "description": "Sin gas",
-          "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp", "gluten_free": false }
+          "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
+          "tags": ["sin_tacc", "vegano"] }
       ] }
   ],
+  "tags": {
+    "sin_tacc": { "label": "Sin TACC", "icon": null, "color": "accent" },
+    "vegano": { "label": "Vegano", "icon": "leaf", "color": "success" }
+  },
   "theme": {
     "palette": "ocean", "font": "sans", "categoryStyle": "list", "cardVariant": "compact",
     "backgroundType": "image",
@@ -1164,7 +1185,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 }
 ```
 
-`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `gluten_free` indica "Sin TACC"; el SKU no se expone públicamente. Catálogo vacío: `"categories": []`.
+`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`.
 
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
 - Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Un cambio del catálogo o del tema publicado tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
@@ -1317,7 +1338,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `categories:create` | `POST /categories` | sí | no |
 | `categories:update` | `PATCH /categories/:id` | sí | no |
 | `categories:delete` | `DELETE /categories/:id` | sí | no |
-| `products:read` | `GET /products`, `GET /products/:id` | sí | sí |
+| `products:read` | `GET /products`, `GET /products/:id`, `GET /tags` | sí | sí |
 | `products:create` | `POST /products` | sí | no |
 | `products:update` | `PATCH /products/:id`, `PUT` y `DELETE /products/:id/image` | sí | no |
 | `products:delete` | `DELETE /products/:id` | sí | no |
@@ -1359,11 +1380,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 55 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 56 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7, `/tags` 1; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 4 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **75** | |
+| **Total** | **76** | |
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
