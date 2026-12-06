@@ -1,12 +1,12 @@
 # Pendiente: catálogo avanzado
 
-Estado: planificación con decisiones transversales aprobadas. Sin análisis, diseño ni aprobación de desarrollo. Sin RF, estimación en horas ni release asignado. Este documento fija objetivo, alcance, fases y decisiones abiertas; cada fase pasa después por análisis, diseño y aprobación antes de tocar código.
+Estado: planificación con decisiones transversales aprobadas. F1 implementada, revisada y commiteada (`9b2919d`); F2 implementada y revisada, commiteada en backend `0e5abe2` y mobile `ce04c5a`, pendiente de validación del usuario. Sin RF, estimación en horas ni release asignado. Este documento fija objetivo, alcance, fases y decisiones abiertas; cada fase pasa después por análisis, diseño y aprobación antes de tocar código.
 
 ## Objetivo
 
 Que el catálogo modele lo que un comercio gastronómico necesita para vender: precios configurables y condicionales, variantes, modificadores, combos, disponibilidad por día y horario, etiquetas y menús compartidos entre locales.
 
-## Situación actual (verificada en el código)
+## Situación actual (verificada antes de F1 y F2)
 
 - `products` (`backend/src/products/domain/product.entity.ts`): un solo `price`, un solo `category_id`, `is_available`, `sku` y `gluten_free`. Cuelga del local (`store_id`).
 - `categories` (`backend/src/categories/domain/category.entity.ts`): plana, sin jerarquía ni horarios. Cuelga del local (`store_id`).
@@ -14,6 +14,8 @@ Que el catálogo modele lo que un comercio gastronómico necesita para vender: p
 - `order_items` es plano: `product_id`, `product_name`, `unit_price`, `quantity` (SMALLINT, de 1 a 50) y `line_total` generado. No admite opciones elegidas ni líneas hijas.
 - Consumidores del precio y de la línea del pedido: `orders/application/place-order.ts` (recalcula precios en el servidor, RNF-001), el mensaje de WhatsApp (`orders/domain/whatsapp-message.ts`), el checkout de Mercado Pago (`payments/application/create-mercadopago-checkout.use-case.ts`), el carrito y la tarjeta del autopedido y el editor de productos del backoffice (`mobile/`).
 - `stores` no tiene zona horaria.
+
+Retrato previo a las fases: F1 eliminó `gluten_free` y agregó `tags`/`product_tags`; F2 agregó `stores.timezone`, `product_availability_slots` y `category_availability_slots`. El resto de los puntos sigue siendo el punto de partida del plan.
 
 ## Alcance
 
@@ -83,7 +85,7 @@ flowchart LR
 | D3 | Precios en tabla aparte, sin tipos de precio | APROBADA | Un producto tiene varios precios; cada uno con fechas y horario opcionales, simplificado. Se descartaron por ahora los tipos de precio y los varios precios visibles en la tarjeta. |
 | D4 | ¿Qué precio se cobra cuando varios aplican al mismo momento? | APROBADA | Cada producto tiene un único precio base (sin fechas ni horario, obligatorio). Los precios con fechas u horario no pueden superponerse entre sí (se valida al guardar). En cada momento se cobra el condicionado que aplica; si ninguno aplica, el base. La tarjeta muestra ese mismo precio. Alternativa: un campo de prioridad; más flexible, pero menos predecible para el comercio. |
 | D5 | Etiquetas: lista cerrada o definidas por cada tenant | APROBADA | Híbrida: lista cerrada de plataforma guardada en tabla, con códigos estables, metadatos enviados en el catálogo público y sin CRUD por tenant por ahora. Detalle y valores por defecto en `docs/pendientes/catalogo-avanzado-f1-analisis.md`. |
-| D6 | Zona horaria para disponibilidad y precio por horario | APROBADA | Zona horaria IANA por local (columna nueva en `stores`, hoy no existe), con `America/Argentina/Buenos_Aires` por defecto. Se descartó una zona única por tenant porque falla con locales en distintas zonas. |
+| D6 | Zona horaria para disponibilidad y precio por horario | APROBADA (implementada en F2) | Zona horaria IANA por local (columna nueva en `stores`, agregada por el script `015`), con `America/Argentina/Buenos_Aires` por defecto. Se descartó una zona única por tenant porque falla con locales en distintas zonas. |
 | D7 | Cantidad decimal en el pedido para venta por peso | RECHAZADA | La venta por peso queda fuera de alcance por el momento; `order_items.quantity` sigue entera de 1 a 50. |
 | D8 | Forma de `order_items` con opciones y combos | APROBADA | Líneas padre e hijas en la misma tabla: cada opción elegida y cada hijo de combo es una línea que apunta a su línea padre, con snapshot de nombre y precio. El total es la suma de todas las líneas; los pedidos viejos quedan como líneas sin hijas. Se diseña completo en F5 (opciones y combos) para cambiar `order_items` una sola vez. Afecta la inserción del pedido, el backoffice, WhatsApp, Mercado Pago y métricas. Se descartó guardar las opciones como JSON en la línea padre porque complica las métricas y oculta reglas de precio. |
 | D9 | Promociones fuera del catálogo | APROBADA | Módulo propio posterior; no se mezcla con la tabla de precios. |
@@ -108,4 +110,4 @@ flowchart LR
 
 ## Próximo paso
 
-Análisis de F1. Las decisiones transversales (D1, D2, D3, D4, D6, D8) están aprobadas. D5 aprobada en el análisis de F1. Queda abierta D10 (qué se conserva por local, se resuelve con datos reales en el análisis de F4).
+Diseño de F3 (precios en tabla aparte, con fechas y horario). F1 está implementada, revisada y commiteada (`9b2919d`); F2 está implementada y revisada, commiteada en backend `0e5abe2` y mobile `ce04c5a` (análisis y diseño en `docs/pendientes/catalogo-avanzado-f2-analisis.md` y `docs/pendientes/catalogo-avanzado-f2-diseno.md`), pendiente de validación del usuario. Las decisiones transversales (D1, D2, D3, D4, D6, D8) están aprobadas; D5 se aprobó en F1 y D6 se implementó en F2. Queda abierta D10 (qué se conserva por local, se resuelve con datos reales en el análisis de F4).

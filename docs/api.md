@@ -83,6 +83,8 @@ Códigos de error de la base de pagos (entrega 1 de `docs/pendientes/metodos-de-
 
 Códigos de error de etiquetas del catálogo avanzado F1 (sin RF): `TAG_NOT_FOUND`, `TAG_INACTIVE` y `TAG_DUPLICATED` (400, `details: { "code" }`) y `TOO_MANY_TAGS` (400, `details: { "limit", "count" }`). Se usan en `POST` y `PATCH /products` (sección 6).
 
+Códigos de error de disponibilidad por días y horarios del catálogo avanzado F2 (sin RF): los errores de **forma** del DTO (campo faltante, `days` fuera de 1 a 127, hora de inicio o fin con formato inválido —el fin admite además `24:00`— o más de 50 franjas) responden **400 de validación**, sin `code` propio. `INVALID_SLOT` (**422**) se usa solo cuando la forma es válida y `end` es igual o anterior a `start`, incluida una franja nocturna cargada como un solo tramo; `SLOT_OVERLAP` (**422**, `details: { "slots": [i, j] }`) cuando dos franjas comparten día y se cruzan. Ambos se reutilizan de la agenda de pantallas en `POST`/`PATCH /products` y `PATCH /categories/:id` (sección 1.7); `INVALID_TIME_ZONE` (400, ya usado por métricas) se reutiliza en `PATCH /stores/:id`.
+
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
 ### 1.5 Paginación, fechas y dinero
@@ -97,6 +99,28 @@ Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOP
 `WEB_ORIGIN_TEMPLATE` (por ejemplo `https://mostrador.io/{slug}`; en desarrollo `http://localhost:8081/{slug}`), `UPLOADS_DIR`, `WHATSAPP_MAX_PART_CHARS` (1500), `PLAYER_POLL_SECONDS` (30). Ya existen `JWT_SECRET`, `JWT_EXPIRE_SECONDS` y `DB_*`. La conexión con Mercado Pago usa solo `MP_TOKENS_KEY` (32 bytes en base64, clave AES-256-GCM); sin ella el backend arranca y solo responde 503 en los endpoints de credenciales (ver `docs/deploy.md`).
 
 `PUBLIC_API_URL` es el origen público del API (`https://api.mostrador.io` en producción; sin ella se usa `http://localhost:<PORT>`). De ahí se deriva la URL del webhook de Mercado Pago que el comercio pega en el panel de su app (`PUBLIC_API_URL` + `/webhooks/mercadopago`), que se muestra en `GET /payment-methods` como `mercadopago.webhook_url`.
+
+### 1.7 Franjas de disponibilidad (`slots`)
+
+Un producto y una categoría pueden tener cero o más franjas semanales; el campo se llama `slots` y cada franja tiene la forma:
+
+```json
+{ "days": 96, "start": "20:00", "end": "24:00" }
+```
+
+| Campo | Regla |
+| --- | --- |
+| `days` | máscara de bits de los días: lunes=1, martes=2, miércoles=4, jueves=8, viernes=16, sábado=32, domingo=64 (entero 1 a 127; de lunes a viernes = 31, fin de semana = 96) |
+| `start` | `HH:MM` de 24 h, de `00:00` a `23:59` |
+| `end` | `HH:MM` de 24 h, de `00:00` a `23:59`, o `"24:00"` como último minuto del día. Debe ser posterior a `start` |
+
+- El intervalo es `[start, end)` con fin exclusivo: a las `08:00` exactas con franja 08:00–12:00 se está dentro; a las `12:00` exactas, fuera.
+- Una franja **no cruza la medianoche**. `20:00`–`02:00` se guarda como dos franjas: `{ "days": 96, "start": "20:00", "end": "24:00" }` y `{ "days": 65, "start": "00:00", "end": "02:00" }` (la madrugada cae en el día siguiente: sábado+domingo pasan a domingo+lunes). El atajo "Termina al día siguiente" del editor genera el par y rota la máscara.
+- `"24:00"` se admite **solo como `end`** y solo en franjas de disponibilidad. La agenda de pantallas conserva su validación (máximo `23:59`, sin `24:00`) y su evaluación con el reloj del dispositivo, sin zona horaria del local.
+- `slots: []` significa "sin restricción horaria" (siempre disponible si `is_available = true`). En `POST /products`, `null` equivale a ausente; en `PATCH`, `slots` ausente significa "sin cambios", `slots: []` quita todas y `slots: null` responde 400. Los errores de forma (campo faltante, `days` fuera de 1 a 127, hora con formato inválido —el fin admite además `24:00`—, más de 50 franjas) responden 400 de validación; con forma válida, `end` igual o anterior a `start` (incluida una nocturna en un solo tramo) responde 422 `INVALID_SLOT` y el solape 422 `SLOT_OVERLAP`.
+- Máximo 50 franjas por producto o categoría; la franja 51 responde 400 de validación (no hay `code` propio).
+- La disponibilidad efectiva es `is_available` AND (la categoría no tiene franjas o ahora cae en una) AND (el producto no tiene franjas o ahora cae en una), evaluada en la zona horaria del local. Se guarda aunque la ventana del producto no intersecte la de su categoría: el producto simplemente no se puede pedir en ningún tramo.
+- Las franjas se devuelven ordenadas por `days`, `start` y `end`.
 
 ## 2. Autenticación existente (no se renombra)
 
@@ -416,11 +440,13 @@ Esquema `Store`:
 
 ```json
 { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo", "address": "Av. Santa Fe 1234",
-  "phone": "+541145550000", "whatsapp_number": "+5491112345678", "is_active": true,
-  "created_at": "2026-11-02T12:00:00.000Z", "self_order_url": "http://localhost:8081/local1/palermo" }
+  "phone": "+541145550000", "whatsapp_number": "+5491112345678", "timezone": "America/Argentina/Buenos_Aires",
+  "is_active": true, "created_at": "2026-11-02T12:00:00.000Z", "self_order_url": "http://localhost:8081/local1/palermo" }
 ```
 
 `self_order_url` es de solo lectura: URL del autopedido del local (origen del tenant + `/` + `slug` del local), la misma que va en los QR.
+
+`timezone` es la zona horaria IANA del local, la misma que se usa para evaluar la disponibilidad del catálogo y del pedido. Se guarda el string tal cual (sin normalizar alias) y la valida el servidor con `Intl` al escribirla; por defecto es `America/Argentina/Buenos_Aires` (también para las filas existentes antes del script `015`).
 
 ### `GET /stores`
 - Permiso: `stores:read`. RF-003. Respuesta 200: arreglo de `Store` del tenant (en R1, uno).
@@ -433,7 +459,7 @@ Esquema `Store`:
 - Request (todos los campos opcionales, al menos uno):
 
 ```json
-{ "name": "Palermo Centro", "address": "Av. Santa Fe 1234", "phone": "+541145550000", "whatsapp_number": "+5491112345678" }
+{ "name": "Palermo Centro", "address": "Av. Santa Fe 1234", "phone": "+541145550000", "whatsapp_number": "+5491112345678", "timezone": "America/Argentina/Buenos_Aires" }
 ```
 
 | Campo | Regla |
@@ -442,9 +468,10 @@ Esquema `Store`:
 | `address` | texto hasta 255 o `null` |
 | `phone` | texto hasta 50 o `null` |
 | `whatsapp_number` | E.164 `^\+[1-9][0-9]{7,14}$` o `null` para borrarlo. `null` deja al local sin WhatsApp: los pedidos se siguen registrando y solo se omite `wa.me` |
+| `timezone` | zona IANA válida (p. ej. `America/Argentina/Buenos_Aires`), hasta 64 caracteres; se recorta. La validez la decide el servidor con `Intl` |
 
 - `slug` e `is_active` no se modifican en R1 (el slug forma parte de los QR ya impresos; la baja de locales es R2).
-- Respuesta 200: `Store` actualizado. Errores: 400 número inválido (`message` indica el formato internacional); 404 `STORE_NOT_FOUND`.
+- Respuesta 200: `Store` actualizado. Errores: 400 número inválido (`message` indica el formato internacional); 400 `INVALID_TIME_ZONE` (zona IANA desconocida; no se toca la base); 404 `STORE_NOT_FOUND`.
 
 ## 4.1 Backoffice: empleados (`/employees`)
 
@@ -521,11 +548,14 @@ Esquema `Category`:
 
 ```json
 { "category_id": "3f1a…", "store_id": "9d3e…", "name": "Bebidas", "sort_order": 1,
+  "slots": [ { "days": 127, "start": "08:00", "end": "12:00" } ],
   "created_at": "…", "updated_at": "…" }
 ```
 
+`slots` son las franjas de disponibilidad de la categoría (forma y semántica en 1.7); `[]` significa que la categoría no restringe el horario de sus productos.
+
 ### `GET /categories?store_id=<uuid>`
-- Permiso: `categories:read`. RF-010. `store_id` obligatorio. Respuesta 200: arreglo de `Category` ordenado por `sort_order`, `name`. Errores: 404 `STORE_NOT_FOUND`.
+- Permiso: `categories:read`. RF-010. `store_id` obligatorio. Respuesta 200: arreglo de `Category` ordenado por `sort_order`, `name`, con `slots`. Errores: 404 `STORE_NOT_FOUND`.
 
 ### `POST /categories`
 - Permiso: `categories:create`. RF-010, HU-06.
@@ -541,10 +571,10 @@ Esquema `Category`:
 | `name` | texto 1 a 80 caracteres (se recortan espacios), obligatorio |
 | `sort_order` | entero, opcional, por defecto 0 |
 
-- Respuesta **201**: `Category`. Errores: 404 `STORE_NOT_FOUND`; 409 `CATEGORY_NAME_TAKEN` (mismo nombre en el local sin distinguir mayúsculas).
+- Respuesta **201**: `Category` con `slots: []`. El alta no acepta `slots`: si se envía, se descarta sin error (whitelist del DTO) y las franjas de la categoría se cargan después con `PATCH /categories/:categoryId`. Errores: 404 `STORE_NOT_FOUND`; 409 `CATEGORY_NAME_TAKEN` (mismo nombre en el local sin distinguir mayúsculas).
 
 ### `PATCH /categories/:categoryId`
-- Permiso: `categories:update`. RF-010. Body: `name` y/o `sort_order` (mismas reglas). Respuesta 200: `Category`. Errores: 404; 409 `CATEGORY_NAME_TAKEN`.
+- Permiso: `categories:update`. RF-010. Body: `name`, `sort_order` y/o `slots` (mismas reglas; `slots` ausente deja las franjas como están, `[]` las quita). Respuesta 200: `Category` con sus franjas ordenadas. Errores: 400 validación; 404; 409 `CATEGORY_NAME_TAKEN`; 422 `INVALID_SLOT` y 422 `SLOT_OVERLAP` (ver 1.7).
 
 ### `DELETE /categories/:categoryId`
 - Permiso: `categories:delete`. RF-010, HU-06. Respuesta **204** sin cuerpo. Errores: 404; 409 `CATEGORY_HAS_PRODUCTS` (tiene productos asociados).
@@ -557,13 +587,14 @@ Esquema `Product`:
 { "product_id": "7c2b…", "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml",
   "description": "Sin gas", "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
   "is_available": true, "sort_order": 0, "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
+  "slots": [ { "days": 31, "start": "12:00", "end": "15:00" }, { "days": 31, "start": "20:00", "end": "23:00" } ],
   "created_at": "…", "updated_at": "…" }
 ```
 
-`image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo.
+`image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo. `slots` son las franjas de disponibilidad del producto (forma y semántica en 1.7), ordenadas por `days`, `start`, `end`; `[]` significa sin restricción horaria.
 
 ### `GET /products?store_id=<uuid>&category_id=<uuid>&is_available=<true|false>`
-- Permiso: `products:read`. RF-011, RF-013. `store_id` obligatorio; los otros dos filtros son opcionales. Respuesta 200: arreglo de `Product` ordenado por `sort_order`, `name`. Errores: 404 `STORE_NOT_FOUND`.
+- Permiso: `products:read`. RF-011, RF-013. `store_id` obligatorio; los otros dos filtros son opcionales. Respuesta 200: arreglo de `Product` ordenado por `sort_order`, `name`, con `slots`. Errores: 404 `STORE_NOT_FOUND`.
 
 ### `GET /products/:productId`
 - Permiso: `products:read`. RF-011. Respuesta 200: `Product`. Errores: 404.
@@ -575,7 +606,8 @@ Esquema `Product`:
 ```json
 { "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml", "description": "Sin gas",
   "price": "1500.00", "is_available": true, "sort_order": 0, "sku": "AGUA-500",
-  "tags": ["sin_tacc", "nuevo"] }
+  "tags": ["sin_tacc", "nuevo"],
+  "slots": [ { "days": 127, "start": "08:00", "end": "22:00" } ] }
 ```
 
 | Campo | Regla |
@@ -588,12 +620,13 @@ Esquema `Product`:
 | `is_available` | booleano, opcional, por defecto `true` |
 | `sort_order` | entero, opcional, por defecto 0 |
 | `tags` | arreglo de códigos de etiqueta, opcional (ausente = producto sin etiquetas); máximo 5, sin repetidos y solo códigos activos |
+| `slots` | arreglo de franjas, opcional (ausente o `null` = producto sin franjas; máximo 50) |
 
-- Respuesta **201**: `Product` con `image_url: null`. La imagen se sube aparte (`PUT /products/:id/image`).
-- Errores: 400 precio menor o igual a 0 o con más de 2 decimales; 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
+- Respuesta **201**: `Product` con `image_url: null` y las franjas enviadas. La imagen se sube aparte (`PUT /products/:id/image`).
+- Errores: 400 precio menor o igual a 0 o con más de 2 decimales; 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.7); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
 
 ### `PATCH /products/:productId`
-- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `tags` (mismas reglas, al menos uno). Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED` y los cuatro códigos de etiquetas incluidos); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`.
+- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `tags`, `slots` (mismas reglas, al menos uno). Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas y la validación de franjas incluidos); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_SLOT` o `SLOT_OVERLAP`.
 
 ### `DELETE /products/:productId`
 - Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen. Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
@@ -838,6 +871,8 @@ Una franja es `{ "playlist_id", "days", "start", "end" }`:
 
 Dos franjas se solapan si comparten algún día **y** sus intervalos `[start, end)` se cruzan; dos franjas contiguas (una termina a las 12:00 y la otra empieza a las 12:00) no se solapan.
 
+La disponibilidad del catálogo (sección 1.7) **no cambia** esta agenda: las pantallas siguen evaluando con el reloj del dispositivo, sin zona horaria del local, y su validación sigue sin aceptar `24:00` (máximo `23:59`).
+
 ### `GET /screens/:screenId/schedule`
 - Permiso: `screens:read`. Respuesta 200:
 
@@ -1042,7 +1077,7 @@ Query:
 - La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
 - No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
-- Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto no disponible o que no es del local).
+- Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto no disponible, que no es del local o fuera de horario, `reason: "out_of_schedule"`; misma regla que el autopedido).
 
 ### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`, credenciales de Mercado Pago)
 
@@ -1164,13 +1199,16 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 ```json
 {
   "tenant": { "name": "UNPILAR", "slug": "unpilar" },
-  "store": { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo" },
+  "store": { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo",
+             "timezone": "America/Argentina/Buenos_Aires" },
   "categories": [
     { "category_id": "3f1a…", "name": "Bebidas",
+      "slots": [ { "days": 127, "start": "08:00", "end": "24:00" } ],
       "products": [
         { "product_id": "7c2b…", "name": "Agua 500 ml", "description": "Sin gas",
           "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
-          "tags": ["sin_tacc", "vegano"] }
+          "tags": ["sin_tacc", "vegano"],
+          "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] }
       ] }
   ],
   "tags": {
@@ -1185,10 +1223,12 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 }
 ```
 
-`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`.
+`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `store.timezone` es la zona IANA del local (sección 1.7); el cliente evalúa con ella y su reloj. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`.
+
+`categories[].slots` y `products[].slots` son las franjas de disponibilidad (forma y semántica en 1.7), ordenadas; `[]` significa siempre disponible. El servidor **no filtra ni evalúa el horario** en el catálogo: sigue enviando solo productos con `is_available = true` y el payload **no depende del tiempo**. La categoría con productos disponibles pero fuera de horario **sí aparece** (con sus `slots` y los de sus productos) para que el cliente la muestre atenuada pero navegable; sus productos se muestran deshabilitados con la ventana efectiva. La ventana que se muestra al cliente es la intersección producto ∩ categoría; si la intersección es vacía, el texto es "No disponible por ahora".
 
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Un cambio del catálogo o del tema publicado tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el catálogo, las franjas, las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `GET /public/payment-methods`
@@ -1265,15 +1305,15 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
   - 403 `OUT_OF_RANGE` (RF-037): el cliente está a más de 100 m del local. No se guarda nada; `details: { "distance_m": 340, "max_distance_m": 100 }`. La web muestra "Para hacer el pedido tenés que estar en el local" y conserva el carrito.
   - 422 `LOCATION_REQUIRED` (RF-037): el local tiene ubicación y el body no trae `location` (o está incompleto). La web pide permitir la ubicación.
   - 422 `LOCATION_INACCURATE` (RF-037): `location.accuracy` mayor que 100 m. La web pide reintentar (acercarse a una ventana, activar ubicación precisa).
-  - 409 `PRODUCTS_UNAVAILABLE`: algún producto no existe en el local o está no disponible. No se guarda nada. El `details` lista cada uno para que la web pida revisar el carrito:
+  - 409 `PRODUCTS_UNAVAILABLE`: algún producto no existe en el local o está no disponible; si todos pasaron esas validaciones, algún producto está fuera de su horario. Las fases son excluyentes: primero se valida existencia y `is_available` y, solo si ningún ítem falla ahí, se evalúa el horario, así que un mismo `details` no mezcla `unavailable`/`not_found` con `out_of_schedule`. No se guarda nada, no se consume número de orden y el carrito queda intacto. El `details` lista cada ítem para que la web pida revisar el carrito:
 
 ```json
 { "statusCode": 409, "message": "Hay productos que ya no están disponibles", "error": "Conflict",
   "code": "PRODUCTS_UNAVAILABLE",
-  "details": [ { "product_id": "9a8b…", "name": "Gaseosa 1 L", "reason": "unavailable" } ] }
+  "details": [ { "product_id": "7c2b…", "name": "Milanesa", "reason": "out_of_schedule" } ] }
 ```
 
-  `reason` es `unavailable` (existe pero `is_available = false`) o `not_found` (no existe en el local; en ese caso no hay `name`).
+  `reason` es `unavailable` (existe pero `is_available = false`), `not_found` (no existe en el local; en ese caso no hay `name`) u `out_of_schedule` (existe y está habilitado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría); un mismo `details` solo trae razones de la fase que falló. `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
 - Limitación conocida: no hay clave de idempotencia; un doble envío crea dos pedidos. La web deshabilita el botón mientras espera. El control de abuso (límite de solicitudes por IP) es R2.
 
 #### 11.1 Armado del mensaje de WhatsApp (RF-034)

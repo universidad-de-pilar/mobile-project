@@ -17,6 +17,8 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Nuevas en la entrega 3 de pagos (HU-33) | `mercadopago_charges` y `mercadopago_charge_events` (sección 6.11) |
 | Nuevas en el catálogo avanzado F1 (sin RF) | `tags` (sección 6.12) y `product_tags` (sección 6.13) |
 | Cambia en el catálogo avanzado F1 (sin RF) | `products` (se elimina `gluten_free`; sus datos pasan a la etiqueta `sin_tacc` en `product_tags`) |
+| Cambia en el catálogo avanzado F2 (sin RF) | `stores` (columna `timezone`, sección 5.2) |
+| Nuevas en el catálogo avanzado F2 (sin RF) | `product_availability_slots` (sección 6.14) y `category_availability_slots` (sección 6.15) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -63,6 +65,10 @@ erDiagram
     products ||--o{ product_tags : "etiquetado"
     tags ||--o{ product_tags : "aplicada"
     tenants ||--o{ product_tags : "aisla"
+    products ||--o{ product_availability_slots : "franjas"
+    tenants ||--o{ product_availability_slots : "aisla"
+    categories ||--o{ category_availability_slots : "franjas"
+    tenants ||--o{ category_availability_slots : "aisla"
 
     tenants {
         uuid tenant_id PK
@@ -80,6 +86,7 @@ erDiagram
         boolean is_active
         varchar slug "NUEVO"
         varchar whatsapp_number "NUEVO opcional"
+        varchar timezone "NUEVO, IANA, default Buenos Aires"
         timestamptz created_at "NUEVO"
     }
     categories {
@@ -115,6 +122,22 @@ erDiagram
         varchar tag_code PK
         uuid tenant_id FK
         timestamptz created_at
+    }
+    product_availability_slots {
+        uuid slot_id PK
+        uuid product_id FK
+        uuid tenant_id FK
+        smallint days "bitmask lunes=1 ... domingo=64"
+        time start_time "hora local del local"
+        time end_time "fin exclusivo, admite 24:00"
+    }
+    category_availability_slots {
+        uuid slot_id PK
+        uuid category_id FK
+        uuid tenant_id FK
+        smallint days "bitmask lunes=1 ... domingo=64"
+        time start_time "hora local del local"
+        time end_time "fin exclusivo, admite 24:00"
     }
     media_items {
         uuid media_id PK
@@ -241,6 +264,7 @@ erDiagram
 | Las pantallas no se borran, solo se desactivan (`is_active`) | `orders.source_screen_id` debe seguir apuntando al origen del pedido. | La regeneración del token (R2) cambia `token` sin tocar `screen_id`. |
 | Los estados se guardan como códigos `snake_case` sin acento (`en_preparacion`) | Evita acentos en claves y en CHECK; la etiqueta en español la pone el cliente. | Sin cambios. |
 | `tags` es una referencia global sin `tenant_id` (como `permissions`) y su clave es el `code` | La lista es cerrada y la siembra la plataforma; el código es el contrato público del catálogo y evita un join para resolver etiqueta, icono y color. | Si se abre el CRUD por tenant, `tags` gana `tenant_id` y `product_tags` mantiene su forma. |
+| Las franjas de disponibilidad cuelgan de `product_id`/`category_id` + `tenant_id`, nunca de `store_id` | D2: el catálogo pasa al tenant en F4; las tablas nuevas de F2 no deben migrarse después. `tenant_id` se repite en la franja para aislar sin join al dueño (RNF-012), igual que en `product_tags`. | Sin cambios: la migración de F4 mueve `products`/`categories`, no estas tablas. |
 
 ## 4. Regla de aislamiento multi-tenant (RNF-012)
 
@@ -283,6 +307,7 @@ erDiagram
 | `tenant_id`, `name`, `address`, `phone`, `is_active` | | | | | Ya existen sin cambios. `phone` es el teléfono de contacto del local y **no** es el número de WhatsApp. `is_active = FALSE` impide recibir pedidos (RF-003). |
 | `slug` | VARCHAR(30) | no | | CHECK `ck_stores_slug_format` (mismo patrón que el del tenant); CHECK `ck_stores_slug_reserved` (ver script 006): `slug NOT IN ('screen','media','api','admin')`; UNIQUE (`tenant_id`, `slug`) | Es el segundo segmento de la URL del autopedido (`mostrador.io/local1/palermo`, RF-004). Se reservan los segmentos que usa la propia web dentro de la ruta del tenant. |
 | `whatsapp_number` | VARCHAR(16) | sí | `NULL` | CHECK `ck_stores_whatsapp_e164`: `whatsapp_number IS NULL OR whatsapp_number ~ '^\+[1-9][0-9]{7,14}$'` | Número que recibe los pedidos por `wa.me`, formato E.164 (RF-033). `NULL` significa "sin WhatsApp": el pedido se registra igual y solo se omite el paso de `wa.me`. |
+| `timezone` | VARCHAR(64) | no | `'America/Argentina/Buenos_Aires'` | Validación IANA en la aplicación (`Intl`) | Zona horaria IANA del local (script `015`), con la que se evalúa la disponibilidad del catálogo y del pedido (y en F3 el precio por horario). Se guarda el string tal cual y la valida la aplicación; `NOT NULL` con default completa las filas existentes sin migración de datos. |
 | `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | Orden estable de la lista de locales. |
 
 Índices:
@@ -668,19 +693,63 @@ Vínculo producto ↔ etiqueta por comercio (catálogo avanzado F1, sin RF). Cue
 
 La PK compuesta hace redundante un índice `(tenant_id, product_id)`: `product_id` es UUID único por fila y el predicado `tenant_id` solo se agrega para cumplir RNF-012, no para seleccionar filas. El reemplazo del conjunto de etiquetas de un producto se hace en la misma transacción del alta o edición (`DELETE` + `INSERT ... unnest`), por lo que nunca queda a medias. La migración de `gluten_free = true` a `sin_tacc` vive en el script `014`.
 
+### 6.14 `product_availability_slots`
+
+Franjas de disponibilidad de un producto (catálogo avanzado F2, sin RF). Se crea con `database/scripts/015_availability_slots.sql`. Es un espejo físico de `screen_playlists` con dos diferencias: no existe la fila "por defecto" (`days IS NULL`), porque "sin franjas = siempre disponible" se modela con **ausencia de filas**; y la franja cuelga de `product_id` + `tenant_id`, nunca de `store_id` (D2: no se toca cuando el catálogo pase al tenant en F4).
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `slot_id` | UUID | no | `gen_random_uuid()` | PK | Clave sustituta interna; no viaja en la API (el reemplazo es por conjunto completo). |
+| `product_id` | UUID | no | | FK `products(product_id)` `ON DELETE CASCADE` | Al borrar el producto se borran sus franjas. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `products` (RNF-012); siempre coincide con el tenant del producto (lo valida la aplicación). |
+| `days` | SMALLINT | no | | CHECK `ck_product_availability_slots_schedule` (combinado): `days BETWEEN 1 AND 127 AND end_time > start_time` | Máscara de bits lunes=1 … domingo=64. |
+| `start_time` | TIME | no | | | Inicio de la franja en hora local del local; `[start, end)`. |
+| `end_time` | TIME | no | | | Fin exclusivo; el CHECK combinado exige `end_time > start_time`. Postgres admite `TIME '24:00:00'` (último minuto del día); se lee como `"24:00"`. La franja no cruza la medianoche: 20:00–02:00 son dos franjas. |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_product_availability_slots_product` | (`product_id`) | Sirve la lectura por lote `product_id = ANY(...)` del catálogo público y del pedido, y la comprobación `CASCADE`. |
+
+El solape y el tope de 50 franjas los valida la aplicación (no hay restricción de exclusión en base, igual que en `screen_playlists`: exigiría `btree_gist`). El reemplazo del conjunto se hace con `DELETE` + `INSERT ... unnest` en la misma transacción del alta o edición del producto.
+
+### 6.15 `category_availability_slots`
+
+Franjas de disponibilidad de una categoría (catálogo avanzado F2, sin RF); aplican a todos sus productos y se intersectan con las del producto. Misma forma y script que 6.14, colgando de `category_id`.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `slot_id` | UUID | no | `gen_random_uuid()` | PK | Clave sustituta interna. |
+| `category_id` | UUID | no | | FK `categories(category_id)` `ON DELETE CASCADE` | Al borrar la categoría se borran sus franjas. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `categories` (RNF-012). |
+| `days` | SMALLINT | no | | CHECK `ck_category_availability_slots_schedule` (combinado): `days BETWEEN 1 AND 127 AND end_time > start_time` | Máscara de bits lunes=1 … domingo=64. |
+| `start_time` | TIME | no | | | Inicio en hora local del local; `[start, end)`. |
+| `end_time` | TIME | no | | | Fin exclusivo; el CHECK combinado exige `end_time > start_time`; admite `24:00`. No cruza la medianoche. |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_category_availability_slots_category` | (`category_id`) | Sirve la lectura por lote `category_id = ANY(...)` del catálogo público y del pedido, y la comprobación `CASCADE`. |
+
+El `tenant_id` se repite en la franja por RNF-012, no para seleccionar filas (`category_id` es UUID único por fila), igual que el razonamiento de `product_tags` en 6.13.
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
 
-`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ux_products_tenant_sku`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`, `uq_mercadopago_charges_mp_order`, `ix_mercadopago_charges_order`, `ix_mercadopago_charge_events_charge`, `ix_product_tags_tag`.
+`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ux_products_tenant_sku`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`, `uq_mercadopago_charges_mp_order`, `ix_mercadopago_charges_order`, `ix_mercadopago_charge_events_charge`, `ix_product_tags_tag`, `ix_product_availability_slots_product`, `ix_category_availability_slots_category`.
 
-El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.13); el script debe copiar ese texto al comentario. `uq_mercadopago_charges_mp_order` resuelve el webhook por `data.id`; `ix_mercadopago_charges_order` lee el cobro de una orden (cancelación, GET público y detalle del backoffice); `ix_mercadopago_charge_events_charge` lista la cronología de eventos de un cobro; `ix_product_tags_tag` hace barata la comprobación `RESTRICT` de una etiqueta en uso. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
+El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.15); el script debe copiar ese texto al comentario. `uq_mercadopago_charges_mp_order` resuelve el webhook por `data.id`; `ix_mercadopago_charges_order` lee el cobro de una orden (cancelación, GET público y detalle del backoffice); `ix_mercadopago_charge_events_charge` lista la cronología de eventos de un cobro; `ix_product_tags_tag` hace barata la comprobación `RESTRICT` de una etiqueta en uso; `ix_product_availability_slots_product` e `ix_category_availability_slots_category` sirven la lectura por lote del catálogo y del pedido y la comprobación `CASCADE`. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
 
 ## 8. Cómo se aplican los cambios (solo scripts SQL idempotentes)
 
 - Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `014`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `015`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -689,6 +758,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
   6. Semillas de permisos y roles (ver `docs/api.md`, sección 12): `INSERT ... ON CONFLICT DO NOTHING` de los códigos de permiso (incluidos `tenants:*`), de los roles `root`, `owner` y `employee`, y de `roles_permissions` (`root` todos; `owner` todos salvo `tenants:*`; `employee` el subconjunto de lectura y órdenes).
 - `013_mercadopago_charges.sql` crea `mercadopago_charges` y `mercadopago_charge_events` con sus CHECK nombrados, índices y `COMMENT ON` repetibles; también es idempotente y no toca los scripts anteriores.
 - `014_product_tags.sql` crea `tags` (referencia global sin `tenant_id`, con su semilla de seis etiquetas), crea `product_tags` (PK compuesta, FKs e `ix_product_tags_tag`), migra `products.gluten_free = true` a la etiqueta `sin_tacc` y elimina la columna `gluten_free`. Usa `CREATE TABLE IF NOT EXISTS`, `INSERT ... ON CONFLICT DO NOTHING`, `CREATE INDEX IF NOT EXISTS`, `COMMENT ON` repetible, un bloque `DO` condicionado por `information_schema` y `DROP COLUMN IF EXISTS`, así que es idempotente y no toca los scripts anteriores.
+- `015_availability_slots.sql` agrega `stores.timezone` (`VARCHAR(64) NOT NULL DEFAULT 'America/Argentina/Buenos_Aires'`) y crea `product_availability_slots` y `category_availability_slots` con sus CHECK nombrados, FK del dueño `ON DELETE CASCADE`, FK de tenant sin cascade, índices por dueño y `COMMENT ON` repetibles. El default completa las filas existentes sin migración de datos y la semilla de desarrollo no se rompe (usa listas de columnas explícitas). Usa `ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` y `COMMENT ON`, así que es idempotente y no toca los scripts anteriores.
 - Cada script nuevo se verifica ejecutándolo dos veces sobre una base limpia y una base con datos: la segunda corrida no cambia nada.
 
 ## 9. Fuera de R1
@@ -712,6 +782,7 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `tenants.last_order_number` | RF-030, RF-034 (número "Pedido #N") |
 | `tenants.cash_enabled`, `tenants.mercadopago_enabled` (script 011) | Sin RF propio: medios de pago activos del comercio (HU-33) |
 | `stores`, `stores.slug` | RF-003, RF-004, RF-025 |
+| `stores.timezone` (script 015) | Sin RF propio: zona IANA del local para evaluar la disponibilidad del catálogo y del pedido (catálogo avanzado F2) |
 | `stores.whatsapp_number` | RF-033, RF-029, RF-034 |
 | `users`, `users_tenants`, `users_roles`, `users_stores` (existentes) | RF-005, RF-006, RF-009 (y RF-008 en R2) |
 | `roles`, `permissions`, `roles_permissions` (existentes + semillas) | RF-007 |
@@ -732,6 +803,8 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `mercadopago_charge_events` (script 013) | Sin RF propio: auditoría append-only de las respuestas de Mercado Pago, filtradas (HU-33, entrega 3) |
 | `tags` (script 014) | Sin RF propio: lista cerrada de etiquetas de plataforma del producto (catálogo avanzado F1) |
 | `product_tags` (script 014) | Sin RF propio: etiquetas asignadas a cada producto, aisladas por comercio (catálogo avanzado F1) |
+| `product_availability_slots` (script 015) | Sin RF propio: franjas semanales de disponibilidad de un producto (catálogo avanzado F2) |
+| `category_availability_slots` (script 015) | Sin RF propio: franjas semanales de una categoría que restringen a todos sus productos (catálogo avanzado F2) |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado
