@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { CATALOG_THEME_REPOSITORY, type ICatalogThemeRepository } from "src/catalog-theme/domain/catalog-theme.repository";
 import { toPublicTheme } from "src/catalog-theme/domain/theme";
+import { groupPricesByProduct, type ConditionalPrice } from "src/shared/domain/pricing";
 import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import type { Tenant } from "src/tenants/domain/tenant.entity";
 import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
@@ -9,6 +10,8 @@ import type { Tag, TagColor } from "../domain/product-tag";
 
 export interface PublicProduct {
     product_id: string; name: string; description: string | null; price: string; image_url: string | null; tags: string[]; slots: AvailabilitySlot[];
+    // Condicionados sin campos de tiempo: el cliente evalua el vigente con su reloj.
+    prices: ConditionalPrice[];
 }
 
 export interface PublicTagMeta {
@@ -42,10 +45,11 @@ export class GetPublicCatalogUseCase {
             this.productRepository.listTags(),
         ]);
 
-        const [tagsByProduct, productSlots, categorySlots] = await Promise.all([
+        const [tagsByProduct, productSlots, categorySlots, pricesByProduct] = await Promise.all([
             this.tagsByProduct(tenantId, lines, tags),
             this.slotsByProduct(tenantId, lines),
             this.slotsByCategory(tenantId, lines),
+            this.pricesByProduct(tenantId, lines),
         ]);
 
         // Lines arrive ordered by category then product, so a Map keeps both orders.
@@ -69,6 +73,7 @@ export class GetPublicCatalogUseCase {
                 image_url: line.image_path ? `/media/${line.image_path}` : null,
                 tags: productTags,
                 slots: productSlots.get(line.product_id) ?? [],
+                prices: pricesByProduct.get(line.product_id) ?? [],
             });
         }
 
@@ -141,6 +146,18 @@ export class GetPublicCatalogUseCase {
             slots.sort(compareSlots);
         }
         return byCategory;
+    }
+
+    // Dos consultas por lote (precios y sus franjas); el orden canonico lo aplica el helper.
+    private async pricesByProduct(tenantId: string, lines: CatalogLine[]): Promise<Map<string, ConditionalPrice[]>> {
+        const byProduct = new Map<string, ConditionalPrice[]>();
+        const productIds = [...new Set(lines.map((line) => line.product_id))];
+        if (productIds.length === 0){
+            return byProduct;
+        }
+        const priceLinks = await this.productRepository.findPricesByProductIds(tenantId, productIds);
+        const slotLinks = await this.productRepository.findPriceSlotsByPriceIds(tenantId, priceLinks.map((price) => price.price_id));
+        return groupPricesByProduct(priceLinks, slotLinks);
     }
 
     private toTagMeta(tags: Tag[], usedCodes: Set<string>): Record<string, PublicTagMeta> {

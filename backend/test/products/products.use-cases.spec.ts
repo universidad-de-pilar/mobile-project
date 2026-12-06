@@ -16,7 +16,7 @@ const expectCode = async (promise: Promise<unknown>, type: any, code?: string) =
 
 const row = (extra: object = {}) => ({
   product_id: 'p1', store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-  price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'AG-1', tags: [],
+  price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'AG-1', tags: [], slots: [], prices: [],
   created_at: new Date(), updated_at: new Date(), ...extra,
 });
 
@@ -60,6 +60,15 @@ describe('Products use cases', () => {
 
     it('debe armar image_url con el prefijo /media', () => {
       expect(toProductResponse(row({ image_path: 'c1/products/a.webp' }) as any).image_url).toBe('/media/c1/products/a.webp');
+    });
+
+    it('debe normalizar prices con from/to y slots presentes', () => {
+      const response: any = toProductResponse(row({ prices: [
+        { amount: '1200.00', from: '2026-12-01', to: undefined, slots: undefined },
+      ] }) as any);
+
+      expect(response.prices).toEqual([{ amount: '1200.00', from: '2026-12-01', to: null, slots: [] }]);
+      expect(toProductResponse(row({ prices: undefined }) as any).prices).toEqual([]);
     });
   });
 
@@ -157,14 +166,70 @@ describe('Products use cases', () => {
       expect(productRepository.create).toHaveBeenCalled();
     });
 
-    it('debe aplicar defaults: disponible, sort_order 0, descripcion null, nombre recortado, sin etiquetas y sin franjas', async () => {
+    it('debe aplicar defaults: disponible, sort_order 0, descripcion null, nombre recortado, sin etiquetas, sin franjas y sin precios', async () => {
       await useCase().execute('t1', { ...input, name: '  Agua  ', sku: ' AG-1 ' });
 
       expect(productRepository.create).toHaveBeenCalledWith('t1', {
         store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', tag_codes: [], slots: [],
+        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', tag_codes: [], slots: [], prices: [],
       });
       expect(productRepository.skuTaken).toHaveBeenCalledWith('t1', 'AG-1');
+    });
+
+    it('debe normalizar y guardar los precios condicionados', async () => {
+      await useCase().execute('t1', { ...input, prices: [
+        { amount: '1200.00', from: '2026-12-01', to: '2026-12-15', slots: [] },
+        { amount: '900.00', from: '2026-12-16', to: '2026-12-31', slots: [{ days: 64, start: '18:00', end: '20:00' }] },
+        { amount: '800.00', to: '2026-11-30', slots: [{ days: 1, start: '08:00', end: '09:00' }] },
+      ] as any });
+
+      expect(productRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({
+        prices: [
+          { amount: '1200.00', from: '2026-12-01', to: '2026-12-15', slots: [] },
+          { amount: '900.00', from: '2026-12-16', to: '2026-12-31', slots: [{ days: 64, start: '18:00', end: '20:00' }] },
+          { amount: '800.00', from: null, to: '2026-11-30', slots: [{ days: 1, start: '08:00', end: '09:00' }] },
+        ],
+      }));
+    });
+
+    it.each(['0', '0.00', '-1'])('debe rechazar un precio condicionado con monto %s', async (amount) => {
+      await expectCode(useCase().execute('t1', { ...input, prices: [{ amount, from: '2026-12-01', to: null }] }), BadRequestException);
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con INVALID_PRICE si un condicionado no tiene fechas ni franjas', async () => {
+      const error: any = await useCase().execute('t1', { ...input, prices: [{ amount: '900.00', from: null, to: null, slots: [] }] }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect(error.getResponse()).toMatchObject({ code: 'INVALID_PRICE', details: { price_index: 0 } });
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con INVALID_PRICE si from es posterior a to', async () => {
+      const error: any = await useCase().execute('t1', { ...input, prices: [{ amount: '900.00', from: '2026-12-31', to: '2026-12-01' }] }).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({ code: 'INVALID_PRICE', details: { price_index: 0 } });
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con PRICE_OVERLAP indicando el par de precios', async () => {
+      const error: any = await useCase().execute('t1', { ...input, prices: [
+        { amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { amount: '900.00', from: '2026-12-15' },
+      ] }).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({ code: 'PRICE_OVERLAP', details: { prices: [0, 1] } });
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe sumar el indice del precio a INVALID_SLOT de sus franjas', async () => {
+      const error: any = await useCase().execute('t1', { ...input, prices: [
+        { amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { amount: '900.00', slots: [{ days: 1, start: '12:00', end: '08:00' }] },
+      ] }).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({ code: 'INVALID_SLOT', details: { price_index: 1 } });
+      expect(productRepository.create).not.toHaveBeenCalled();
     });
 
     it('debe validar y guardar las etiquetas enviadas', async () => {
@@ -351,6 +416,42 @@ describe('Products use cases', () => {
       await useCase().execute('t1', 'p1', { name: 'Soda' });
 
       expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name']);
+    });
+
+    it('debe reemplazar los precios cuando se envian y quitarlos con []', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { prices: [{ amount: '1200.00', from: '2026-12-01', to: '2026-12-31' }] });
+      await useCase().execute('t1', 'p1', { prices: [] });
+
+      expect(productRepository.update).toHaveBeenNthCalledWith(1, 't1', 'p1', {
+        prices: [{ amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] }],
+      });
+      expect(productRepository.update).toHaveBeenNthCalledWith(2, 't1', 'p1', { prices: [] });
+    });
+
+    it('no debe tocar los precios si no se envian', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { name: 'Soda' });
+
+      expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name']);
+    });
+
+    it('debe rechazar precios invalidos en el PATCH con sus codigos', async () => {
+      await expectCode(
+        useCase().execute('t1', 'p1', { prices: [{ amount: '900.00', from: '2026-12-31', to: '2026-12-01' }] }),
+        UnprocessableEntityException, 'INVALID_PRICE',
+      );
+      await expectCode(
+        useCase().execute('t1', 'p1', { prices: [{ amount: '900.00', from: '2026-12-01' }, { amount: '800.00', from: '2026-12-02' }] }),
+        UnprocessableEntityException, 'PRICE_OVERLAP',
+      );
+      await expectCode(
+        useCase().execute('t1', 'p1', { prices: [{ amount: '0' }] }),
+        BadRequestException,
+      );
+      expect(productRepository.update).not.toHaveBeenCalled();
     });
 
     it('debe rechazar franjas invalidas en el PATCH con INVALID_SLOT', async () => {

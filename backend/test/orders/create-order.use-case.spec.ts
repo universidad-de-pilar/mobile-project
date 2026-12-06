@@ -8,6 +8,8 @@ describe('CreateOrderUseCase', () => {
     findProducts: jest.fn(),
     findProductSlots: jest.fn(),
     findCategorySlots: jest.fn(),
+    findProductPrices: jest.fn(),
+    findProductPriceSlots: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -27,6 +29,8 @@ describe('CreateOrderUseCase', () => {
     tx.findProducts.mockResolvedValue([agua, sandwich]);
     tx.findProductSlots.mockResolvedValue([]);
     tx.findCategorySlots.mockResolvedValue([]);
+    tx.findProductPrices.mockResolvedValue([]);
+    tx.findProductPriceSlots.mockResolvedValue([]);
     tx.isActiveScreen.mockResolvedValue(true);
     tx.nextOrderNumber.mockResolvedValue(123);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });

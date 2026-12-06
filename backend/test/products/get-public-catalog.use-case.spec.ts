@@ -28,6 +28,7 @@ describe('GetPublicCatalogUseCase', () => {
   const productRepository = {
     findCatalog: jest.fn(), listTags: jest.fn(), findTagsByProductIds: jest.fn(),
     findSlotsByProductIds: jest.fn(), findSlotsByCategoryIds: jest.fn(),
+    findPricesByProductIds: jest.fn(), findPriceSlotsByPriceIds: jest.fn(),
   };
   const tenantRepository = { findActiveStoreBySlug: jest.fn() };
   const themeRepository = { find: jest.fn() };
@@ -43,6 +44,8 @@ describe('GetPublicCatalogUseCase', () => {
     productRepository.findTagsByProductIds.mockResolvedValue([]);
     productRepository.findSlotsByProductIds.mockResolvedValue([]);
     productRepository.findSlotsByCategoryIds.mockResolvedValue([]);
+    productRepository.findPricesByProductIds.mockResolvedValue([]);
+    productRepository.findPriceSlotsByPriceIds.mockResolvedValue([]);
     themeRepository.find.mockResolvedValue(null);
   });
 
@@ -116,10 +119,10 @@ describe('GetPublicCatalogUseCase', () => {
     const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
 
     expect(products[0]).toEqual({
-      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [],
+      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [], prices: [],
     });
     expect(products[1]).toEqual({
-      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [],
+      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [], prices: [],
     });
   });
 
@@ -155,6 +158,35 @@ describe('GetPublicCatalogUseCase', () => {
 
     expect(productRepository.findSlotsByProductIds).not.toHaveBeenCalled();
     expect(productRepository.findSlotsByCategoryIds).not.toHaveBeenCalled();
+    expect(productRepository.findPricesByProductIds).not.toHaveBeenCalled();
+    expect(productRepository.findPriceSlotsByPriceIds).not.toHaveBeenCalled();
+  });
+
+  it('debe exponer los precios condicionados por producto en orden canonico, incluidos los vencidos', async () => {
+    productRepository.findCatalog.mockResolvedValue([line()]);
+    productRepository.findPricesByProductIds.mockResolvedValue([
+      { product_id: 'p1', price_id: 'p3', amount: '1100.00', from: '2026-12-01', to: null },
+      { product_id: 'p1', price_id: 'p2', amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+      { product_id: 'p1', price_id: 'p1', amount: '900.00', from: null, to: null },
+      // Vencido: viaja igual; el cliente lo descarta al evaluar.
+      { product_id: 'p1', price_id: 'p0', amount: '700.00', from: null, to: '2020-01-31' },
+    ]);
+    productRepository.findPriceSlotsByPriceIds.mockResolvedValue([
+      { price_id: 'p1', days: 64, start: '20:00', end: '24:00' },
+      { price_id: 'p1', days: 64, start: '18:00', end: '20:00' },
+    ]);
+
+    const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
+
+    expect(productRepository.findPriceSlotsByPriceIds).toHaveBeenCalledWith('t1', ['p3', 'p2', 'p1', 'p0']);
+    expect(products[0].prices).toEqual([
+      { amount: '700.00', from: null, to: '2020-01-31', slots: [] },
+      { amount: '900.00', from: null, to: null, slots: [
+        { days: 64, start: '18:00', end: '20:00' }, { days: 64, start: '20:00', end: '24:00' },
+      ] },
+      { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
+      { amount: '1100.00', from: '2026-12-01', to: null, slots: [] },
+    ]);
   });
 
   it('el cuerpo no depende del reloj: no usa campos de tiempo', async () => {

@@ -8,6 +8,8 @@ describe('CreateBackofficeOrderUseCase', () => {
     findProducts: jest.fn(),
     findProductSlots: jest.fn(),
     findCategorySlots: jest.fn(),
+    findProductPrices: jest.fn(),
+    findProductPriceSlots: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -32,6 +34,8 @@ describe('CreateBackofficeOrderUseCase', () => {
     tx.findProducts.mockResolvedValue([agua, sandwich]);
     tx.findProductSlots.mockResolvedValue([]);
     tx.findCategorySlots.mockResolvedValue([]);
+    tx.findProductPrices.mockResolvedValue([]);
+    tx.findProductPriceSlots.mockResolvedValue([]);
     tx.nextOrderNumber.mockResolvedValue(124);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });
     tx.insertItems.mockResolvedValue(undefined);

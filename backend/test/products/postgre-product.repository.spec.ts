@@ -94,4 +94,177 @@ describe('PostgreProductRepository franjas', () => {
       expect(insParams).toEqual(['p1', 't1', [], [], []]);
     });
   });
+
+  describe('findPricesByProductIds', () => {
+    it('debe filtrar por tenant y lote y dejar las fechas como YYYY-MM-DD (null abierto)', async () => {
+      db.manager.query.mockResolvedValue([
+        { product_id: 'p1', price_id: 'pr1', amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { product_id: 'p1', price_id: 'pr2', amount: '900.00', from: null, to: null },
+      ]);
+
+      const rows = await repository.findPricesByProductIds('t1', ['p1']);
+
+      const [sql, params] = db.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM product_prices');
+      expect(sql).toContain('tenant_id = $1');
+      expect(sql).toContain('product_id = ANY($2::uuid[])');
+      expect(sql).toContain('to_char(valid_from, \'YYYY-MM-DD\') AS "from"');
+      expect(sql).toContain('to_char(valid_to, \'YYYY-MM-DD\') AS "to"');
+      expect(params).toEqual(['t1', ['p1']]);
+      expect(rows).toEqual([
+        { product_id: 'p1', price_id: 'pr1', amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { product_id: 'p1', price_id: 'pr2', amount: '900.00', from: null, to: null },
+      ]);
+    });
+
+    it('sin ids no debe consultar', async () => {
+      await expect(repository.findPricesByProductIds('t1', [])).resolves.toEqual([]);
+      expect(db.manager.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findPriceSlotsByPriceIds', () => {
+    it('debe leer las franjas por lote de precios y mapear TIME a HH:MM', async () => {
+      db.manager.query.mockResolvedValue([{ price_id: 'pr1', days: 64, start: '18:00:00', end: '20:00:00' }]);
+
+      const rows = await repository.findPriceSlotsByPriceIds('t1', ['pr1']);
+
+      const [sql, params] = db.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM product_price_slots');
+      expect(sql).toContain('tenant_id = $1');
+      expect(sql).toContain('price_id = ANY($2::uuid[])');
+      expect(params).toEqual(['t1', ['pr1']]);
+      expect(rows).toEqual([{ price_id: 'pr1', days: 64, start: '18:00', end: '20:00' }]);
+      await expect(repository.findPriceSlotsByPriceIds('t1', [])).resolves.toEqual([]);
+    });
+  });
+
+  describe('replacePrices (reemplazo atomico dentro de la transaccion)', () => {
+    const manager = { query: jest.fn() };
+    const replace = (prices: any[]) => (repository as any).replacePrices(manager, 't1', 'p1', prices);
+
+    beforeEach(() => {
+      manager.query.mockReset();
+      manager.query.mockImplementation(async (sql: string) => (sql.includes('INSERT INTO product_prices') ? [{ price_id: 'pr1' }] : []));
+    });
+
+    it('debe borrar el conjunto y reinsertar cada precio con sus franjas por unnest', async () => {
+      await replace([
+        { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
+        { amount: '900.00', from: null, to: null, slots: [{ days: 64, start: '18:00', end: '20:00' }] },
+      ]);
+
+      const [delSql, delParams] = manager.query.mock.calls[0];
+      expect(delSql).toContain('DELETE FROM product_prices');
+      expect(delSql).toContain('product_id = $1 AND tenant_id = $2');
+      expect(delParams).toEqual(['p1', 't1']);
+
+      const [priceSql, priceParams] = manager.query.mock.calls[1];
+      expect(priceSql).toContain('INSERT INTO product_prices');
+      expect(priceSql).toContain('RETURNING price_id');
+      expect(priceParams).toEqual(['p1', 't1', '1200.00', '2026-12-01', '2026-12-31']);
+
+      const [slotsSql, slotsParams] = manager.query.mock.calls[4];
+      expect(slotsSql).toContain('INSERT INTO product_price_slots');
+      expect(slotsSql).toContain('unnest($3::smallint[], $4::text[], $5::text[]) AS d(days, s, e)');
+      expect(slotsParams).toEqual(['pr1', 't1', [64], ['18:00'], ['20:00']]);
+    });
+
+    it('con [] debe borrar igual y no insertar precios', async () => {
+      await replace([]);
+
+      expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(manager.query.mock.calls[0][0]).toContain('DELETE FROM product_prices');
+    });
+  });
+
+  describe('update con SELECT ... FOR UPDATE (F3-D-6)', () => {
+    const manager = { query: jest.fn(), getRepository: jest.fn() };
+    const repo = { update: jest.fn().mockResolvedValue({ affected: 1 }) };
+    const db2 = { manager: { transaction: jest.fn((work: any) => work(manager)) } };
+    let locking: PostgreProductRepository;
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      manager.query.mockImplementation(async (sql: string) => {
+        if (sql.includes('FOR UPDATE')) return [{ product_id: 'p1' }];
+        if (sql.includes('INSERT INTO product_prices')) return [{ price_id: 'pr1' }];
+        return [];
+      });
+      manager.getRepository.mockReturnValue(repo);
+      locking = new PostgreProductRepository(db2 as any);
+    });
+
+    it('debe bloquear la fila del producto al inicio y reemplazar precios y franjas', async () => {
+      jest.spyOn(locking, 'findOne').mockResolvedValue({ product_id: 'p1' } as any);
+
+      await locking.update('t1', 'p1', { prices: [{ amount: '1200.00', from: '2026-12-01', to: null, slots: [] }] });
+
+      const [lockSql, lockParams] = manager.query.mock.calls[0];
+      expect(lockSql).toContain('WHERE product_id = $1 AND tenant_id = $2 FOR UPDATE');
+      expect(lockParams).toEqual(['p1', 't1']);
+      // El lock precede a cualquier escritura del conjunto.
+      expect(manager.query.mock.calls.map(([sql]: [string]) => sql).findIndex((sql: string) => sql.includes('DELETE FROM product_prices')))
+        .toBeGreaterThan(0);
+      expect(repo.update).toHaveBeenCalledWith({ product_id: 'p1', tenant_id: 't1' }, { updated_at: expect.any(Date) });
+    });
+
+    it('debe devolver null sin escribir si la fila no existe o es de otro tenant', async () => {
+      manager.query.mockResolvedValue([]);
+
+      await expect(locking.update('t1', 'p1', { prices: [] })).resolves.toBeNull();
+
+      expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(manager.query.mock.calls[0][0]).toContain('FOR UPDATE');
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('debe bloquear tambien un PATCH que solo cambia etiquetas o franjas', async () => {
+      jest.spyOn(locking, 'findOne').mockResolvedValue({ product_id: 'p1' } as any);
+
+      await locking.update('t1', 'p1', { tag_codes: ['vegano'] });
+
+      expect(manager.query.mock.calls[0][0]).toContain('FOR UPDATE');
+      expect(repo.update).toHaveBeenCalledWith(
+        { product_id: 'p1', tenant_id: 't1' },
+        { updated_at: expect.any(Date) },
+      );
+    });
+  });
+
+  describe('withDetails con precios', () => {
+    const db2 = { manager: { query: jest.fn() }, find: jest.fn() };
+    const detailed = new PostgreProductRepository(db2 as any);
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(detailed, 'findTagsByProductIds').mockResolvedValue([]);
+      jest.spyOn(detailed, 'listTags').mockResolvedValue([]);
+      jest.spyOn(detailed, 'findSlotsByProductIds').mockResolvedValue([]);
+      db2.find.mockResolvedValue([{ product_id: 'p1', store_id: 's1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'A1', created_at: new Date(), updated_at: new Date() }]);
+    });
+
+    it('debe cargar precios y franjas por lote y devolverlos en orden canonico', async () => {
+      jest.spyOn(detailed, 'findPricesByProductIds').mockResolvedValue([
+        { product_id: 'p1', price_id: 'b', amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { product_id: 'p1', price_id: 'a', amount: '900.00', from: null, to: null },
+      ]);
+      jest.spyOn(detailed, 'findPriceSlotsByPriceIds').mockResolvedValue([
+        { price_id: 'a', days: 64, start: '20:00', end: '24:00' },
+        { price_id: 'a', days: 64, start: '18:00', end: '20:00' },
+      ]);
+
+      const [product] = await detailed.findAll('t1', { store_id: 's1' });
+
+      expect(detailed.findPricesByProductIds).toHaveBeenCalledWith('t1', ['p1']);
+      expect(detailed.findPriceSlotsByPriceIds).toHaveBeenCalledWith('t1', ['b', 'a']);
+      // null primero; las franjas se ordenan por days, start y end.
+      expect(product.prices).toEqual([
+        { amount: '900.00', from: null, to: null, slots: [
+          { days: 64, start: '18:00', end: '20:00' }, { days: 64, start: '20:00', end: '24:00' },
+        ] },
+        { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
+      ]);
+    });
+  });
 });

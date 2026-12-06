@@ -1,4 +1,5 @@
 import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { normalizePrices, validatePrices, type ConditionalPriceInput } from "src/shared/domain/pricing";
 import { validateSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
 import { PRODUCT_REPOSITORY, type IProductRepository } from "../domain/product.repository";
@@ -21,6 +22,7 @@ export class CreateProductUseCase {
     async execute(tenantId: string, data: {
         store_id: string; category_id: string; name: string; description?: string;
         price: string; is_available?: boolean; sort_order?: number; sku: string; tags?: string[]; slots?: AvailabilitySlot[];
+        prices?: ConditionalPriceInput[];
     }){
 
         if (!(await this.tenantRepository.isStoreOfTenant(tenantId, data.store_id))){
@@ -28,6 +30,11 @@ export class CreateProductUseCase {
         }
 
         assertPositivePrice(data.price);
+        const prices = normalizePrices(data.prices ?? []);
+        for (const price of prices){
+            assertPositivePrice(price.amount);
+        }
+        validatePrices(prices);
 
         if (!(await this.productRepository.isCategoryOfStore(tenantId, data.category_id, data.store_id))){
             throw categoryNotFound();
@@ -61,6 +68,7 @@ export class CreateProductUseCase {
             sku,
             tag_codes,
             slots,
+            prices,
         });
 
         return toProductResponse(product);

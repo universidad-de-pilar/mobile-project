@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { OrderStatus } from "../domain/order-status";
 import {
-    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderDetail, OrderListFilter, OrderProduct, OrderProductSlot, OrderStore, OrderSummary,
+    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderDetail, OrderListFilter, OrderPriceSlot, OrderProduct, OrderProductPrice, OrderProductSlot, OrderStore, OrderSummary,
 } from "../domain/order.repository";
 
 class PostgreOrderTransaction implements IOrderTransaction {
@@ -38,6 +38,27 @@ class PostgreOrderTransaction implements IOrderTransaction {
             [tenantId, categoryIds],
         );
         return rows.map((row: OrderCategorySlot) => ({ ...row, start: row.start.slice(0, 5), end: row.end.slice(0, 5) }));
+    }
+
+    // Precios condicionados por lote; DATE queda como YYYY-MM-DD.
+    async findProductPrices(tenantId: string, productIds: string[]): Promise<OrderProductPrice[]> {
+        if (productIds.length === 0) return [];
+        const rows = await this.manager.query(
+            `SELECT product_id, price_id, amount, to_char(valid_from, 'YYYY-MM-DD') AS "from", to_char(valid_to, 'YYYY-MM-DD') AS "to"
+             FROM product_prices WHERE tenant_id = $1 AND product_id = ANY($2::uuid[])`,
+            [tenantId, productIds],
+        );
+        return rows.map((row: OrderProductPrice) => ({ ...row, from: row.from ?? null, to: row.to ?? null }));
+    }
+
+    async findProductPriceSlots(tenantId: string, priceIds: string[]): Promise<OrderPriceSlot[]> {
+        if (priceIds.length === 0) return [];
+        const rows = await this.manager.query(
+            `SELECT price_id, days, start_time::text AS start, end_time::text AS end
+             FROM product_price_slots WHERE tenant_id = $1 AND price_id = ANY($2::uuid[])`,
+            [tenantId, priceIds],
+        );
+        return rows.map((row: OrderPriceSlot) => ({ ...row, start: row.start.slice(0, 5), end: row.end.slice(0, 5) }));
     }
 
     async isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean> {

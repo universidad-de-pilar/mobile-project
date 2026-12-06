@@ -55,6 +55,41 @@ describe('PostgreOrderRepository', () => {
       expect(rows).toEqual([{ category_id: 'c1', days: 2, start: '12:00', end: '15:00' }]);
       expect(empty).toEqual([]);
     });
+
+    it('debe leer los precios condicionados por lote dentro de la transaccion', async () => {
+      manager.query.mockResolvedValue([
+        { product_id: 'p1', price_id: 'pr1', amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { product_id: 'p1', price_id: 'pr2', amount: '900.00', from: null, to: null },
+      ]);
+
+      const rows = await repository.transaction((tx) => tx.findProductPrices('t1', ['p1']));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('FROM product_prices');
+      expect(sql).toContain('to_char(valid_from, \'YYYY-MM-DD\') AS "from"');
+      expect(sql).toContain('to_char(valid_to, \'YYYY-MM-DD\') AS "to"');
+      expect(sql).toContain('tenant_id = $1');
+      expect(sql).toContain('product_id = ANY($2::uuid[])');
+      expect(params).toEqual(['t1', ['p1']]);
+      expect(rows).toEqual([
+        { product_id: 'p1', price_id: 'pr1', amount: '1200.00', from: '2026-12-01', to: '2026-12-31' },
+        { product_id: 'p1', price_id: 'pr2', amount: '900.00', from: null, to: null },
+      ]);
+    });
+
+    it('debe leer las franjas de los precios y no consultar sin ids', async () => {
+      manager.query.mockResolvedValue([{ price_id: 'pr1', days: 64, start: '18:00:00', end: '20:00:00' }]);
+
+      const rows = await repository.transaction((tx) => tx.findProductPriceSlots('t1', ['pr1']));
+      const empty = await repository.transaction((tx) => tx.findProductPriceSlots('t1', []));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('FROM product_price_slots');
+      expect(sql).toContain('price_id = ANY($2::uuid[])');
+      expect(params).toEqual(['t1', ['pr1']]);
+      expect(rows).toEqual([{ price_id: 'pr1', days: 64, start: '18:00', end: '20:00' }]);
+      expect(empty).toEqual([]);
+    });
   });
 
   describe('insertOrder', () => {

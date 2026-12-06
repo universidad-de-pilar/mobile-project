@@ -61,6 +61,38 @@ describe('public catalog caching', () => {
     expect(res.headers.etag).not.toBe(first.headers.etag);
   });
 
+  it('keeps the ETag stable with conditional prices and never filters expired ones', async () => {
+    const product = {
+      product_id: 'p1', name: 'Agua', description: null, price: '1500.00', image_url: null, tags: [], slots: [],
+      prices: [
+        { amount: '900.00', from: null, to: '2020-01-31', slots: [] },
+        { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [{ days: 64, start: '18:00', end: '20:00' }] },
+      ],
+    };
+    execute.mockResolvedValue({ ...catalog, categories: [{ category_id: 'c1', name: 'Pizzas', products: [product] }] });
+
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    const second = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+
+    expect(second.body.categories[0].products[0].prices).toEqual(product.prices);
+    expect(JSON.stringify(second.body)).not.toContain('server_now');
+    expect(JSON.stringify(second.body)).not.toContain('available_now');
+    expect(second.headers.etag).toBe(first.headers.etag);
+  });
+
+  it('changes the ETag when only a conditional price changes', async () => {
+    const product = { product_id: 'p1', name: 'Agua', price: '1500.00', prices: [{ amount: '900.00', from: null, to: null, slots: [] }] };
+    const body = { ...catalog, categories: [{ category_id: 'c1', name: 'Pizzas', products: [product] }] };
+    execute.mockResolvedValue(body);
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+
+    execute.mockResolvedValue({ ...body, categories: [{ ...body.categories[0], products: [{ ...product, prices: [{ amount: '950.00', from: null, to: null, slots: [] }] }] }] });
+    const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
+
+    expect(res.headers.etag).not.toBe(first.headers.etag);
+    expect(res.body.categories[0].products[0].prices[0].amount).toBe('950.00');
+  });
+
   it('changes the ETag when the published theme changes', async () => {
     const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
     execute.mockResolvedValue({ ...catalog, theme: { ...theme, palette: 'ocean' } });

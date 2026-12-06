@@ -23,6 +23,8 @@ export interface OrderProduct {
 
 export interface OrderProductSlot { product_id: string; days: number; start: string; end: string }
 export interface OrderCategorySlot { category_id: string; days: number; start: string; end: string }
+export interface OrderProductPrice { product_id: string; price_id: string; amount: string; from: string | null; to: string | null }
+export interface OrderPriceSlot { price_id: string; days: number; start: string; end: string }
 
 export interface NewOrder {
     store_id: string;
@@ -53,6 +55,9 @@ export interface IOrderTransaction {
     // Franjas por lote (sin N+1) para validar la disponibilidad efectiva dentro de la transaccion.
     findProductSlots(tenantId: string, productIds: string[]): Promise<OrderProductSlot[]>;
     findCategorySlots(tenantId: string, categoryIds: string[]): Promise<OrderCategorySlot[]>;
+    // Precios condicionados y sus franjas por lote, dentro de la transaccion del pedido.
+    findProductPrices(tenantId: string, productIds: string[]): Promise<OrderProductPrice[]>;
+    findProductPriceSlots(tenantId: string, priceIds: string[]): Promise<OrderPriceSlot[]>;
     isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean>;
     nextOrderNumber(tenantId: string): Promise<number>;
     insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }>;

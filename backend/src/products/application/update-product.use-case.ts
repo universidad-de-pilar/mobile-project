@@ -1,11 +1,12 @@
 import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import { normalizePrices, validatePrices, type ConditionalPriceInput } from "src/shared/domain/pricing";
 import { validateSlots } from "src/shared/domain/schedule";
 import { PRODUCT_REPOSITORY, type IProductRepository, type UpdateProductData } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
 import { assertPositivePrice, categoryNotFound, productNotFound, skuAlreadyExists, skuRequired } from "../domain/product.errors";
 import { validateTagCodes } from "../domain/product-tag";
 
-export type UpdateProductInput = Omit<UpdateProductData, 'tag_codes'> & { tags?: string[] };
+export type UpdateProductInput = Omit<UpdateProductData, 'tag_codes' | 'prices'> & { tags?: string[]; prices?: ConditionalPriceInput[] };
 
 @Injectable()
 export class UpdateProductUseCase {
@@ -60,6 +61,16 @@ export class UpdateProductUseCase {
         // Franjas: undefined = sin cambios; [] = quitar todas.
         if (changes.slots !== undefined){
             validateSlots(changes.slots);
+        }
+
+        // Precios: undefined = sin cambios; [] = dejar solo el base.
+        if (changes.prices !== undefined){
+            const prices = normalizePrices(changes.prices);
+            for (const price of prices){
+                assertPositivePrice(price.amount);
+            }
+            validatePrices(prices);
+            changes.prices = prices;
         }
 
         const product = await this.productRepository.update(tenantId, productId, changes);

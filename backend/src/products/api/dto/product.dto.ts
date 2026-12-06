@@ -1,6 +1,8 @@
 import { Transform, Type } from "class-transformer";
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf, ValidateNested, Matches, MaxLength } from "class-validator";
 import { AvailabilitySlotDto } from "src/shared/api/availability-slot.dto";
+import { PriceDto } from "src/shared/api/price.dto";
+import { MAX_PRICES_PER_PRODUCT } from "src/shared/domain/pricing";
 import { MAX_SLOTS_PER_OWNER } from "src/shared/domain/schedule";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -71,6 +73,14 @@ export class CreateProductDto {
     @ValidateNested({ each: true })
     @Type(() => AvailabilitySlotDto)
     slots?: AvailabilitySlotDto[];
+
+    // Condicionados de precio; ausente en el alta equivale a [].
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(MAX_PRICES_PER_PRODUCT)
+    @ValidateNested({ each: true })
+    @Type(() => PriceDto)
+    prices?: PriceDto[];
 }
 
 export class UpdateProductDto {
@@ -118,4 +128,12 @@ export class UpdateProductDto {
     @ValidateNested({ each: true })
     @Type(() => AvailabilitySlotDto)
     slots?: AvailabilitySlotDto[];
+
+    // undefined = sin cambios; [] = quitar todos; null = 400.
+    @IsDefinedIfSent()
+    @IsArray()
+    @ArrayMaxSize(MAX_PRICES_PER_PRODUCT)
+    @ValidateNested({ each: true })
+    @Type(() => PriceDto)
+    prices?: PriceDto[];
 }

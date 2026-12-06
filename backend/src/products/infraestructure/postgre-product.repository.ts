@@ -1,8 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { EntityManager, Repository } from "typeorm";
+import { groupPricesByProduct, type ConditionalPrice } from "src/shared/domain/pricing";
 import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
-import { CatalogLine, CategorySlotLink, CreateProductData, IProductRepository, ProductFilters, ProductSlotLink, ProductTagLink, UpdateProductData } from "../domain/product.repository";
+import { CatalogLine, CategorySlotLink, CreateProductData, IProductRepository, ProductFilters, ProductPriceLink, ProductPriceSlotLink, ProductSlotLink, ProductTagLink, UpdateProductData } from "../domain/product.repository";
 import { Product } from "../domain/product.entity";
 import { skuAlreadyExists } from "../domain/product.errors";
 import { Tag } from "../domain/product-tag";
@@ -11,7 +12,7 @@ import { ProductOrmEntity } from "./product.orm-entity";
 const UNIQUE_VIOLATION = '23505';
 const pgCode = (error: any): string | undefined => error?.driverError?.code ?? error?.code;
 
-const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlot[]): Product => ({
+const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlot[], prices: ConditionalPrice[]): Product => ({
     product_id: row.product_id,
     store_id: row.store_id,
     category_id: row.category_id,
@@ -24,6 +25,7 @@ const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlo
     sku: row.sku,
     tags,
     slots,
+    prices,
     created_at: row.created_at,
     updated_at: row.updated_at,
 });
@@ -134,14 +136,43 @@ export class PostgreProductRepository implements IProductRepository{
         }));
     }
 
+    // Una sola consulta por lote (sin N+1); DATE queda como "YYYY-MM-DD".
+    async findPricesByProductIds(tenantId: string, productIds: string[]): Promise<ProductPriceLink[]> {
+        if (productIds.length === 0) {
+            return [];
+        }
+        const rows = await this.productDb.manager.query(
+            `SELECT product_id, price_id, amount, to_char(valid_from, 'YYYY-MM-DD') AS "from", to_char(valid_to, 'YYYY-MM-DD') AS "to"
+             FROM product_prices WHERE tenant_id = $1 AND product_id = ANY($2::uuid[])`,
+            [tenantId, productIds],
+        );
+        return rows.map((row: ProductPriceLink) => ({ ...row, from: row.from ?? null, to: row.to ?? null }));
+    }
+
+    // Franjas de un lote de precios; misma forma que las de producto.
+    async findPriceSlotsByPriceIds(tenantId: string, priceIds: string[]): Promise<ProductPriceSlotLink[]> {
+        if (priceIds.length === 0) {
+            return [];
+        }
+        const rows = await this.productDb.manager.query(
+            `SELECT price_id, days, start_time::text AS start, end_time::text AS end
+             FROM product_price_slots WHERE tenant_id = $1 AND price_id = ANY($2::uuid[])`,
+            [tenantId, priceIds],
+        );
+        return rows.map((row: { price_id: string; days: number; start: string; end: string }) => ({
+            price_id: row.price_id, days: row.days, start: row.start.slice(0, 5), end: row.end.slice(0, 5),
+        }));
+    }
+
     async create(tenantId: string, data: CreateProductData): Promise<Product> {
-        const { tag_codes, slots, ...fields } = data;
-        // El producto, sus etiquetas y sus franjas se persisten o se revierten juntos.
+        const { tag_codes, slots, prices, ...fields } = data;
+        // El producto, sus etiquetas, sus franjas y sus precios se persisten o se revierten juntos.
         const productId = await this.productDb.manager.transaction(async (manager) => {
             const repo = manager.getRepository(ProductOrmEntity);
             const saved = await repo.save(repo.create({ ...fields, tenant_id: tenantId })).catch(this.mapSkuConflict);
             await this.replaceTags(manager, tenantId, saved.product_id, tag_codes ?? []);
             await this.replaceSlots(manager, tenantId, saved.product_id, slots ?? []);
+            await this.replacePrices(manager, tenantId, saved.product_id, prices ?? []);
             return saved.product_id;
         });
         // Reload so price comes back as NUMERIC(12,2) text ("1500" -> "1500.00").
@@ -149,30 +180,34 @@ export class PostgreProductRepository implements IProductRepository{
     }
 
     async update(tenantId: string, productId: string, data: UpdateProductData): Promise<Product | null> {
-        const { tag_codes, slots, ...rest } = data;
+        const { tag_codes, slots, prices, ...rest } = data;
         // TypeORM binds undefined keys as NULL; drop them. null (e.g. description) is kept.
         const changes = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
 
         const found = await this.productDb.manager.transaction(async (manager) => {
+            // F3-D-6: el lock serializa PATCH concurrentes antes de reemplazar precios, franjas y etiquetas.
+            const locked = await manager.query(
+                'SELECT product_id FROM products WHERE product_id = $1 AND tenant_id = $2 FOR UPDATE',
+                [productId, tenantId],
+            );
+            if (locked.length === 0) {
+                return false;
+            }
             const repo = manager.getRepository(ProductOrmEntity);
             if (Object.keys(changes).length > 0) {
-                const result = await repo.update({ product_id: productId, tenant_id: tenantId }, changes).catch(this.mapSkuConflict);
-                if (result.affected === 0) {
-                    return false;
-                }
+                await repo.update({ product_id: productId, tenant_id: tenantId }, changes).catch(this.mapSkuConflict);
             } else {
-                // PATCH que solo cambia etiquetas o franjas: el UPDATE de updated_at confirma que el producto sigue en el tenant.
-                // Si un borrado concurrente ya lo elimino, affected es 0 y responde 404 antes de tocar las tablas puente.
-                const result = await repo.update({ product_id: productId, tenant_id: tenantId }, { updated_at: new Date() });
-                if (result.affected === 0) {
-                    return false;
-                }
+                // PATCH que solo cambia etiquetas, franjas o precios: se refresca updated_at igual que antes.
+                await repo.update({ product_id: productId, tenant_id: tenantId }, { updated_at: new Date() });
             }
             if (tag_codes !== undefined) {
                 await this.replaceTags(manager, tenantId, productId, tag_codes);
             }
             if (slots !== undefined) {
                 await this.replaceSlots(manager, tenantId, productId, slots);
+            }
+            if (prices !== undefined) {
+                await this.replacePrices(manager, tenantId, productId, prices);
             }
             return true;
         });
@@ -207,17 +242,39 @@ export class PostgreProductRepository implements IProductRepository{
         );
     }
 
-    // Etiquetas y franjas en un lote cada una; el orden de las franjas es days, start, end.
+    // Reemplazo atomico del conjunto de precios; el DELETE con CASCADE borra sus franjas.
+    // Hasta 20 precios por producto, asi que el bucle queda acotado.
+    private async replacePrices(manager: EntityManager, tenantId: string, productId: string, prices: ConditionalPrice[]): Promise<void> {
+        await manager.query('DELETE FROM product_prices WHERE product_id = $1 AND tenant_id = $2', [productId, tenantId]);
+        for (const price of prices) {
+            const rows = await manager.query(
+                `INSERT INTO product_prices (product_id, tenant_id, amount, valid_from, valid_to)
+                 VALUES ($1, $2, $3, $4::date, $5::date) RETURNING price_id`,
+                [productId, tenantId, price.amount, price.from, price.to],
+            );
+            const priceId = rows[0].price_id;
+            await manager.query(
+                `INSERT INTO product_price_slots (price_id, tenant_id, days, start_time, end_time)
+                 SELECT $1, $2, d.days, d.s::time, d.e::time
+                 FROM unnest($3::smallint[], $4::text[], $5::text[]) AS d(days, s, e)`,
+                [priceId, tenantId, price.slots.map((s) => s.days), price.slots.map((s) => s.start), price.slots.map((s) => s.end)],
+            );
+        }
+    }
+
+    // Etiquetas, franjas y precios en un lote; el orden de las franjas es days, start, end.
     private async withDetails(tenantId: string, rows: ProductOrmEntity[]): Promise<Product[]> {
         if (rows.length === 0) {
             return [];
         }
         const ids = rows.map((row) => row.product_id);
-        const [links, tags, slotLinks] = await Promise.all([
+        const [links, tags, slotLinks, priceLinks] = await Promise.all([
             this.findTagsByProductIds(tenantId, ids),
             this.listTags(),
             this.findSlotsByProductIds(tenantId, ids),
+            this.findPricesByProductIds(tenantId, ids),
         ]);
+        const priceSlotLinks = await this.findPriceSlotsByPriceIds(tenantId, priceLinks.map((price) => price.price_id));
         const order = new Map(tags.map((tag, index) => [tag.code, index]));
         const tagsByProduct = new Map<string, string[]>();
         for (const link of links) {
@@ -234,11 +291,13 @@ export class PostgreProductRepository implements IProductRepository{
             slots.push({ days: link.days, start: link.start, end: link.end });
             slotsByProduct.set(link.product_id, slots);
         }
+        const pricesByProduct = groupPricesByProduct(priceLinks, priceSlotLinks);
         return rows.map((row) =>
             toProduct(
                 row,
                 (tagsByProduct.get(row.product_id) ?? []).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)),
                 (slotsByProduct.get(row.product_id) ?? []).sort(compareSlots),
+                pricesByProduct.get(row.product_id) ?? [],
             ),
         );
     }

@@ -1,6 +1,7 @@
 import type { PaymentMethod } from "src/payments/domain/payment-status";
 import { isAvailableAtLocalParts } from "src/shared/domain/availability";
-import { toLocalParts, type AvailabilitySlot } from "src/shared/domain/schedule";
+import { effectivePriceAmount, groupPricesByProduct } from "src/shared/domain/pricing";
+import { toLocalDate, toLocalParts, type AvailabilitySlot } from "src/shared/domain/schedule";
 import { productsUnavailable, type UnavailableProduct } from "../domain/order.errors";
 import type { IOrderRepository, OrderStore } from "../domain/order.repository";
 
@@ -48,16 +49,20 @@ export async function placeOrder(
         // Todos existen y estan habilitados: validar ahora las franjas de producto y de categoria en la zona del local.
         const productIds = [...new Set(input.items.map((i) => i.product_id))];
         const categoryIds = [...new Set(products.map((p) => p.category_id).filter((id): id is string => Boolean(id)))];
-        const [productSlotRows, categorySlotRows] = await Promise.all([
+        const [productSlotRows, categorySlotRows, priceRows] = await Promise.all([
             tx.findProductSlots(tenantId, productIds),
             tx.findCategorySlots(tenantId, categoryIds),
+            tx.findProductPrices(tenantId, productIds),
         ]);
+        const priceSlotRows = await tx.findProductPriceSlots(tenantId, priceRows.map((price) => price.price_id));
         const productSlots = new Map<string, AvailabilitySlot[]>();
         for (const row of productSlotRows) addSlot(productSlots, row.product_id, row);
         const categorySlots = new Map<string, AvailabilitySlot[]>();
         for (const row of categorySlotRows) addSlot(categorySlots, row.category_id, row);
+        const pricesByProduct = groupPricesByProduct(priceRows, priceSlotRows);
 
-        // La hora local del local se resuelve una sola vez por pedido y se reutiliza en cada item.
+        // La fecha y la hora local del local se resuelven una sola vez por pedido y se reutilizan en cada item.
+        const localDate = toLocalDate(now, store.timezone);
         const localNow = toLocalParts(now, store.timezone);
         for (const item of input.items){
             const product = byId.get(item.product_id)!;
@@ -76,13 +81,20 @@ export async function placeOrder(
 
         const lines = input.items.map((item, index) => {
             const product = byId.get(item.product_id)!;
+            const unitPrice = effectivePriceAmount(
+                product.price,
+                pricesByProduct.get(product.product_id) ?? [],
+                localDate,
+                localNow.dayBit,
+                localNow.time,
+            );
             return {
                 line_number: index + 1,
                 product_id: item.product_id,
                 product_name: product.name,
-                unit_price: product.price,
+                unit_price: unitPrice,
                 quantity: item.quantity,
-                line_total: fromCents(toCents(product.price) * item.quantity),
+                line_total: fromCents(toCents(unitPrice) * item.quantity),
             };
         });
         const total = fromCents(lines.reduce((sum, l) => sum + toCents(l.line_total), 0));
