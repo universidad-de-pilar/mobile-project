@@ -110,18 +110,22 @@ describe('server error messages', () => {
     expect(productErrorMessage(new ApiError(400, 'TAG_INACTIVE', 'x'))).toBe('Una de las etiquetas ya no se puede asignar.');
     expect(productErrorMessage(new ApiError(400, 'TAG_DUPLICATED', 'x'))).toBe('Hay una etiqueta repetida.');
     expect(productErrorMessage(new ApiError(400, 'TOO_MANY_TAGS', 'x'))).toBe('Podés asignar hasta 5 etiquetas.');
+    expect(productErrorMessage(new ApiError(422, 'INVALID_SLOT', 'x'))).toBe('El fin de cada horario debe ser posterior al inicio.');
+    expect(productErrorMessage(new ApiError(422, 'SLOT_OVERLAP', 'x'))).toBe('Dos horarios se superponen.');
     expect(productErrorMessage(new Error('x'))).toBe('No se pudo guardar el producto.');
   });
   it('maps category codes', () => {
     expect(categoryErrorMessage(new ApiError(409, 'CATEGORY_NAME_TAKEN', 'x'))).toBe('Ya existe una categoría con ese nombre.');
-    expect(categoryErrorMessage(new Error('x'))).toBe('No se pudo crear la categoría.');
+    expect(categoryErrorMessage(new ApiError(422, 'INVALID_SLOT', 'x'))).toBe('El fin de cada horario debe ser posterior al inicio.');
+    expect(categoryErrorMessage(new ApiError(422, 'SLOT_OVERLAP', 'x'))).toBe('Dos horarios se superponen.');
+    expect(categoryErrorMessage(new Error('x'))).toBe('No se pudo guardar la categoría.');
   });
 });
 
 describe('filterAdminProducts', () => {
   const make = (id: string, over: Partial<Product>): Product => ({
     product_id: id, category_id: 'c1', name: id, description: null, price: '1.00',
-    image_url: null, is_available: true, sku: null, tags: [], ...over,
+    image_url: null, is_available: true, sku: null, tags: [], slots: [], ...over,
   });
   const list = [
     make('Café', { sku: 'CAF-01' }),

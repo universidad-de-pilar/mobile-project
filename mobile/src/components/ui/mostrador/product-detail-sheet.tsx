@@ -14,12 +14,20 @@ import { Layout, Spacing, Typography } from './tokens';
 import { useWide } from './use-wide';
 
 export type DetailProduct = {
+  /** Identidad estable: la hoja no reinicia la cantidad cuando solo cambia el estado. */
+  productId?: string;
   name: string;
   description?: string | null;
   price: string;
   imageUrl?: string | null;
   /** Todas las etiquetas del producto (hasta 5), ya resueltas. */
   tags?: ResolvedTag[];
+  /** Fuera de horario: "Agregar" queda deshabilitado y se listan las franjas. */
+  disabled?: boolean;
+  /** Texto corto "Disponible de ..." cuando `disabled`. */
+  availabilityLabel?: string | null;
+  /** Ventana efectiva (producto ∩ categoría) ya formateada, una línea por franja. */
+  schedules?: string[];
 };
 
 /** Chip de etiqueta en la hoja: mismo par soft/text que la tarjeta, un punto más grande. */
@@ -55,14 +63,16 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
   const wide = useWide();
   const [quantity, setQuantity] = useState(1);
 
-  // Every opening starts at 1 (reset during render, not in an effect).
-  const [prev, setPrev] = useState(product);
-  if (product !== prev) {
-    setPrev(product);
-    if (product) setQuantity(1);
+  // Every opening starts at 1; a minute tick that only refreshes availability keeps the quantity.
+  const productId = product?.productId ?? null;
+  const [prevId, setPrevId] = useState(productId);
+  if (productId !== prevId) {
+    setPrevId(productId);
+    if (productId) setQuantity(1);
   }
 
   const atMax = addDisabled || maxQuantity < 1;
+  const disabled = Boolean(product?.disabled);
   const total = product ? (Number(product.price) * quantity).toFixed(2) : '0';
 
   return (
@@ -122,7 +132,21 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
                   )}
                 </View>
               ) : null}
-              {atMax ? (
+              {product.disabled ? (
+                <View style={styles.unavailable}>
+                  <Text
+                    accessibilityRole="alert"
+                    style={[styles.unavailableTitle, { color: colors.dangerText, fontFamily: fonts.medium }]}
+                  >
+                    Fuera de horario{product.availabilityLabel ? ` · ${product.availabilityLabel}` : ''}
+                  </Text>
+                  {product.schedules?.map((line) => (
+                    <Text key={line} style={[styles.unavailableSlot, { color: colors.muted, fontFamily: fonts.body }]}>
+                      {line}
+                    </Text>
+                  ))}
+                </View>
+              ) : atMax ? (
                 <Text style={[styles.max, { color: colors.dangerText, fontFamily: fonts.medium }]}>
                   {addDisabled ? 'Vista previa: el pedido no se modifica.' : `Ya tenés el máximo de este producto (${MAX_QUANTITY}).`}
                 </Text>
@@ -133,7 +157,7 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
               <Stepper value={quantity} min={1} max={Math.max(1, maxQuantity)} onChange={setQuantity} />
               <Button
                 title={`Agregar · ${formatPrice(total)}`}
-                disabled={atMax}
+                disabled={atMax || disabled}
                 onPress={() => onAdd(quantity)}
                 style={styles.add}
               />
@@ -194,6 +218,9 @@ const styles = StyleSheet.create({
   tagText: { fontSize: Typography.caption, flexShrink: 1 },
   sinTacc: { width: 29, height: 32 },
   max: { fontSize: Typography.body },
+  unavailable: { gap: 2 },
+  unavailableTitle: { fontSize: Typography.body },
+  unavailableSlot: { fontSize: Typography.caption },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',

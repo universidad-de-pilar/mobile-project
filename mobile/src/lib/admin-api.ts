@@ -2,12 +2,15 @@ import { Platform } from 'react-native';
 
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus, type TagMeta } from '@/lib/api';
+import type { AvailabilitySlot } from '@/lib/availability-rules';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
 import { resolveTheme, type ThemeDraftValues, type ThemePlace, type ThemeSpec } from '@/lib/theme';
 
-export type Category = { category_id: string; name: string; sort_order: number };
+export type { AvailabilitySlot };
+
+export type Category = { category_id: string; name: string; sort_order: number; /** [] = siempre disponible. */ slots: AvailabilitySlot[] };
 
 /** Etiqueta de plataforma tal como la devuelve `GET /tags` (incluye inactivas). */
 export type Tag = TagMeta & { code: string; sort_order: number; is_active: boolean };
@@ -23,6 +26,8 @@ export type Product = {
   sku: string | null;
   /** Códigos de etiqueta ordenados por sort_order. */
   tags: string[];
+  /** Franjas ordenadas por days, start y end; [] = siempre disponible. */
+  slots: AvailabilitySlot[];
 };
 
 export type ProductInput = {
@@ -33,6 +38,7 @@ export type ProductInput = {
   is_available: boolean;
   sku: string;
   tags: string[];
+  slots: AvailabilitySlot[];
 };
 
 export type PickedImage = {
@@ -45,14 +51,25 @@ export type PickedImage = {
   file?: File;
 };
 
-const withImage = (p: Product): Product => ({ ...p, image_url: resolveImageUrl(p.image_url) });
+// Un servidor sin franjas en la respuesta no rompe los editores: [] = siempre disponible.
+const withSlots = <T extends { slots?: AvailabilitySlot[] }>(row: T): T & { slots: AvailabilitySlot[] } => ({
+  ...row,
+  slots: row.slots ?? [],
+});
+const withImage = (p: Product): Product => ({ ...withSlots(p), image_url: resolveImageUrl(p.image_url) });
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 
-export const listCategories = (storeId: string) =>
-  authRequest<Category[]>(`/categories?store_id=${storeId}`);
+export const listCategories = async (storeId: string) =>
+  (await authRequest<Category[]>(`/categories?store_id=${storeId}`)).map(withSlots);
 
-export const createCategory = (storeId: string, name: string, sortOrder: number) =>
-  authRequest<Category>('/categories', json('POST', { store_id: storeId, name, sort_order: sortOrder }));
+export const createCategory = async (storeId: string, name: string, sortOrder: number) =>
+  withSlots(await authRequest<Category>('/categories', json('POST', { store_id: storeId, name, sort_order: sortOrder })));
+
+/** `undefined` deja el valor actual; `slots: []` quita todas las franjas. */
+export const updateCategory = async (
+  id: string,
+  input: { name?: string; sort_order?: number; slots?: AvailabilitySlot[] },
+) => withSlots(await authRequest<Category>(`/categories/${id}`, json('PATCH', input)));
 
 export const listProducts = async (storeId: string, categoryId?: string) => {
   const query = `store_id=${storeId}${categoryId ? `&category_id=${categoryId}` : ''}`;
@@ -223,11 +240,13 @@ export type Store = {
   name: string;
   whatsapp_number: string | null;
   self_order_url: string;
+  /** Zona IANA del local; el servidor la valida al guardar. */
+  timezone: string;
 };
 
 export const getStore = (id: string) => authRequest<Store>(`/stores/${id}`);
 
-export const updateStore = (id: string, input: { name?: string; whatsapp_number?: string | null }) =>
+export const updateStore = (id: string, input: { name?: string; whatsapp_number?: string | null; timezone?: string }) =>
   authRequest<Store>(`/stores/${id}`, json('PATCH', input));
 
 // --- Tema del catálogo público (draft/published según el contrato) ---

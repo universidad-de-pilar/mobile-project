@@ -1,0 +1,98 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { SlotSheet } from '@/components/pantallas/slot-sheet';
+import { Button } from '@/components/ui/mostrador/button';
+import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { MAX_SLOTS_PER_OWNER, type AvailabilitySlot } from '@/lib/availability-rules';
+import { slotLabel } from '@/lib/schedule-rules';
+
+type ListProps = {
+  slots: AvailabilitySlot[];
+  onChange: (next: AvailabilitySlot[]) => void;
+  disabled?: boolean;
+};
+
+/** Lista de franjas con quitar; el contenedor decide cómo agregar. */
+export function SlotList({ slots, onChange, disabled = false }: ListProps) {
+  const remove = (index: number) => onChange(slots.filter((_, i) => i !== index));
+
+  return (
+    <View style={styles.root}>
+      {slots.length === 0 ? (
+        <Text style={styles.hint}>Sin horarios: se puede pedir siempre que esté disponible.</Text>
+      ) : null}
+      {slots.map((slot, index) => {
+        const label = slotLabel(slot.days, slot.start, slot.end);
+        return (
+          <View key={`${slot.days}:${slot.start}:${slot.end}:${index}`} style={styles.line}>
+            <Ionicons name="time-outline" size={18} color={Colors.muted} />
+            <Text style={styles.text}>{label}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Quitar horario ${label}`}
+              accessibilityState={{ disabled }}
+              disabled={disabled}
+              onPress={() => remove(index)}
+              style={({ hovered }) => [styles.remove, hovered && styles.removeHover]}
+            >
+              <Ionicons name="close" size={18} color={Colors.muted} />
+            </Pressable>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Lista con el alta en su propia hoja; para pantallas que no son un modal (editor de producto). */
+export function AvailabilitySlotList({ slots, onChange, disabled = false }: ListProps) {
+  const [open, setOpen] = useState(false);
+  const full = slots.length >= MAX_SLOTS_PER_OWNER;
+
+  return (
+    <View style={styles.root}>
+      <SlotList slots={slots} onChange={onChange} disabled={disabled} />
+      {full ? <Text style={styles.hint}>{`Máximo ${MAX_SLOTS_PER_OWNER} horarios.`}</Text> : null}
+      <Button
+        title="Agregar horario"
+        variant="secondary"
+        size="compact"
+        disabled={disabled || full}
+        onPress={() => setOpen(true)}
+        style={styles.add}
+      />
+      {open ? (
+        <SlotSheet
+          hidePlaylist
+          maxSlots={MAX_SLOTS_PER_OWNER - slots.length}
+          onSave={(added) => {
+            onChange([...slots, ...added]);
+            setOpen(false);
+          }}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { gap: Spacing.sm },
+  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingLeft: Spacing.md,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  text: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body, paddingVertical: Spacing.md },
+  remove: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  removeHover: { backgroundColor: Colors.dangerSoft },
+  add: { alignSelf: 'flex-start' },
+});

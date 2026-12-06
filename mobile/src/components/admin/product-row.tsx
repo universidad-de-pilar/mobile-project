@@ -19,11 +19,13 @@ type ProductRowProps = {
   onPress?: () => void;
   /** Sin handler (sin permiso) el estado se muestra como etiqueta. */
   onToggleAvailable?: (value: boolean) => void;
+  /** Disponible manualmente pero fuera de su horario ahora (solo informativo). */
+  outOfSchedule?: boolean;
   saving?: boolean;
   error?: string | null;
 };
 
-export function ProductRow({ product, category, layout, showSku, onPress, onToggleAvailable, saving, error }: ProductRowProps) {
+export function ProductRow({ product, category, layout, showSku, onPress, onToggleAvailable, outOfSchedule = false, saving, error }: ProductRowProps) {
   const { focusProps, ringStyle } = useFocusRing();
   const table = layout === 'table';
   const available = product.is_available;
@@ -33,7 +35,7 @@ export function ProductRow({ product, category, layout, showSku, onPress, onTogg
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={onPress ? `Editar ${product.name}` : undefined}
+      accessibilityLabel={onPress ? `Editar ${product.name}${outOfSchedule ? ', fuera de horario' : ''}` : undefined}
       disabled={!onPress}
       onPress={onPress}
       {...focusProps}
@@ -63,13 +65,18 @@ export function ProductRow({ product, category, layout, showSku, onPress, onTogg
                 disabled={saving}
                 onValueChange={onToggleAvailable}
               />
-              {table ? <Text style={styles.stateText}>{status}</Text> : null}
+              {table && !outOfSchedule ? <Text style={styles.stateText}>{status}</Text> : null}
             </>
-          ) : (
+          ) : outOfSchedule ? null : (
             <View style={[styles.badge, available ? styles.badgeOn : styles.badgeOff]}>
               <Text style={[styles.badgeText, { color: available ? Colors.success : Colors.muted }]}>{status}</Text>
             </View>
           )}
+          {outOfSchedule ? (
+            <View style={styles.outBadge}>
+              <Text style={styles.outBadgeText}>Fuera de horario</Text>
+            </View>
+          ) : null}
         </View>
         {table ? <Text style={[styles.price, styles.numeric]}>{formatPrice(product.price)}</Text> : null}
         {onPress ? <Ionicons name="chevron-forward" size={16} color={Colors.muted} /> : null}
@@ -139,6 +146,8 @@ const styles = StyleSheet.create({
   badgeOn: { backgroundColor: Colors.successSoft },
   badgeOff: { backgroundColor: Colors.subtle },
   badgeText: { fontFamily: Fonts.bold, fontSize: Typography.micro },
+  outBadge: { paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.pill, backgroundColor: Colors.primarySoft },
+  outBadgeText: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.micro },
   price: { ...PRODUCT_COLUMNS.price, textAlign: 'right', color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   cardPrice: { color: Colors.ink, fontFamily: Fonts.bold },
   numeric: { fontVariant: ['tabular-nums'] },

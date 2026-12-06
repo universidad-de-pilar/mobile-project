@@ -20,6 +20,15 @@ type ProductCardProps = {
    * chips, para que todas las tarjetas del catálogo midan lo mismo.
    */
   reserveTagRow?: boolean;
+  /** Fuera de horario: el "+" queda inactivo y la tarjeta anuncia el horario. */
+  disabled?: boolean;
+  /** Texto corto "Disponible de ..." que se muestra cuando `disabled`. */
+  availabilityLabel?: string | null;
+  /**
+   * Reserva la línea de disponibilidad (fija, de una línea) aunque este producto
+   * esté disponible, para que todas las tarjetas del catálogo midan lo mismo.
+   */
+  reserveAvailabilityRow?: boolean;
   onAdd: () => void;
   onPress?: () => void;
 };
@@ -36,6 +45,12 @@ const TAG_CHIP_PADDING_Y = 2;
 const TAG_MAX_FONT_SCALE = 1.2;
 const TAG_ROW_HEIGHT =
   Math.ceil(Math.max(TAG_ICON_SIZE, TAG_TEXT_LINE_HEIGHT * TAG_MAX_FONT_SCALE)) + TAG_CHIP_PADDING_Y * 2;
+
+// Línea de disponibilidad: mismo criterio de alto fijo que la fila de chips, para
+// que una tarjeta fuera de horario no cambie el alto de su fila a 360 px.
+const AVAILABILITY_TEXT_LINE_HEIGHT = 16;
+const AVAILABILITY_MAX_FONT_SCALE = 1.2;
+const AVAILABILITY_ROW_HEIGHT = Math.ceil(AVAILABILITY_TEXT_LINE_HEIGHT * AVAILABILITY_MAX_FONT_SCALE);
 
 /** Chip compacto: glifo + etiqueta. `sin_tacc` no llega acá (se pinta con su PNG). */
 function TagChip({ tag }: { tag: ResolvedTag }) {
@@ -67,6 +82,9 @@ export function ProductCard({
   imageUrl,
   tags,
   reserveTagRow = false,
+  disabled = false,
+  availabilityLabel = null,
+  reserveAvailabilityRow = false,
   onAdd,
   onPress,
 }: ProductCardProps) {
@@ -97,6 +115,17 @@ export function ProductCard({
       ))}
     </View>
   ) : null;
+  const availabilityRow = reserveAvailabilityRow || (disabled && availabilityLabel) ? (
+    <Text
+      numberOfLines={1}
+      maxFontSizeMultiplier={AVAILABILITY_MAX_FONT_SCALE}
+      style={[styles.availability, grid && styles.availabilityGrid, { color: colors.muted, fontFamily: fonts.medium }]}
+    >
+      {/* El espacio mantiene el alto de la línea reservada en las tarjetas disponibles. */}
+      {disabled && availabilityLabel ? availabilityLabel : ' '}
+    </Text>
+  ) : null;
+  const cardLabel = cardAccessibilityLabel(name, tags ?? [], disabled ? availabilityLabel : null);
 
   const image = (
     <View
@@ -131,7 +160,7 @@ export function ProductCard({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={cardAccessibilityLabel(name, tags ?? [])}
+        accessibilityLabel={cardLabel}
         onPress={onPress}
         disabled={!onPress}
         {...cardFocus.focusProps}
@@ -160,6 +189,7 @@ export function ProductCard({
                 </Text>
               </View>
               {chipRow}
+              {availabilityRow}
             </>
           ) : (
             <>
@@ -175,6 +205,7 @@ export function ProductCard({
                 </Text>
               ) : null}
               {chipRow}
+              {availabilityRow}
               <View style={styles.row}>
                 <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{price}</Text>
                 {sinTaccBadge}
@@ -187,17 +218,19 @@ export function ProductCard({
       {/* Sibling, not a child: a <button> cannot nest inside another <button> on web. */}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Agregar ${name}`}
+        accessibilityLabel={disabled ? `No disponible ahora: ${name}` : `Agregar ${name}`}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
         onPress={onAdd}
         {...addFocus.focusProps}
         style={[
           styles.add,
           grid && styles.addGrid,
-          { backgroundColor: colors.ink, borderRadius: shapes.add },
+          { backgroundColor: disabled ? colors.border : colors.ink, borderRadius: shapes.add },
           addFocus.ringStyle,
         ]}
       >
-        <Ionicons name="add" size={24} color={colors.surface} />
+        <Ionicons name="add" size={24} color={disabled ? colors.muted : colors.surface} />
       </Pressable>
     </View>
   );
@@ -259,6 +292,15 @@ const styles = StyleSheet.create({
   },
   // En la grilla la fila va debajo del precio y reserva la esquina del botón absoluto.
   tagsGrid: { paddingRight: ADD_SIZE + Spacing.xs },
+  availability: {
+    fontSize: Typography.small,
+    lineHeight: AVAILABILITY_TEXT_LINE_HEIGHT,
+    height: AVAILABILITY_ROW_HEIGHT,
+    includeFontPadding: false,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  availabilityGrid: { paddingRight: ADD_SIZE + Spacing.xs },
   tag: {
     flexDirection: 'row',
     alignItems: 'center',

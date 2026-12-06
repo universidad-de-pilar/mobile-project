@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api';
+import { isAvailableAtLocalParts, toLocalParts, type AvailabilitySlot } from '@/lib/availability-rules';
 import { formatCents } from '@/lib/format-price';
 import { paymentErrorMessage } from '@/lib/payment-rules';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
@@ -43,10 +44,41 @@ export function orderTime(createdAt: string, now: Date): string {
 const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
 type Orderable = { name: string; is_available: boolean };
+type Schedulable = { is_available: boolean; category_id?: string; slots?: AvailabilitySlot[] };
+
+/** Zona y reloj con los que el backoffice evalúa la disponibilidad efectiva. */
+export type AvailabilityContext = {
+  categories: { category_id: string; slots?: AvailabilitySlot[] }[];
+  timeZone: string;
+  now: Date;
+};
 
 /** Producto pedible con su nombre ya normalizado (se calcula una vez por carga del catálogo). */
 export type OrderableEntry<T> = { product: T; folded: string };
 export type OrderableCatalog<T> = OrderableEntry<T>[];
+
+/**
+ * Evaluador de disponibilidad efectiva para un lote: calcula las partes locales
+ * (Intl) una sola vez y las reutiliza por producto.
+ */
+export function createAvailabilityCheck({ categories, timeZone, now }: AvailabilityContext) {
+  const parts = toLocalParts(now, timeZone);
+  const slotsByCategory = new Map(categories.map((c) => [c.category_id, c.slots ?? []]));
+  return (product: Schedulable): boolean =>
+    isAvailableAtLocalParts(
+      {
+        is_available: product.is_available,
+        categorySlots: (product.category_id ? slotsByCategory.get(product.category_id) : undefined) ?? [],
+        productSlots: product.slots ?? [],
+      },
+      parts,
+    );
+}
+
+/** Conveniencia para un producto suelto; en lotes usá `createAvailabilityCheck`. */
+export function isProductOrderable(product: Schedulable, context: AvailabilityContext): boolean {
+  return createAvailabilityCheck(context)(product);
+}
 
 const orderableEntries = <T extends Orderable>(products: T[]): OrderableCatalog<T> =>
   products.filter((p) => p.is_available).map((product) => ({ product, folded: fold(product.name) }));
@@ -62,16 +94,21 @@ export function filterOrderableProducts<T extends Orderable>(products: T[], quer
 }
 
 /**
- * Índice del catálogo pedible: solo disponibles, nombre normalizado y orden estable por categoría
- * (GET /products no viene agrupado). Las categorías desconocidas van al final.
+ * Índice del catálogo pedible, ordenado por categoría (GET /products no viene agrupado).
+ * Con `availability` deja afuera lo que está fuera de horario ahora; sin él, solo mira el toggle manual.
+ * Las categorías desconocidas van al final.
  */
-export function buildOrderableCatalog<T extends Orderable & { category_id: string }>(
+export function buildOrderableCatalog<T extends Orderable & { category_id: string; slots?: AvailabilitySlot[] }>(
   products: T[],
-  categories: { category_id: string; sort_order: number }[],
+  categories: { category_id: string; sort_order: number; slots?: AvailabilitySlot[] }[],
+  availability?: { timeZone: string; now: Date },
 ): OrderableCatalog<T> {
   const order = new Map(categories.map((c) => [c.category_id, c.sort_order]));
   const rank = (p: T) => order.get(p.category_id) ?? Number.POSITIVE_INFINITY;
-  return orderableEntries(products)
+  const entries = orderableEntries(products);
+  const check = availability ? createAvailabilityCheck({ categories, ...availability }) : null;
+  const eligible = check ? entries.filter((entry) => check(entry.product)) : entries;
+  return eligible
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => {
       const ra = rank(a.entry.product);
@@ -92,13 +129,18 @@ export function searchOrderable<T extends { category_id: string }>(
   return matches(inCategory, query);
 }
 
-/** Deja en la orden solo las líneas cuyo producto sigue disponible, conservando el orden. */
+/** Deja en la orden solo las líneas pedibles ahora (toggle manual + franjas + zona), conservando el orden. */
 export function keepOrderable<L extends { productId: string }>(
   lines: L[],
-  products: { product_id: string; is_available: boolean }[],
+  products: { product_id: string; is_available: boolean; category_id?: string; slots?: AvailabilitySlot[] }[],
+  availability: AvailabilityContext,
 ): L[] {
-  const orderable = new Set(products.filter((p) => p.is_available).map((p) => p.product_id));
-  return lines.filter((l) => orderable.has(l.productId));
+  const byId = new Map(products.map((p) => [p.product_id, p]));
+  const check = createAvailabilityCheck(availability);
+  return lines.filter((line) => {
+    const product = byId.get(line.productId);
+    return Boolean(product) && check(product!);
+  });
 }
 
 /** Etiqueta del botón del pie en teléfono: abre el resumen de la orden. */

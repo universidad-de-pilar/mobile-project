@@ -96,11 +96,13 @@ describe('catalogHasCardChips', () => {
     price: '100.00',
     image_url: null,
     tags,
+    slots: [],
   });
   const category = (products: PublicProduct[], id = 'c'): CatalogCategory => ({
     category_id: id,
     name: 'Categoría',
     products,
+    slots: [],
   });
 
   it('is false when no product in the catalog has tags', () => {
@@ -139,5 +141,11 @@ describe('cardAccessibilityLabel', () => {
 
   it('keeps the plain name when the card has no tags', () => {
     expect(cardAccessibilityLabel('Agua', [])).toBe('Ver Agua');
+  });
+
+  it('announces the reason and schedule when the product is out of schedule', () => {
+    expect(cardAccessibilityLabel('Milanesa', [], 'Disponible de 12:00 a 15:00')).toBe(
+      'Ver Milanesa, fuera de horario, disponible de 12:00 a 15:00',
+    );
   });
 });

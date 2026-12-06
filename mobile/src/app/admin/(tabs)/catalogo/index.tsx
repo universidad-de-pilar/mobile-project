@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, AppState } from 'react-native';
 
 import { HeaderCell, TableFrame, TableHeader } from '@/components/admin/data-table';
 import { FormPanel } from '@/components/admin/form-panel';
 import { PageHeader } from '@/components/admin/page-header';
 import { PRODUCT_COLUMNS, ProductRow } from '@/components/admin/product-row';
+import { CategoryEditorSheet } from '@/components/catalog/category-editor-sheet';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
@@ -16,12 +17,14 @@ import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
 import { narrowBlock, useWide, wideGrid } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
-import { createCategory, listCategories, listProducts, updateProduct, type Category, type Product } from '@/lib/admin-api';
+import { createCategory, getStore, listCategories, listProducts, updateProduct, type Category, type Product } from '@/lib/admin-api';
+import { createAvailabilityCheck } from '@/lib/admin-order-rules';
 import { categoryErrorMessage, filterAdminProducts, productErrorMessage } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
+import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 
-type Result = { key: string; data?: { categories: Category[]; products: Product[] } };
+type Result = { key: string; data?: { categories: Category[]; products: Product[]; timeZone: string } };
 
 // Clave de la pestaña "Todas" (sin filtro de categoría).
 const ALL = 'all';
@@ -31,9 +34,12 @@ export default function CatalogTab() {
   const wide = useWide();
   const { store, me } = useSession();
   const [focused, setFocused] = useState(false);
+  // El badge "Fuera de horario" se recalcula con el minuto, al enfocar y al volver a la app.
+  const [now, setNow] = useState(() => new Date());
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
+      setNow(new Date());
       return () => setFocused(false);
     }, []),
   );
@@ -50,7 +56,21 @@ export default function CatalogTab() {
   const [sending, setSending] = useState(false);
   const [savingIds, setSavingIds] = useState<string[]>([]);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const lock = useRef(createSubmitLock()).current;
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Al volver a la app el badge se recalcula aunque haya pasado menos de un minuto.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setNow(new Date());
+    });
+    return () => sub.remove();
+  }, []);
 
   const can = (code: string) => Boolean(me?.permissions.includes(code));
   // Loading is derived from the key; refocusing (after saving a product) refetches.
@@ -59,8 +79,15 @@ export default function CatalogTab() {
   useEffect(() => {
     if (!store || !focused) return;
     let active = true;
-    Promise.all([listCategories(store.store_id), listProducts(store.store_id)])
-      .then(([categories, products]) => active && setResult({ key, data: { categories, products } }))
+    Promise.all([listCategories(store.store_id), listProducts(store.store_id), getStore(store.store_id).catch(() => null)])
+      .then(
+        ([categories, products, row]) =>
+          active &&
+          setResult({
+            key,
+            data: { categories, products, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE },
+          }),
+      )
       .catch(() => active && setResult({ key }));
     return () => {
       active = false;
@@ -116,6 +143,14 @@ export default function CatalogTab() {
   const products = data ? filterAdminProducts(data.products, { categoryId: activeId, query, onlyAvailable }) : [];
   const filtering = Boolean(query.trim()) || onlyAvailable;
   const categoryName = new Map(data?.categories.map((c) => [c.category_id, c.name]));
+  const activeCategory = activeId ? data?.categories.find((c) => c.category_id === activeId) : undefined;
+  // El toggle y el filtro "Solo disponibles" mantienen el estado manual; el badge solo informa.
+  const availability = data ? createAvailabilityCheck({ categories: data.categories, timeZone: data.timeZone, now }) : null;
+  const outOfSchedule = new Set(
+    data && availability
+      ? data.products.filter((p) => p.is_available && !availability(p)).map((p) => p.product_id)
+      : [],
+  );
   const total = data?.products.length ?? 0;
   const noun = (n: number) => (n === 1 ? 'producto' : 'productos');
   const count = products.length === total ? `${total} ${noun(total)}` : `${products.length} de ${total} ${noun(total)}`;
@@ -156,6 +191,7 @@ export default function CatalogTab() {
             onToggleAvailable={canEdit ? (value) => toggleAvailable(p, value) : undefined}
             saving={savingIds.includes(p.product_id)}
             error={rowError?.id === p.product_id ? rowError.message : null}
+            outOfSchedule={outOfSchedule.has(p.product_id)}
           />
     ));
     body = compact ? (
@@ -213,6 +249,17 @@ export default function CatalogTab() {
         ) : null}
         {data ? (
           <View style={styles.toolbar}>
+            {activeCategory && can('categories:update') ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Editar categoría ${activeCategory.name}`}
+                onPress={() => setEditingCategory(activeCategory)}
+                style={({ hovered }) => [styles.editCategory, hovered && styles.editCategoryHover]}
+              >
+                <Ionicons name="pencil-outline" size={16} color={Colors.ink} />
+                <Text style={styles.editCategoryText}>Editar categoría</Text>
+              </Pressable>
+            ) : null}
             <TextField
               accessibilityLabel="Buscar por nombre o SKU"
               placeholder="Buscar por nombre o SKU"
@@ -253,6 +300,16 @@ export default function CatalogTab() {
         ) : null}
         {body}
       </ScrollView>
+      {editingCategory ? (
+        <CategoryEditorSheet
+          category={editingCategory}
+          onSaved={() => {
+            setEditingCategory(null);
+            setAttempt((a) => a + 1);
+          }}
+          onClose={() => setEditingCategory(null)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -267,6 +324,19 @@ const styles = StyleSheet.create({
   toolbarEnd: { flexDirection: 'row', alignItems: 'center', gap: Spacing.lg, marginLeft: 'auto' },
   filter: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   filterText: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  editCategory: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    minHeight: Layout.minTouchTarget,
+    paddingHorizontal: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
+  },
+  editCategoryHover: { backgroundColor: Colors.subtle },
+  editCategoryText: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   viewSwitch: {
     flexDirection: 'row',
     padding: 3,

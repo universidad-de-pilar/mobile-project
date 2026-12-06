@@ -95,9 +95,15 @@ export function catalogHasCardChips(
 
 /**
  * Etiqueta accesible de la tarjeta: el `Pressable` contiene los chips, así que
- * sus etiquetas visibles se anuncian junto al nombre en vez de perderse.
+ * sus etiquetas visibles se anuncian junto al nombre en vez de perderse. Fuera de
+ * horario agrega el motivo y el horario.
  */
-export function cardAccessibilityLabel(name: string, tags: readonly ResolvedTag[]): string {
-  const labels = tags.map((tag) => tag.label);
-  return labels.length > 0 ? `Ver ${name}, ${labels.join(', ')}` : `Ver ${name}`;
+export function cardAccessibilityLabel(
+  name: string,
+  tags: readonly ResolvedTag[],
+  availability?: string | null,
+): string {
+  const parts = [`Ver ${name}`, ...tags.map((tag) => tag.label)];
+  if (availability) parts.push(`fuera de horario, ${availability.toLowerCase()}`);
+  return parts.join(', ');
 }

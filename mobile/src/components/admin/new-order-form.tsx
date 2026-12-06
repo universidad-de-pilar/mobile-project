@@ -15,6 +15,7 @@ import { useSession } from '@/context/SessionContext';
 import {
   confirmCashPayment,
   createOrder,
+  getStore,
   listCategories,
   listProducts,
   type Category,
@@ -28,8 +29,9 @@ import { formatPrice } from '@/lib/format-price';
 import { initialNewOrder, newOrderReducer } from '@/lib/new-order-reducer';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
+import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 
-type Loaded = { key: string; data?: { categories: Category[]; products: Product[] } };
+type Loaded = { key: string; data?: { categories: Category[]; products: Product[]; timeZone: string; now: Date } };
 
 const PANEL_WIDTH = 340;
 // Entre 900 y 1000 px de ventana el área útil es chica (menú lateral): panel más angosto.
@@ -59,8 +61,15 @@ export function NewOrderForm() {
   useEffect(() => {
     if (!store) return;
     let active = true;
-    Promise.all([listCategories(store.store_id), listProducts(store.store_id)])
-      .then(([categories, products]) => active && setLoaded({ key, data: { categories, products } }))
+    Promise.all([listCategories(store.store_id), listProducts(store.store_id), getStore(store.store_id).catch(() => null)])
+      .then(
+        ([categories, products, row]) =>
+          active &&
+          setLoaded({
+            key,
+            data: { categories, products, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE, now: new Date() },
+          }),
+      )
       .catch(() => active && setLoaded({ key }));
     return () => {
       active = false;
@@ -70,7 +79,13 @@ export function NewOrderForm() {
   const goToOrders = () => router.replace(adminHref('/ordenes'));
   const ready = loaded?.key === key;
   const data = ready ? loaded.data : undefined;
-  const catalog = useMemo(() => (data ? buildOrderableCatalog(data.products, data.categories) : []), [data]);
+  const catalog = useMemo(
+    () =>
+      data
+        ? buildOrderableCatalog(data.products, data.categories, { timeZone: data.timeZone, now: data.now })
+        : [],
+    [data],
+  );
   const quantities = useMemo(() => quantityByProduct(lines), [lines]);
   const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
 
@@ -88,9 +103,15 @@ export function NewOrderForm() {
   async function dropUnavailable() {
     if (!store) return;
     try {
-      const [categories, products] = await Promise.all([listCategories(store.store_id), listProducts(store.store_id)]);
-      setLoaded({ key, data: { categories, products } });
-      dispatch({ type: 'keepOrderable', products });
+      const [categories, products, row] = await Promise.all([
+        listCategories(store.store_id),
+        listProducts(store.store_id),
+        getStore(store.store_id).catch(() => null),
+      ]);
+      const now = new Date();
+      const timeZone = row?.timezone ?? DEFAULT_TIME_ZONE;
+      setLoaded({ key, data: { categories, products, timeZone, now } });
+      dispatch({ type: 'keepOrderable', products, availability: { categories, timeZone, now } });
     } catch {
       // Sin red no se puede depurar el carrito: el mensaje de error ya quedó a la vista.
     }

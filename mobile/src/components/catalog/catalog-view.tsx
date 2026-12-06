@@ -14,10 +14,12 @@ import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/t
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import type { PublicCatalog, PublicProduct } from '@/lib/api';
+import { catalogAvailability, catalogHasSlots, productIndex, scheduleLabels } from '@/lib/catalog-availability';
 import { cartButtonLabel, MAX_QUANTITY } from '@/lib/cart-rules';
 import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from '@/lib/catalog-rules';
 import { formatPrice } from '@/lib/format-price';
 import { cardTags, catalogHasCardChips, resolveProductTags } from '@/lib/product-tags';
+import { useAvailabilityNow } from '@/lib/use-availability-now';
 
 export type CatalogViewProps = {
   catalog: PublicCatalog;
@@ -56,13 +58,18 @@ export function CatalogView({
 }: CatalogViewProps) {
   const { colors, fonts, theme } = useCatalogTokens();
   const wide = useWide();
+  const hasSlots = useMemo(() => catalogHasSlots(catalog), [catalog]);
+  const now = useAvailabilityNow(hasSlots);
   const columns = catalogColumns({ cardVariant: theme.cardVariant, phoneLayout, wide });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selected, setSelected] = useState<PublicProduct | null>(null);
 
+  const availability = useMemo(() => catalogAvailability(catalog, now), [catalog, now]);
+  const index = useMemo(() => productIndex(catalog), [catalog]);
   const categories = visibleCategories(catalog.categories);
   const selectedId = (categories.find((c) => c.category_id === activeId) ?? categories[0])?.category_id;
   const products = productsForCategory(catalog.categories, selectedId ?? null);
+  const activeCategoryState = selectedId ? availability.categories[selectedId] : undefined;
   // Se evalúa sobre todo el catálogo (no solo la categoría activa) para que la
   // fila de chips reservada no mueva el layout al cambiar de categoría.
   const reserveTagRow = useMemo(
@@ -70,32 +77,43 @@ export function CatalogView({
     [catalog.categories, catalog.tags],
   );
   // Memoized so the sheet's reset-on-change does not fire on every render.
-  const detail = useMemo(
-    () =>
-      selected && {
-        name: selected.name,
-        description: selected.description,
-        price: selected.price,
-        imageUrl: selected.image_url,
-        tags: resolveProductTags(selected.tags, catalog.tags),
-      },
-    [selected, catalog.tags],
-  );
+  const detail = useMemo(() => {
+    if (!selected) return null;
+    const state = availability.products[selected.product_id];
+    const disabled = Boolean(state?.disabled);
+    return {
+      productId: selected.product_id,
+      name: selected.name,
+      description: selected.description,
+      price: selected.price,
+      imageUrl: selected.image_url,
+      tags: resolveProductTags(selected.tags, catalog.tags),
+      disabled,
+      availabilityLabel: disabled ? state.label : null,
+      schedules: disabled ? scheduleLabels(index.get(selected.product_id)?.category.slots ?? [], selected.slots) : [],
+    };
+  }, [selected, catalog.tags, availability, index]);
   const inCart = inCartCount(selected?.product_id ?? '');
   // Última fila incompleta: se rellena con celdas vacías para que las tarjetas no se estiren.
   const padded: (PublicProduct | null)[] = [...products];
   while (columns > 1 && padded.length % columns !== 0) padded.push(null);
 
-  const cardProps = (item: PublicProduct) => ({
-    name: item.name,
-    description: item.description ?? undefined,
-    price: formatPrice(item.price),
-    imageUrl: item.image_url,
-    tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
-    reserveTagRow,
-    onAdd: () => onAdd(item),
-    onPress: () => setSelected(item),
-  });
+  const cardProps = (item: PublicProduct) => {
+    const state = availability.products[item.product_id];
+    return {
+      name: item.name,
+      description: item.description ?? undefined,
+      price: formatPrice(item.price),
+      imageUrl: item.image_url,
+      tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
+      reserveTagRow,
+      disabled: Boolean(state?.disabled),
+      availabilityLabel: state?.disabled ? state.label : null,
+      reserveAvailabilityRow: availability.hasSlots,
+      onAdd: () => onAdd(item),
+      onPress: () => setSelected(item),
+    };
+  };
 
   return (
     <View style={styles.view}>
@@ -131,8 +149,17 @@ export function CatalogView({
           <CategoryNav
             categories={categories}
             activeId={selectedId ?? ''}
+            availability={availability.categories}
             onSelect={(id) => setActiveId(id)}
           />
+          {activeCategoryState?.disabled && activeCategoryState.label ? (
+            <Text
+              numberOfLines={1}
+              style={[styles.categoryNotice, { color: colors.muted, fontFamily: fonts.medium }]}
+            >
+              Fuera de horario · {activeCategoryState.label}
+            </Text>
+          ) : null}
           {capReached ? (
             <Text
               accessibilityRole="alert"
@@ -211,6 +238,12 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderRadius: Radius.md,
     fontSize: Typography.body,
+  },
+  categoryNotice: {
+    marginHorizontal: Layout.screenPadding,
+    marginTop: -Spacing.xs,
+    marginBottom: Spacing.sm,
+    fontSize: Typography.caption,
   },
   columns: { gap: Spacing.md },
   // Vista previa (ScrollView): la fila de celdas la arma el propio componente.

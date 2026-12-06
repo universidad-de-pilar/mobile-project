@@ -7,6 +7,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
 import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
+import { AvailabilitySlotList } from '@/components/admin/availability-slots';
 import { SearchSelect } from '@/components/admin/search-select';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
@@ -39,6 +40,7 @@ import {
   type ProductErrors,
 } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { findOverlap, slotsIntersect, type AvailabilitySlot } from '@/lib/availability-rules';
 import { adminHref } from '@/lib/tenant';
 
 type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product };
@@ -110,6 +112,7 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
   const [sku, setSku] = useState(product?.sku ?? '');
   const [selectedTags, setSelectedTags] = useState<string[]>(product?.tags ?? []);
   const [available, setAvailable] = useState(product?.is_available ?? true);
+  const [slots, setSlots] = useState<AvailabilitySlot[]>(product?.slots ?? []);
   const [image, setImage] = useState<PickedImage | null>(null);
   const [errors, setErrors] = useState<ProductErrors>({});
   const [imageError, setImageError] = useState<string | null>(null);
@@ -123,6 +126,11 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
   // y desaparecen de la lista al quitarlas (no se pueden volver a agregar).
   const visibleTags = tags.filter((tag) => tag.is_active || selectedTags.includes(tag.code));
   const tagsWarning = validateTags(selectedTags);
+  // Avisos locales: el solape bloquea el envío; el desencuentro con la categoría solo advierte (F2-N1).
+  const overlap = findOverlap(slots);
+  const category = categories.find((c) => c.category_id === categoryId);
+  const categorySlots = category?.slots ?? [];
+  const categoryMismatch = slots.length > 0 && categorySlots.length > 0 && !slotsIntersect(slots, categorySlots);
 
   function toggleTag(code: string) {
     setSelectedTags((current) =>
@@ -158,6 +166,7 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
       setError(tagsWarning);
       return;
     }
+    if (overlap) return;
     if (!lock.acquire()) return;
     setSending(true);
     try {
@@ -169,6 +178,7 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
         sku: sku.trim(),
         // Orden canónico por sort_order, como lo devuelve el servidor.
         tags: tags.filter((tag) => selectedTags.includes(tag.code)).map((tag) => tag.code),
+        slots,
       };
       if (savedId.current) {
         await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
@@ -298,10 +308,32 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
             <Toggle label="Disponible para pedir" value={available} onValueChange={setAvailable} disabled={sending} />
           </SwitchRow>
         </FormSection>
+
+        <FormSection
+          wide={wide}
+          title="Horarios"
+          description="Sin horarios, el producto se puede pedir siempre que esté disponible."
+        >
+          <AvailabilitySlotList slots={slots} onChange={setSlots} disabled={sending} />
+          {overlap ? (
+            <Text accessibilityRole="alert" style={styles.error}>Dos horarios se superponen. Revisalos antes de guardar.</Text>
+          ) : null}
+          {categoryMismatch && category ? (
+            <Text style={styles.warning}>
+              {`Los horarios de este producto no coinciden con los de la categoría ${category.name}: no se va a poder pedir.`}
+            </Text>
+          ) : null}
+        </FormSection>
       </ScrollView>
       <SaveBar message={error}>
         <Button title="Cancelar" variant="secondary" size="compact" onPress={onCancel} disabled={sending} />
-        <Button title={product ? 'Guardar cambios' : 'Crear producto'} size="compact" onPress={submit} loading={sending} />
+        <Button
+          title={product ? 'Guardar cambios' : 'Crear producto'}
+          size="compact"
+          onPress={submit}
+          loading={sending}
+          disabled={Boolean(overlap)}
+        />
       </SaveBar>
     </>
   );
@@ -338,4 +370,12 @@ const styles = StyleSheet.create({
   },
   tagText: { fontSize: Typography.body },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
+  warning: {
+    color: Colors.ink,
+    fontFamily: Fonts.body,
+    fontSize: Typography.small,
+    backgroundColor: Colors.primarySoft,
+    borderRadius: Radius.sm,
+    padding: Spacing.sm,
+  },
 });

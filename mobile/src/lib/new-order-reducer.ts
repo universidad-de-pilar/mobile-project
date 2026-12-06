@@ -1,7 +1,14 @@
-import { keepOrderable } from '@/lib/admin-order-rules';
+import { keepOrderable, type AvailabilityContext } from '@/lib/admin-order-rules';
 import { MAX_LINES, addLine, changeQuantity, removeLine, type CartLine } from '@/lib/cart-rules';
+import type { AvailabilitySlot } from '@/lib/availability-rules';
 
 type LineProduct = { product_id: string; name: string; price: string; image_url: string | null };
+type OrderableProduct = {
+  product_id: string;
+  is_available: boolean;
+  category_id?: string;
+  slots?: AvailabilitySlot[];
+};
 
 export type NewOrderState = { lines: CartLine[]; error: string | null };
 
@@ -9,7 +16,7 @@ export type NewOrderAction =
   | { type: 'setQuantity'; product: LineProduct; quantity: number }
   | { type: 'changeQuantity'; productId: string; quantity: number }
   | { type: 'remove'; productId: string }
-  | { type: 'keepOrderable'; products: { product_id: string; is_available: boolean }[] }
+  | { type: 'keepOrderable'; products: OrderableProduct[]; availability: AvailabilityContext }
   | { type: 'setError'; error: string | null }
   | { type: 'reset' };
 
@@ -33,7 +40,7 @@ export function newOrderReducer(state: NewOrderState, action: NewOrderAction): N
     case 'remove':
       return { lines: removeLine(state.lines, action.productId), error: null };
     case 'keepOrderable':
-      return { ...state, lines: keepOrderable(state.lines, action.products) };
+      return { ...state, lines: keepOrderable(state.lines, action.products, action.availability) };
     case 'setError':
       return { ...state, error: action.error };
     case 'reset':

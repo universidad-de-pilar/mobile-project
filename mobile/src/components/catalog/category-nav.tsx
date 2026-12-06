@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
+import type { AvailabilityState } from '@/lib/catalog-availability';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 
 import { Chip } from '@/components/ui/mostrador/chip';
@@ -9,11 +10,13 @@ import { Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 type CategoryNavProps = {
   categories: { category_id: string; name: string }[];
   activeId: string;
+  /** Estado por categoría: fuera de horario se ve atenuada y anuncia su horario. */
+  availability?: Record<string, AvailabilityState>;
   onSelect: (id: string) => void;
 };
 
 /** Navegación de categorías según el tema: chips, lista o grilla. */
-export function CategoryNav({ categories, activeId, onSelect }: CategoryNavProps) {
+export function CategoryNav({ categories, activeId, availability, onSelect }: CategoryNavProps) {
   const { colors, fonts, shapes, theme } = useCatalogTokens();
 
   if (theme.categoryStyle === 'chips') {
@@ -24,14 +27,18 @@ export function CategoryNav({ categories, activeId, onSelect }: CategoryNavProps
         style={styles.chips}
         contentContainerStyle={styles.chipsContent}
       >
-        {categories.map((c) => (
-          <Chip
-            key={c.category_id}
-            label={c.name}
-            active={c.category_id === activeId}
-            onPress={() => onSelect(c.category_id)}
-          />
-        ))}
+        {categories.map((c) => {
+          const state = availability?.[c.category_id];
+          return (
+            <Chip
+              key={c.category_id}
+              label={c.name}
+              active={c.category_id === activeId}
+              availabilityLabel={state?.label}
+              onPress={() => onSelect(c.category_id)}
+            />
+          );
+        })}
       </ScrollView>
     );
   }
@@ -43,6 +50,7 @@ export function CategoryNav({ categories, activeId, onSelect }: CategoryNavProps
           <CategoryRow
             key={c.category_id}
             label={c.name}
+            availabilityLabel={availability?.[c.category_id]?.label}
             active={c.category_id === activeId}
             colors={colors}
             fonts={fonts}
@@ -60,6 +68,7 @@ export function CategoryNav({ categories, activeId, onSelect }: CategoryNavProps
         <CategoryRow
           key={c.category_id}
           label={c.name}
+          availabilityLabel={availability?.[c.category_id]?.label}
           active={c.category_id === activeId}
           colors={colors}
           fonts={fonts}
@@ -78,6 +87,7 @@ type RowFonts = ReturnType<typeof useCatalogTokens>['fonts'];
 /** Fila de lista o celda de grilla: activa con relleno, borde y peso, nunca solo color. */
 function CategoryRow({
   label,
+  availabilityLabel,
   active,
   colors,
   fonts,
@@ -86,6 +96,7 @@ function CategoryRow({
   onSelect,
 }: {
   label: string;
+  availabilityLabel?: string | null;
   active: boolean;
   colors: RowColors;
   fonts: RowFonts;
@@ -97,7 +108,7 @@ function CategoryRow({
   return (
     <Pressable
       accessibilityRole="tab"
-      accessibilityLabel={label}
+      accessibilityLabel={availabilityLabel ? `${label}, fuera de horario, ${availabilityLabel.toLowerCase()}` : label}
       accessibilityState={{ selected: active }}
       onPress={onSelect}
       {...focusProps}
@@ -117,10 +128,16 @@ function CategoryRow({
         style={[
           styles.rowText,
           { color: active ? colors.cta : colors.ink, fontFamily: active ? fonts.bold : fonts.medium },
+          availabilityLabel && !active && { color: colors.muted, fontFamily: fonts.body },
         ]}
       >
         {label}
       </Text>
+      {availabilityLabel ? (
+        <Text numberOfLines={1} style={[styles.rowAvailability, { color: colors.muted, fontFamily: fonts.body }]}>
+          {availabilityLabel}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -140,4 +157,5 @@ const styles = StyleSheet.create({
   },
   cell: { flexBasis: '48%', flexGrow: 1 } as unknown as ViewStyle,
   rowText: { fontSize: Typography.body },
+  rowAvailability: { fontSize: Typography.small, marginTop: 2 },
 });

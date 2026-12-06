@@ -84,6 +84,8 @@ export function productErrorMessage(error: unknown): string {
     if (error.code === 'TAG_INACTIVE') return 'Una de las etiquetas ya no se puede asignar.';
     if (error.code === 'TAG_DUPLICATED') return 'Hay una etiqueta repetida.';
     if (error.code === 'TOO_MANY_TAGS') return TOO_MANY_TAGS;
+    if (error.code === 'INVALID_SLOT') return 'El fin de cada horario debe ser posterior al inicio.';
+    if (error.code === 'SLOT_OVERLAP') return 'Dos horarios se superponen.';
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return OFFLINE;
   }
@@ -93,10 +95,12 @@ export function productErrorMessage(error: unknown): string {
 export function categoryErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'CATEGORY_NAME_TAKEN') return 'Ya existe una categoría con ese nombre.';
+    if (error.code === 'INVALID_SLOT') return 'El fin de cada horario debe ser posterior al inicio.';
+    if (error.code === 'SLOT_OVERLAP') return 'Dos horarios se superponen.';
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return OFFLINE;
   }
-  return 'No se pudo crear la categoría.';
+  return 'No se pudo guardar la categoría.';
 }
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();

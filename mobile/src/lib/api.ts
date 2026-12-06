@@ -1,8 +1,14 @@
 import { Platform } from 'react-native';
 
 import { getActiveTenant } from '@/lib/active-tenant';
+import type { AvailabilitySlot } from '@/lib/availability-rules';
 import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
+
+export type { AvailabilitySlot };
+
+/** Zona horaria del local cuando la respuesta no la trae o no es IANA. */
+export const DEFAULT_STORE_TIME_ZONE = 'America/Argentina/Buenos_Aires';
 
 /** Familias de color semánticas de una etiqueta; los valores viven en el tema del cliente. */
 export type TagColor = 'accent' | 'success' | 'danger';
@@ -22,17 +28,21 @@ export type PublicProduct = {
   image_url: string | null;
   /** Códigos de etiqueta ordenados por sort_order. */
   tags: string[];
+  /** Franjas ordenadas por days, start y end; [] = siempre disponible. */
+  slots: AvailabilitySlot[];
 };
 
 export type CatalogCategory = {
   category_id: string;
   name: string;
   products: PublicProduct[];
+  /** Franjas ordenadas por days, start y end; [] = siempre disponible. */
+  slots: AvailabilitySlot[];
 };
 
 export type PublicCatalog = {
   tenant: { name: string; slug: string };
-  store: { store_id: string; name: string; slug: string };
+  store: { store_id: string; name: string; slug: string; timezone: string };
   categories: CatalogCategory[];
   /** Solo las etiquetas usadas por el catálogo, indexadas por código. */
   tags: Record<string, TagMeta>;
@@ -103,6 +113,8 @@ export class ApiError extends Error {
     readonly code: string | null,
     message: string,
     readonly unavailableNames: string[] = [],
+    /** `details[].reason` del 409 (p. ej. 'out_of_schedule'), sin repetir. */
+    readonly unavailableReasons: string[] = [],
   ) {
     super(message);
   }
@@ -150,12 +162,13 @@ async function send<T>(
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (authenticated && response.status === 401) auth?.onUnauthorized();
-    const details: { name?: string }[] = Array.isArray(body.details) ? body.details : [];
+    const details: { name?: unknown; reason?: unknown }[] = Array.isArray(body.details) ? body.details : [];
     throw new ApiError(
       response.status,
       typeof body.code === 'string' ? body.code : null,
       Array.isArray(body.message) ? body.message.join(', ') : (body.message ?? 'Error del servidor.'),
-      details.flatMap((d) => (d.name ? [d.name] : [])),
+      details.flatMap((d) => (typeof d === 'object' && d !== null && typeof d.name === 'string' && d.name ? [d.name] : [])),
+      [...new Set(details.flatMap((d) => (typeof d === 'object' && d !== null && typeof d.reason === 'string' ? [d.reason] : [])))],
     );
   }
   return body as T;
@@ -233,6 +246,39 @@ function resolveTagMetaMap(raw: unknown): Record<string, TagMeta> {
 const productTagCodes = (raw: unknown): string[] =>
   Array.isArray(raw) ? raw.filter((code): code is string => typeof code === 'string') : [];
 
+const SLOT_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const SLOT_END_RE = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
+
+/**
+ * Franjas defensivas: un catálogo sin `slots` queda `[]` (siempre disponible) y
+ * cada franja malformada se descarta. Espejo de `isValidAvailabilitySlot`
+ * (`availability-rules.ts`), validado acá para no importar ese módulo en runtime.
+ */
+function normalizeSlots(raw: unknown): AvailabilitySlot[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .flatMap((value): AvailabilitySlot[] => {
+      if (typeof value !== 'object' || value === null) return [];
+      const { days, start, end } = value as Record<string, unknown>;
+      if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 127) return [];
+      if (typeof start !== 'string' || !SLOT_TIME_RE.test(start)) return [];
+      if (typeof end !== 'string' || !SLOT_END_RE.test(end) || start >= end) return [];
+      return [{ days, start, end }];
+    })
+    .sort((a, b) => a.days - b.days || a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+}
+
+/** Zona IANA válida o el default de fábrica: una zona rota nunca hace fallar la evaluación. */
+function resolveStoreTimeZone(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length === 0) return DEFAULT_STORE_TIME_ZONE;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: raw });
+    return raw;
+  } catch {
+    return DEFAULT_STORE_TIME_ZONE;
+  }
+}
+
 /**
  * `tenantSlug` lo pasa la vista previa del backoffice: ahí la URL es `/admin/...`
  * y el comercio sale de la sesión, no de la ruta.
@@ -248,11 +294,18 @@ export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | 
   const theme = catalog.theme ? resolveTheme(catalog.theme) : null;
   return {
     ...catalog,
+    store: { ...catalog.store, timezone: resolveStoreTimeZone(catalog.store?.timezone) },
     tags: resolveTagMetaMap(catalog.tags),
     theme: theme ? { ...theme, images: resolveThemeImages(theme.images) } : null,
     categories: catalog.categories.map((c) => ({
       ...c,
-      products: c.products.map((p) => ({ ...p, tags: productTagCodes(p.tags), image_url: resolveImageUrl(p.image_url) })),
+      slots: normalizeSlots(c.slots),
+      products: c.products.map((p) => ({
+        ...p,
+        tags: productTagCodes(p.tags),
+        image_url: resolveImageUrl(p.image_url),
+        slots: normalizeSlots(p.slots),
+      })),
     })),
   };
 }

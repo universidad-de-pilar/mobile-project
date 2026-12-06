@@ -68,6 +68,7 @@ describe('newOrderReducer', () => {
         { product_id: 'b', is_available: false },
         { product_id: 'c', is_available: true },
       ],
+      availability: { categories: [], timeZone: 'UTC', now: new Date(2026, 11, 7, 12) },
     });
     expect(state.lines.map((l) => l.productId)).toEqual(['a', 'c']);
     expect(state.error).toBe('Ya no están disponibles');

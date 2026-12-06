@@ -1,5 +1,5 @@
 import { Link, Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -10,9 +10,12 @@ import { Card } from '@/components/ui/mostrador/card';
 import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { useCatalogData } from '@/context/CatalogDataContext';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
 import { ApiError, createOrder, getOfferedPaymentMethods, type PaymentMethod } from '@/lib/api';
+import { cartAvailability, unavailableOrderMessage } from '@/lib/cart-availability';
+import { catalogHasSlots } from '@/lib/catalog-availability';
 import { formatCents } from '@/lib/format-price';
 import { saveLastOrder } from '@/lib/last-order';
 import { loadSourceScreen } from '@/lib/source-screen';
@@ -22,12 +25,18 @@ import { selectPaymentMethod } from '@/lib/payment-choice';
 import { paymentMethodLabel } from '@/lib/payment-rules';
 import { isTenantSuspended } from '@/lib/tenant-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { useAvailabilityNow } from '@/lib/use-availability-now';
 
 export default function ConfirmScreen() {
   const router = useRouter();
   const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
   const { lines, totalCents, clearCart, storeName, tenantName } = useCart();
+  const { catalog } = useCatalogData();
   const { colors, fonts, theme } = useCatalogTokens();
+  const hasSlots = useMemo(() => (catalog ? catalogHasSlots(catalog) : false), [catalog]);
+  const now = useAvailabilityNow(hasSlots);
+  const availability = useMemo(() => cartAvailability(catalog, lines, now), [catalog, lines, now]);
+  const blocked = availability.blocked.size > 0;
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -69,7 +78,7 @@ export default function ConfirmScreen() {
     setReviewCart(false);
     setError(invalid ?? choice.error);
     // Sin la lista de medios no se puede resolver el pago: se espera a que cargue o se reintenta.
-    if (invalid || choice.error || !offered || !lock.acquire()) return;
+    if (blocked || invalid || choice.error || !offered || !lock.acquire()) return;
     setSending(true);
     try {
       const order = await createOrder(storeSlug, input);
@@ -88,8 +97,7 @@ export default function ConfirmScreen() {
       if (isTenantSuspended(e)) {
         setSuspended(true);
       } else if (e instanceof ApiError && e.code === 'PRODUCTS_UNAVAILABLE') {
-        const names = e.unavailableNames.length ? `: ${e.unavailableNames.join(', ')}` : '';
-        setError(`Algunos productos ya no están disponibles${names}. Revisá tu pedido.`);
+        setError(unavailableOrderMessage(e.unavailableNames, e.unavailableReasons));
         setReviewCart(true);
       } else if (e instanceof ApiError && e.status !== 0) {
         setError(e.message);
@@ -151,16 +159,26 @@ export default function ConfirmScreen() {
           />
 
           <Card style={styles.summary}>
-            {lines.map((l) => (
-              <View key={l.productId} style={styles.row}>
-                <Text style={[styles.item, { color: colors.muted, fontFamily: fonts.body }]}>
-                  {l.quantity} × {l.name}
-                </Text>
-                <Text style={[styles.linePrice, { color: colors.ink, fontFamily: fonts.medium }]}>
-                  {formatCents(l.priceCents * l.quantity)}
-                </Text>
-              </View>
-            ))}
+            {lines.map((l) => {
+              const state = availability.statuses[l.productId];
+              return (
+                <View key={l.productId} style={styles.lineGroup}>
+                  <View style={styles.row}>
+                    <Text style={[styles.item, { color: colors.muted, fontFamily: fonts.body }]}>
+                      {l.quantity} × {l.name}
+                    </Text>
+                    <Text style={[styles.linePrice, { color: colors.ink, fontFamily: fonts.medium }]}>
+                      {formatCents(l.priceCents * l.quantity)}
+                    </Text>
+                  </View>
+                  {state?.disabled ? (
+                    <Text style={[styles.lineWarning, { color: colors.dangerText, fontFamily: fonts.medium }]}>
+                      Fuera de horario{state.label ? ` · ${state.label}` : ''}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
             <View style={styles.row}>
               <Text style={[styles.totalLabel, { color: colors.ink, fontFamily: fonts.title }]}>Total</Text>
               <Text style={[styles.total, { color: colors.cta, fontFamily: fonts.title }]}>{formatCents(totalCents)}</Text>
@@ -169,6 +187,15 @@ export default function ConfirmScreen() {
           <Text style={[styles.hint, { color: colors.muted, fontFamily: fonts.body }]}>
             El precio final lo calcula el local al registrar la orden.
           </Text>
+
+          {blocked ? (
+            <Text
+              accessibilityRole="alert"
+              style={[styles.notice, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
+            >
+              Quitá los productos fuera de horario para confirmar el pedido.
+            </Text>
+          ) : null}
 
           {offered && offered.length > 1 ? (
             <Card style={styles.paymentCard}>
@@ -248,7 +275,7 @@ export default function ConfirmScreen() {
             title="Confirmar pedido"
             fullWidth
             loading={sending}
-            disabled={!offered}
+            disabled={!offered || blocked}
             onPress={submit}
           />
         </StickyFooter>
@@ -264,6 +291,9 @@ const styles = StyleSheet.create({
   note: { minHeight: 96, textAlignVertical: 'top' },
   summary: { marginTop: Spacing.xl - Spacing.md },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.md },
+  lineGroup: { gap: 2 },
+  lineWarning: { fontSize: Typography.caption },
+  notice: { padding: Spacing.md, borderRadius: Radius.md, fontSize: Typography.body },
   item: { flex: 1, fontSize: Typography.bodyLarge },
   linePrice: { fontSize: Typography.bodyLarge },
   totalLabel: { fontSize: Typography.large },

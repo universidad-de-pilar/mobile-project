@@ -8,16 +8,21 @@ import { Layout, Radius, Spacing, Typography } from './tokens';
 type ChipProps = {
   label: string;
   active?: boolean;
+  /** Categoría fuera de horario: se ve atenuada y el label anuncia el horario. */
+  availabilityLabel?: string | null;
   onPress: () => void;
 };
 
-export function Chip({ label, active = false, onPress }: ChipProps) {
+export function Chip({ label, active = false, availabilityLabel = null, onPress }: ChipProps) {
   const { colors, fonts, shapes } = useCatalogTokens();
   const { focusProps, ringStyle } = useFocusRing(colors.accent);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
+      accessibilityLabel={
+        availabilityLabel ? `${label}, fuera de horario, ${availabilityLabel.toLowerCase()}` : label
+      }
       onPress={onPress}
       {...focusProps}
       style={[
@@ -27,7 +32,14 @@ export function Chip({ label, active = false, onPress }: ChipProps) {
         ringStyle,
       ]}
     >
-      <Text style={[styles.text, { color: colors.ink, fontFamily: fonts.medium }, active && { color: colors.surface }]}>
+      <Text
+        style={[
+          styles.text,
+          { color: colors.ink, fontFamily: fonts.medium },
+          active && { color: colors.surface },
+          availabilityLabel && !active && { color: colors.muted, fontFamily: fonts.body },
+        ]}
+      >
         {label}
       </Text>
     </Pressable>

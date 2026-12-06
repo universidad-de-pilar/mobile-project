@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
 import { MenuQr } from '@/components/admin/menu-qr';
+import { SearchSelect } from '@/components/admin/search-select';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
@@ -11,8 +12,10 @@ import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { getStore, updateStore, type Store } from '@/lib/admin-api';
+import { deviceTimeZone } from '@/lib/metrics-rules';
 import { formatWhatsapp, parseWhatsapp, storeErrorMessage } from '@/lib/store-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { timeZoneOptions } from '@/lib/timezones';
 
 type Loaded = { key: string; store?: Store };
 
@@ -24,9 +27,11 @@ export default function SettingsTab() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [name, setName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
+  const [timezone, setTimezone] = useState('');
   const [url, setUrl] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [whatsappError, setWhatsappError] = useState<string | null>(null);
+  const [timezoneError, setTimezoneError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [sending, setSending] = useState(false);
@@ -42,6 +47,7 @@ export default function SettingsTab() {
         if (!active) return;
         setName(s.name);
         setWhatsapp(formatWhatsapp(s.whatsapp_number));
+        setTimezone(s.timezone ?? '');
         setUrl(s.self_order_url);
         setLoaded({ key, store: s });
       })
@@ -57,15 +63,17 @@ export default function SettingsTab() {
     const parsed = parseWhatsapp(whatsapp);
     setNameError(!trimmed ? 'Ingresá el nombre del local.' : trimmed.length > 150 ? 'El nombre admite hasta 150 caracteres.' : null);
     setWhatsappError(parsed.error ?? null);
+    setTimezoneError(!timezone ? 'Elegí la zona horaria del local.' : null);
     setFormError(null);
     setSaved(false);
-    if (!trimmed || trimmed.length > 150 || parsed.error) return;
+    if (!trimmed || trimmed.length > 150 || parsed.error || !timezone) return;
     if (!lock.acquire()) return;
     setSending(true);
     try {
-      const updated = await updateStore(session.store_id, { name: trimmed, whatsapp_number: parsed.value });
+      const updated = await updateStore(session.store_id, { name: trimmed, whatsapp_number: parsed.value, timezone });
       setName(updated.name);
       setWhatsapp(formatWhatsapp(updated.whatsapp_number));
+      setTimezone(updated.timezone);
       setSaved(true);
       await refresh();
     } catch (e) {
@@ -112,6 +120,38 @@ export default function SettingsTab() {
             <Text style={styles.helper}>Si lo dejás vacío, las órdenes se registran igual y las ves en Órdenes.</Text>
           </View>
         </FormSection>
+        <FormSection
+          wide={wide}
+          title="Zona horaria"
+          description="Con ella se evalúa el horario de disponibilidad del menú."
+        >
+          <View style={styles.field}>
+            <SearchSelect
+              label="Zona horaria del local"
+              value={timezone || null}
+              options={timeZoneOptions(deviceTimeZone(), timezone)}
+              onChange={(id) => {
+                setTimezone(id ?? '');
+                setTimezoneError(null);
+              }}
+              placeholder="Elegir zona"
+              disabled={!canEdit || sending}
+              error={timezoneError ?? undefined}
+            />
+            {timezone ? <Text style={styles.helper}>{timezone}</Text> : null}
+            <Button
+              title="Usar zona del dispositivo"
+              variant="secondary"
+              size="compact"
+              onPress={() => {
+                setTimezone(deviceTimeZone());
+                setTimezoneError(null);
+              }}
+              disabled={!canEdit || sending}
+              style={styles.deviceButton}
+            />
+          </View>
+        </FormSection>
         <FormSection wide={wide} title="Menú digital" description="Dirección de autopedido del local. Es la que va dentro del QR.">
           <View style={styles.field}>
             <Text style={styles.label}>URL de autopedido</Text>
@@ -153,6 +193,7 @@ const styles = StyleSheet.create({
   field: { gap: 6 },
   label: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption },
   helper: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
+  deviceButton: { alignSelf: 'flex-start' },
   url: {
     color: Colors.ink,
     fontFamily: Fonts.medium,

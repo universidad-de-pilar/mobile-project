@@ -1,0 +1,127 @@
+import { DEFAULT_STORE_TIME_ZONE, getPublicCatalog } from './api';
+
+const respond = (status: number, body: unknown) =>
+  jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+
+const product = (extra: object = {}) => ({
+  product_id: 'p1',
+  name: 'Agua',
+  description: null,
+  price: '1500.00',
+  image_url: null,
+  tags: [],
+  slots: [],
+  ...extra,
+});
+
+const catalog = (extra: object = {}) => ({
+  tenant: { name: 'UNPILAR', slug: 'unpilar' },
+  store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
+  categories: [{ category_id: 'c1', name: 'Bebidas', slots: [], products: [product()] }],
+  tags: {},
+  theme: null,
+  ...extra,
+});
+
+describe('getPublicCatalog availability normalization', () => {
+  it('defaults missing slots to [] and a missing timezone to the factory zone', async () => {
+    const body: any = catalog();
+    delete body.store.timezone;
+    delete body.categories[0].slots;
+    delete body.categories[0].products[0].slots;
+    globalThis.fetch = respond(200, body) as typeof fetch;
+
+    const result = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(result.store.timezone).toBe(DEFAULT_STORE_TIME_ZONE);
+    expect(result.categories[0].slots).toEqual([]);
+    expect(result.categories[0].products[0].slots).toEqual([]);
+  });
+
+  it('falls back to the factory zone when the timezone is not a valid IANA zone', async () => {
+    globalThis.fetch = respond(200, catalog({
+      store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'Invalid/Zone' },
+    })) as typeof fetch;
+
+    const result = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(result.store.timezone).toBe(DEFAULT_STORE_TIME_ZONE);
+  });
+
+  it('keeps a valid IANA zone as it arrives', async () => {
+    globalThis.fetch = respond(200, catalog({
+      store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/New_York' },
+    })) as typeof fetch;
+
+    const result = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(result.store.timezone).toBe('America/New_York');
+  });
+
+  it('drops malformed slots and sorts the valid ones deterministically', async () => {
+    globalThis.fetch = respond(200, catalog({
+      categories: [{
+        category_id: 'c1',
+        name: 'Bebidas',
+        slots: [
+          { days: 96, start: '20:00', end: '24:00' },
+          { days: 0, start: '08:00', end: '12:00' },
+          { days: 128, start: '08:00', end: '12:00' },
+          { days: 1.5, start: '08:00', end: '12:00' },
+          { days: 1, start: '8:00', end: '12:00' },
+          { days: 1, start: '08:00', end: '12:60' },
+          { days: 1, start: '12:00', end: '12:00' },
+          { days: 1, start: '13:00', end: '12:00' },
+          'no-es-objeto',
+          null,
+        ],
+        products: [product({
+          slots: [
+            { days: 127, start: '08:00', end: '24:00' },
+            { days: 31, start: '08:00', end: '12:00' },
+            { days: 64, start: '23:00', end: '23:30' },
+          ],
+        })],
+      }],
+    })) as typeof fetch;
+
+    const result = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(result.categories[0].slots).toEqual([{ days: 96, start: '20:00', end: '24:00' }]);
+    expect(result.categories[0].products[0].slots).toEqual([
+      { days: 31, start: '08:00', end: '12:00' },
+      { days: 64, start: '23:00', end: '23:30' },
+      { days: 127, start: '08:00', end: '24:00' },
+    ]);
+  });
+
+  it('leaves a non-array slots value as an empty list', async () => {
+    globalThis.fetch = respond(200, catalog({
+      categories: [{ category_id: 'c1', name: 'Bebidas', slots: '08:00-12:00', products: [product({ slots: 7 })] }],
+    })) as typeof fetch;
+
+    const result = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(result.categories[0].slots).toEqual([]);
+    expect(result.categories[0].products[0].slots).toEqual([]);
+  });
+});
+
+describe('ApiError details', () => {
+  it('dedupes the unavailable reasons from the 409 details', async () => {
+    globalThis.fetch = respond(409, {
+      code: 'PRODUCTS_UNAVAILABLE',
+      message: 'Hay productos que ya no están disponibles',
+      details: [
+        { product_id: 'p1', name: 'Milanesa', reason: 'out_of_schedule' },
+        { product_id: 'p2', name: 'Flan', reason: 'out_of_schedule' },
+        { product_id: 'p3', name: 'Pizza', reason: 'unavailable' },
+      ],
+    }) as typeof fetch;
+
+    await expect(getPublicCatalog('palermo', 'unpilar')).rejects.toMatchObject({
+      unavailableNames: ['Milanesa', 'Flan', 'Pizza'],
+      unavailableReasons: ['out_of_schedule', 'unavailable'],
+    });
+  });
+});

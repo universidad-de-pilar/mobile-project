@@ -31,4 +31,8 @@ describe('storeErrorMessage', () => {
     expect(storeErrorMessage(new ApiError(400, null, 'name must be shorter'))).toBe('Revisá los datos ingresados.');
     expect(storeErrorMessage(new Error('x'))).toBe('No se pudieron guardar los cambios.');
   });
+
+  it('names an invalid time zone', () => {
+    expect(storeErrorMessage(new ApiError(400, 'INVALID_TIME_ZONE', 'x'))).toBe('Esa zona horaria no es válida.');
+  });
 });

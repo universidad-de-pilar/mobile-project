@@ -7,12 +7,13 @@ const product = (id: string) => ({
   price: '1.00',
   image_url: null,
   tags: [],
+  slots: [],
 });
 
 const categories = [
-  { category_id: 'a', name: 'Bebidas', products: [product('p1'), product('p2')] },
-  { category_id: 'b', name: 'Vacia', products: [] },
-  { category_id: 'c', name: 'Comidas', products: [product('p3')] },
+  { category_id: 'a', name: 'Bebidas', products: [product('p1'), product('p2')], slots: [] },
+  { category_id: 'b', name: 'Vacia', products: [], slots: [] },
+  { category_id: 'c', name: 'Comidas', products: [product('p3')], slots: [] },
 ];
 
 describe('visibleCategories', () => {
