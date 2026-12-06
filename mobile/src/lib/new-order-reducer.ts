@@ -13,7 +13,8 @@ type OrderableProduct = {
 export type NewOrderState = { lines: CartLine[]; error: string | null };
 
 export type NewOrderAction =
-  | { type: 'setQuantity'; product: LineProduct; quantity: number }
+  /** `price`: precio vigente a congelar; si falta, el base del producto. */
+  | { type: 'setQuantity'; product: LineProduct; price?: string; quantity: number }
   | { type: 'changeQuantity'; productId: string; quantity: number }
   | { type: 'remove'; productId: string }
   | { type: 'keepOrderable'; products: OrderableProduct[]; availability: AvailabilityContext }
@@ -28,11 +29,12 @@ export const MAX_LINES_MESSAGE = `Podés cargar hasta ${MAX_LINES} productos dis
 export function newOrderReducer(state: NewOrderState, action: NewOrderAction): NewOrderState {
   switch (action.type) {
     case 'setQuantity': {
-      const { product, quantity } = action;
+      const { product, price, quantity } = action;
       const exists = state.lines.some((l) => l.productId === product.product_id);
       if (exists) return { lines: changeQuantity(state.lines, product.product_id, quantity), error: null };
       if (quantity < 1) return { ...state, error: null };
-      const added = addLine(state.lines, product, quantity);
+      // El priceCents se congela con el precio vigente que calcula el alta; el servidor recalcula igual.
+      const added = addLine(state.lines, price ? { ...product, price } : product, quantity);
       return added.rejected ? { lines: state.lines, error: MAX_LINES_MESSAGE } : { lines: added.lines, error: null };
     }
     case 'changeQuantity':

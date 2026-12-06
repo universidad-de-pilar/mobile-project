@@ -15,7 +15,7 @@ import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
 import { ApiError, createOrder, getOfferedPaymentMethods, type PaymentMethod } from '@/lib/api';
 import { cartAvailability, unavailableOrderMessage } from '@/lib/cart-availability';
-import { catalogHasSlots } from '@/lib/catalog-availability';
+import { catalogHasDynamicAvailability } from '@/lib/catalog-availability';
 import { formatCents } from '@/lib/format-price';
 import { saveLastOrder } from '@/lib/last-order';
 import { loadSourceScreen } from '@/lib/source-screen';
@@ -33,8 +33,12 @@ export default function ConfirmScreen() {
   const { lines, totalCents, clearCart, storeName, tenantName } = useCart();
   const { catalog } = useCatalogData();
   const { colors, fonts, theme } = useCatalogTokens();
-  const hasSlots = useMemo(() => (catalog ? catalogHasSlots(catalog) : false), [catalog]);
-  const now = useAvailabilityNow(hasSlots);
+  // Confirmar no se bloquea por cambio de precio: el reloj reevalúa totales y horarios.
+  const hasDynamic = useMemo(
+    () => (catalog ? catalogHasDynamicAvailability(catalog) : false),
+    [catalog],
+  );
+  const now = useAvailabilityNow(hasDynamic);
   const availability = useMemo(() => cartAvailability(catalog, lines, now), [catalog, lines, now]);
   const blocked = availability.blocked.size > 0;
   const [name, setName] = useState('');

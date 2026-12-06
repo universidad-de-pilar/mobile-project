@@ -16,6 +16,8 @@ type NewOrderCatalogProps = {
   categories: Category[];
   quantities: Map<string, number>;
   disabled: boolean;
+  /** Precio vigente por producto (zona y reloj del local); estable para no romper la memoización. */
+  priceOf: (product: Product) => string;
   /** Debe ser estable (dispatch del reducer): las filas están memoizadas. */
   onChange: (product: Product, quantity: number) => void;
 };
@@ -33,6 +35,7 @@ export const NewOrderCatalog = memo(function NewOrderCatalog({
   categories,
   quantities,
   disabled,
+  priceOf,
   onChange,
 }: NewOrderCatalogProps) {
   const [query, setQuery] = useState('');
@@ -61,13 +64,14 @@ export const NewOrderCatalog = memo(function NewOrderCatalog({
     ({ item }) => (
       <NewOrderRow
         product={item}
+        price={priceOf(item)}
         quantity={quantities.get(item.product_id) ?? 0}
         disabled={disabled}
         categoryName={categoryId ? undefined : categoryNames.get(item.category_id)}
         onChange={onChange}
       />
     ),
-    [quantities, disabled, categoryId, categoryNames, onChange],
+    [quantities, disabled, categoryId, categoryNames, priceOf, onChange],
   );
 
   const filtering = Boolean(query.trim()) || categoryId !== null;

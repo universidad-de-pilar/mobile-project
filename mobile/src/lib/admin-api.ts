@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus, type TagMeta } from '@/lib/api';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import type { ConditionalPrice } from '@/lib/price-rules';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
@@ -28,6 +29,8 @@ export type Product = {
   tags: string[];
   /** Franjas ordenadas por days, start y end; [] = siempre disponible. */
   slots: AvailabilitySlot[];
+  /** Precios condicionados en orden canónico; [] = solo el precio base. */
+  prices: ConditionalPrice[];
 };
 
 export type ProductInput = {
@@ -39,6 +42,8 @@ export type ProductInput = {
   sku: string;
   tags: string[];
   slots: AvailabilitySlot[];
+  /** Reemplazo de conjunto: [] quita todos los condicionados. */
+  prices: ConditionalPrice[];
 };
 
 export type PickedImage = {
@@ -56,7 +61,12 @@ const withSlots = <T extends { slots?: AvailabilitySlot[] }>(row: T): T & { slot
   ...row,
   slots: row.slots ?? [],
 });
-const withImage = (p: Product): Product => ({ ...withSlots(p), image_url: resolveImageUrl(p.image_url) });
+// Mismo criterio para precios condicionados: sin `prices` queda [] (solo el base).
+const withPrices = <T extends { prices?: ConditionalPrice[] }>(row: T): T & { prices: ConditionalPrice[] } => ({
+  ...row,
+  prices: (row.prices ?? []).map((p) => ({ ...p, from: p.from ?? null, to: p.to ?? null, slots: p.slots ?? [] })),
+});
+const withImage = (p: Product): Product => ({ ...withSlots(withPrices(p)), image_url: resolveImageUrl(p.image_url) });
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 
 export const listCategories = async (storeId: string) =>

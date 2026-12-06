@@ -14,7 +14,12 @@ import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/t
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import type { PublicCatalog, PublicProduct } from '@/lib/api';
-import { catalogAvailability, catalogHasSlots, productIndex, scheduleLabels } from '@/lib/catalog-availability';
+import {
+  catalogAvailability,
+  catalogHasDynamicAvailability,
+  productIndex,
+  scheduleLabels,
+} from '@/lib/catalog-availability';
 import { cartButtonLabel, MAX_QUANTITY } from '@/lib/cart-rules';
 import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from '@/lib/catalog-rules';
 import { formatPrice } from '@/lib/format-price';
@@ -58,8 +63,9 @@ export function CatalogView({
 }: CatalogViewProps) {
   const { colors, fonts, theme } = useCatalogTokens();
   const wide = useWide();
-  const hasSlots = useMemo(() => catalogHasSlots(catalog), [catalog]);
-  const now = useAvailabilityNow(hasSlots);
+  // El reloj también corre por precios condicionados, no solo por franjas.
+  const hasDynamic = useMemo(() => catalogHasDynamicAvailability(catalog), [catalog]);
+  const now = useAvailabilityNow(hasDynamic);
   const columns = catalogColumns({ cardVariant: theme.cardVariant, phoneLayout, wide });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selected, setSelected] = useState<PublicProduct | null>(null);
@@ -85,7 +91,8 @@ export function CatalogView({
       productId: selected.product_id,
       name: selected.name,
       description: selected.description,
-      price: selected.price,
+      // Crudo: la hoja lo formatea. El vigente sale del mismo mapa que la tarjeta.
+      price: availability.prices[selected.product_id] ?? selected.price,
       imageUrl: selected.image_url,
       tags: resolveProductTags(selected.tags, catalog.tags),
       disabled,
@@ -103,7 +110,7 @@ export function CatalogView({
     return {
       name: item.name,
       description: item.description ?? undefined,
-      price: formatPrice(item.price),
+      price: formatPrice(availability.prices[item.product_id] ?? item.price),
       imageUrl: item.image_url,
       tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
       reserveTagRow,

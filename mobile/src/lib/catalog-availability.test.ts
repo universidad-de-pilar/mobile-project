@@ -1,6 +1,13 @@
 import type { PublicCatalog } from '@/lib/api';
-import { catalogAvailability, productIndex, scheduleLabels } from './catalog-availability';
+import {
+  catalogAvailability,
+  catalogHasDynamicAvailability,
+  catalogHasPrices,
+  productIndex,
+  scheduleLabels,
+} from './catalog-availability';
 import type { AvailabilitySlot } from './availability-rules';
+import type { ConditionalPrice } from './price-rules';
 
 const slot = (days: number, start: string, end: string): AvailabilitySlot => ({ days, start, end });
 
@@ -9,7 +16,11 @@ const AT = (iso: string) => new Date(iso);
 const MONDAY_NOON = '2026-12-07T15:00:00Z';
 const MONDAY_MORNING = '2026-12-07T12:00:00Z'; // 09:00 BA
 
-const catalogWith = (categorySlots: AvailabilitySlot[], productSlots: AvailabilitySlot[]): PublicCatalog => ({
+const catalogWith = (
+  categorySlots: AvailabilitySlot[],
+  productSlots: AvailabilitySlot[],
+  prices: ConditionalPrice[] = [],
+): PublicCatalog => ({
   tenant: { name: 'UNPILAR', slug: 'unpilar' },
   store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
   categories: [
@@ -26,6 +37,7 @@ const catalogWith = (categorySlots: AvailabilitySlot[], productSlots: Availabili
           image_url: null,
           tags: [],
           slots: productSlots,
+          prices,
         },
       ],
     },
@@ -110,6 +122,39 @@ describe('catalogAvailability', () => {
     const catalog = catalogWith([], night);
     expect(catalogAvailability(catalog, AT('2026-12-07T02:00:00Z')).products.p1.disabled).toBe(false); // dom 23:00
     expect(catalogAvailability(catalog, AT('2026-12-07T05:00:00Z')).products.p1.disabled).toBe(true); // lun 02:00
+  });
+});
+
+describe('precio vigente y disponibilidad dinámica', () => {
+  const MONDAY_ONLY = 1;
+  const promo: ConditionalPrice = { amount: '700.00', from: '2026-12-01', to: '2026-12-31', slots: [] };
+  const happyHour: ConditionalPrice = { amount: '500.00', from: null, to: null, slots: [slot(MONDAY_ONLY, '18:00', '20:00')] };
+
+  it('catalogHasPrices solo cuenta los condicionados, no el base', () => {
+    expect(catalogHasPrices(catalogWith([], []))).toBe(false);
+    expect(catalogHasPrices(catalogWith([], [], [promo]))).toBe(true);
+  });
+
+  it('catalogHasDynamicAvailability suma franjas y precios', () => {
+    expect(catalogHasDynamicAvailability(catalogWith([], []))).toBe(false);
+    expect(catalogHasDynamicAvailability(catalogWith([], [slot(127, '08:00', '12:00')]))).toBe(true);
+    expect(catalogHasDynamicAvailability(catalogWith([], [], [promo]))).toBe(true);
+  });
+
+  it('expone el condicionado que aplica por fecha y el base cuando no aplica', () => {
+    const catalog = catalogWith([], [], [promo]);
+
+    expect(catalogAvailability(catalog, AT(MONDAY_NOON)).prices.p1).toBe('700.00');
+    expect(catalogAvailability(catalog, AT('2027-01-15T15:00:00Z')).prices.p1).toBe('900.00');
+  });
+
+  it('evalúa una franja de precio con la hora local del local', () => {
+    const catalog = catalogWith([], [], [happyHour]);
+
+    // Lunes 21:00Z = 18:00 BA: empieza la franja.
+    expect(catalogAvailability(catalog, AT('2026-12-07T21:00:00Z')).prices.p1).toBe('500.00');
+    // Lunes 23:00Z = 20:00 BA: la franja es [18, 20) y ya no aplica.
+    expect(catalogAvailability(catalog, AT('2026-12-07T23:00:00Z')).prices.p1).toBe('900.00');
   });
 });
 

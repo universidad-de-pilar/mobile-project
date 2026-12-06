@@ -13,12 +13,13 @@ import { Platform } from 'react-native';
 import {
   addLine,
   parseCart,
+  reevaluatePrices,
   removeLine,
   changeQuantity,
   totalCents,
   type CartLine,
 } from '@/lib/cart-rules';
-import type { PublicProduct } from '@/lib/api';
+import type { PublicCatalog, PublicProduct } from '@/lib/api';
 import { resolveTenantSlug } from '@/lib/tenant';
 
 type CartContextValue = {
@@ -35,6 +36,8 @@ type CartContextValue = {
   bindStore: (storeSlug: string) => void;
   /** Returns false when the 50-product cap rejected the product. */
   addProduct: (product: PublicProduct, quantity?: number) => boolean;
+  /** Reescribe `priceCents` con el vigente del catálogo; misma referencia si no cambia. */
+  syncPrices: (catalog: PublicCatalog | null, now: Date) => void;
   setQuantity: (productId: string, quantity: number) => void;
   removeItem: (productId: string) => void;
   clearCart: () => void;
@@ -91,6 +94,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [lines],
   );
 
+  // El updater funcional ve las líneas más recientes; si el precio no cambió,
+  // `reevaluatePrices` devuelve la misma referencia y React no re-renderiza.
+  const syncPrices = useCallback((catalog: PublicCatalog | null, now: Date) => {
+    if (!catalog) return;
+    setLines((current) => reevaluatePrices(current, catalog, now));
+  }, []);
+
   const value = useMemo<CartContextValue>(
     () => ({
       lines,
@@ -102,11 +112,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setTenantName,
       bindStore,
       addProduct,
+      syncPrices,
       setQuantity: (id, q) => setLines((cur) => changeQuantity(cur, id, q)),
       removeItem: (id) => setLines((cur) => removeLine(cur, id)),
       clearCart: () => setLines([]),
     }),
-    [lines, storeName, tenantName, bindStore, addProduct],
+    [lines, storeName, tenantName, bindStore, addProduct, syncPrices],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

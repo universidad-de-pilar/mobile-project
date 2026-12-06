@@ -97,6 +97,7 @@ describe('catalogHasCardChips', () => {
     image_url: null,
     tags,
     slots: [],
+    prices: [],
   });
   const category = (products: PublicProduct[], id = 'c'): CatalogCategory => ({
     category_id: id,

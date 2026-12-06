@@ -1,3 +1,4 @@
+import type { PublicCatalog } from '@/lib/api';
 import {
   addLine,
   cartButtonLabel,
@@ -5,12 +6,14 @@ import {
   lineTotalCents,
   parseCart,
   quantityByProduct,
+  reevaluatePrices,
   removeLine,
   setQuantity,
   toOrderItems,
   totalCents,
   type CartLine,
 } from './cart-rules';
+import type { ConditionalPrice } from './price-rules';
 
 const product = (n: number, price = '10.10') => ({
   product_id: `p${n}`,
@@ -105,6 +108,76 @@ describe('quantityByProduct and lineTotalCents', () => {
   });
   it('multiplies price by quantity in cents', () => {
     expect(lineTotalCents(lines[0])).toBe(3030);
+  });
+});
+
+describe('reevaluatePrices', () => {
+  const MONDAY_NOON = new Date('2026-12-07T15:00:00Z'); // 12:00 BA
+  const catalogWith = (prices: ConditionalPrice[], price = '10.00'): PublicCatalog => ({
+    tenant: { name: 'UNPILAR', slug: 'unpilar' },
+    store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
+    categories: [
+      {
+        category_id: 'c1',
+        name: 'Bebidas',
+        slots: [],
+        products: [
+          {
+            product_id: 'p1',
+            name: 'P1',
+            description: null,
+            price,
+            image_url: null,
+            tags: [],
+            slots: [],
+            prices,
+          },
+        ],
+      },
+    ],
+    tags: {},
+    theme: null,
+  });
+  const line = (over: Partial<CartLine> = {}): CartLine => ({
+    productId: 'p1',
+    name: 'P1',
+    priceCents: 1000,
+    imageUrl: null,
+    quantity: 2,
+    ...over,
+  });
+  const promo: ConditionalPrice = { amount: '7.00', from: '2026-12-01', to: '2026-12-31', slots: [] };
+
+  it('reescribe priceCents con el condicionado vigente', () => {
+    const [updated] = reevaluatePrices([line()], catalogWith([promo]), MONDAY_NOON);
+
+    expect(updated.priceCents).toBe(700);
+    expect(totalCents([updated])).toBe(1400);
+  });
+
+  it('conserva el precio congelado cuando el producto ya no está en el catálogo', () => {
+    const lines = [line({ productId: 'gone', priceCents: 1234 })];
+
+    expect(reevaluatePrices(lines, catalogWith([], '20.00'), MONDAY_NOON)).toBe(lines);
+  });
+
+  it('devuelve la misma referencia cuando ningún precio cambia', () => {
+    const lines = [line({ priceCents: 1000 })];
+
+    expect(reevaluatePrices(lines, catalogWith([], '10.00'), MONDAY_NOON)).toBe(lines);
+  });
+
+  it('actualiza el carrito persistido con precios viejos', () => {
+    const restored = parseCart(JSON.stringify([line({ priceCents: 990 })]));
+    const [updated] = reevaluatePrices(restored, catalogWith([promo]), MONDAY_NOON);
+
+    expect(updated.priceCents).toBe(700);
+  });
+
+  it('sigue al base cuando el catálogo cambió y ningún condicionado aplica', () => {
+    const [updated] = reevaluatePrices([line({ priceCents: 1000 })], catalogWith([promo], '12.00'), new Date('2027-01-15T15:00:00Z'));
+
+    expect(updated.priceCents).toBe(1200);
   });
 });
 

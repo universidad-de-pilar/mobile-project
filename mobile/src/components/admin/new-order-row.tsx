@@ -12,6 +12,8 @@ export const ROW_HEIGHT = 72;
 
 type NewOrderRowProps = {
   product: Product;
+  /** Precio vigente calculado por el alta (zona y reloj del local). */
+  price: string;
   quantity: number;
   disabled: boolean;
   /** Solo en "Todas": se muestra junto al precio. */
@@ -19,13 +21,13 @@ type NewOrderRowProps = {
   onChange: (product: Product, quantity: number) => void;
 };
 
-export const NewOrderRow = memo(function NewOrderRow({ product, quantity, disabled, categoryName, onChange }: NewOrderRowProps) {
+export const NewOrderRow = memo(function NewOrderRow({ product, price, quantity, disabled, categoryName, onChange }: NewOrderRowProps) {
   return (
     <View style={styles.row}>
       <View style={styles.text}>
         <Text numberOfLines={2} style={styles.name}>{product.name}</Text>
         <Text numberOfLines={1} style={styles.price}>
-          {categoryName ? `${formatPrice(product.price)} · ${categoryName}` : formatPrice(product.price)}
+          {categoryName ? `${formatPrice(price)} · ${categoryName}` : formatPrice(price)}
         </Text>
       </View>
       <Stepper

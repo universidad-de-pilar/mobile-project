@@ -1,8 +1,10 @@
 import { ApiError } from './api';
 import {
+  activePrice,
   buildOrderableCatalog,
   createAvailabilityCheck,
   createOrderErrorMessage,
+  createPriceCheck,
   filterOrderableProducts,
   isProductOrderable,
   keepOrderable,
@@ -164,6 +166,35 @@ describe('keepOrderable', () => {
     const products = [{ product_id: 'c', is_available: true, category_id: 'c1' }];
     const closed = { categories: [{ category_id: 'c1', slots: [{ days: 1, start: '20:00', end: '23:00' }] }], timeZone: 'America/Argentina/Buenos_Aires', now };
     expect(keepOrderable([{ productId: 'c' }], products, closed)).toEqual([]);
+  });
+});
+
+describe('precio vigente del alta de órdenes', () => {
+  // Lunes 09:00 en Buenos Aires.
+  const now = new Date('2026-12-07T12:00:00Z');
+  const context = { timeZone: 'America/Argentina/Buenos_Aires', now };
+  const product = (prices: { amount: string; from: string | null; to: string | null; slots: { days: number; start: string; end: string }[] }[]) => ({
+    price: '1500.00',
+    prices,
+  });
+
+  it('usa el condicionado que aplica hoy, o el base', () => {
+    expect(activePrice(product([{ amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] }]), context)).toBe('1200.00');
+    expect(activePrice(product([{ amount: '900.00', from: null, to: null, slots: [{ days: 1, start: '18:00', end: '20:00' }] }]), context)).toBe('1500.00');
+    expect(activePrice(product([]), context)).toBe('1500.00');
+  });
+
+  it('nunca aplica un vencido ni uno que todavía no empieza', () => {
+    expect(activePrice(product([{ amount: '1200.00', from: '2026-01-01', to: '2026-01-31', slots: [] }]), context)).toBe('1500.00');
+    expect(activePrice(product([{ amount: '1200.00', from: '2027-01-01', to: '2027-01-31', slots: [] }]), context)).toBe('1500.00');
+  });
+
+  it('createPriceCheck calcula la zona y el reloj una vez para todo el lote', () => {
+    const check = createPriceCheck(context);
+    expect(check(product([{ amount: '1000.00', from: null, to: null, slots: [{ days: 1, start: '08:00', end: '12:00' }] }]))).toBe('1000.00');
+    expect(check(product([]))).toBe('1500.00');
+    // Producto sin `prices` (respuesta vieja): el base.
+    expect(check({ price: '700.00' })).toBe('700.00');
   });
 });
 

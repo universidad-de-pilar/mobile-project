@@ -56,6 +56,18 @@ export const toLocalParts = (now: Date, timeZone: string): LocalParts => {
   return { dayBit: WEEKDAY_TO_BIT[get('weekday')] ?? 0, time: `${get('hour')}:${get('minute')}` };
 };
 
+// Fecha calendario local "YYYY-MM-DD" del instante en la zona del local (espejo de `schedule.ts`).
+export const toLocalDate = (now: Date, timeZone: string): string => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+};
+
 // Sin franjas = siempre dentro.
 export const isWithinSlots = (slots: AvailabilitySlot[], dayBit: number, time: string) =>
   slots.length === 0 || slots.some((s) => (s.days & dayBit) !== 0 && s.start <= time && time < s.end);

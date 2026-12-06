@@ -14,7 +14,7 @@ import { useCatalogData } from '@/context/CatalogDataContext';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
 import { cartAvailability } from '@/lib/cart-availability';
-import { catalogHasSlots } from '@/lib/catalog-availability';
+import { catalogHasDynamicAvailability } from '@/lib/catalog-availability';
 import { MAX_QUANTITY } from '@/lib/cart-rules';
 import { formatCents } from '@/lib/format-price';
 import { useAvailabilityNow } from '@/lib/use-availability-now';
@@ -25,8 +25,11 @@ export default function CartScreen() {
   const { lines, totalCents, setQuantity, storeName, tenantName } = useCart();
   const { catalog } = useCatalogData();
   const { colors, fonts, theme } = useCatalogTokens();
-  const hasSlots = useMemo(() => (catalog ? catalogHasSlots(catalog) : false), [catalog]);
-  const now = useAvailabilityNow(hasSlots);
+  const hasDynamic = useMemo(
+    () => (catalog ? catalogHasDynamicAvailability(catalog) : false),
+    [catalog],
+  );
+  const now = useAvailabilityNow(hasDynamic);
   const availability = useMemo(() => cartAvailability(catalog, lines, now), [catalog, lines, now]);
   const blocked = availability.blocked.size > 0;
   const toCatalog = () => router.replace(`/${tenantSlug}/${storeSlug}`);

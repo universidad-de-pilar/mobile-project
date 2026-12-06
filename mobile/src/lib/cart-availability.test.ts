@@ -31,6 +31,7 @@ const catalog: PublicCatalog = {
           image_url: null,
           tags: [],
           slots: [{ days: 127, start: '08:00', end: '12:00' }],
+          prices: [],
         },
       ],
     },

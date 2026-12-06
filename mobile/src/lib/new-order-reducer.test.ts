@@ -25,6 +25,25 @@ describe('newOrderReducer', () => {
     expect(state.lines).toEqual([]);
   });
 
+  it('freezes the active price passed by the order screen', () => {
+    // El alta calcula el vigente (zona + reloj del local) y lo congela al agregar la línea.
+    const state = newOrderReducer(initialNewOrder, {
+      type: 'setQuantity',
+      product: product('a', '12.50'),
+      price: '9.00',
+      quantity: 1,
+    });
+    expect(state.lines[0].priceCents).toBe(900);
+    // Sumar más del mismo producto conserva el precio congelado.
+    const more = newOrderReducer(state, { type: 'setQuantity', product: product('a', '12.50'), price: '10.00', quantity: 2 });
+    expect(more.lines[0].priceCents).toBe(900);
+  });
+
+  it('falls back to the product base price without an explicit one', () => {
+    const state = newOrderReducer(initialNewOrder, { type: 'setQuantity', product: product('a', '12.50'), quantity: 1 });
+    expect(state.lines[0].priceCents).toBe(1250);
+  });
+
   it('removes a line and keeps insertion order', () => {
     let state: NewOrderState = initialNewOrder;
     for (const id of ['a', 'b', 'c']) state = newOrderReducer(state, { type: 'setQuantity', product: product(id), quantity: 1 });

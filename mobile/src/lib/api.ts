@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 
 import { getActiveTenant } from '@/lib/active-tenant';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import { comparePrices, isValidCalendarDate, PRICE_RE, type ConditionalPrice } from '@/lib/price-rules';
 import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
 
@@ -30,6 +31,8 @@ export type PublicProduct = {
   tags: string[];
   /** Franjas ordenadas por days, start y end; [] = siempre disponible. */
   slots: AvailabilitySlot[];
+  /** Precios condicionados ordenados con `comparePrices`; [] = solo el base. */
+  prices: ConditionalPrice[];
 };
 
 export type CatalogCategory = {
@@ -251,8 +254,8 @@ const SLOT_END_RE = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 
 /**
  * Franjas defensivas: un catálogo sin `slots` queda `[]` (siempre disponible) y
- * cada franja malformada se descarta. Espejo de `isValidAvailabilitySlot`
- * (`availability-rules.ts`), validado acá para no importar ese módulo en runtime.
+ * cada franja malformada se descarta con el mismo criterio que
+ * `isValidAvailabilitySlot` (`availability-rules.ts`).
  */
 function normalizeSlots(raw: unknown): AvailabilitySlot[] {
   if (!Array.isArray(raw)) return [];
@@ -266,6 +269,37 @@ function normalizeSlots(raw: unknown): AvailabilitySlot[] {
       return [{ days, start, end }];
     })
     .sort((a, b) => a.days - b.days || a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+}
+
+/**
+ * Fecha de un precio condicionado: ausente o `null` = abierto. Una fecha que no
+ * sea calendario real (`2026-02-30`) marca el precio como inválido y se descarta
+ * entero, para no convertirla en un abierto que nunca se cobró así.
+ */
+function normalizePriceDate(raw: unknown): { value: string | null; valid: boolean } {
+  if (raw === undefined || raw === null) return { value: null, valid: true };
+  if (typeof raw !== 'string' || !isValidCalendarDate(raw)) return { value: null, valid: false };
+  return { value: raw, valid: true };
+}
+
+/**
+ * Precios condicionados defensivos: un catálogo sin `prices` queda `[]` y cada
+ * precio malformado se descarta (monto fuera de `PRICE_RE` o fecha inválida).
+ * Las franjas se normalizan como las de disponibilidad y el orden es el del contrato.
+ */
+function normalizePrices(raw: unknown): ConditionalPrice[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .flatMap((value): ConditionalPrice[] => {
+      if (typeof value !== 'object' || value === null) return [];
+      const obj = value as Record<string, unknown>;
+      if (typeof obj.amount !== 'string' || !PRICE_RE.test(obj.amount)) return [];
+      const from = normalizePriceDate(obj.from);
+      const to = normalizePriceDate(obj.to);
+      if (!from.valid || !to.valid) return [];
+      return [{ amount: obj.amount, from: from.value, to: to.value, slots: normalizeSlots(obj.slots) }];
+    })
+    .sort(comparePrices);
 }
 
 /** Zona IANA válida o el default de fábrica: una zona rota nunca hace fallar la evaluación. */
@@ -305,6 +339,7 @@ export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | 
         tags: productTagCodes(p.tags),
         image_url: resolveImageUrl(p.image_url),
         slots: normalizeSlots(p.slots),
+        prices: normalizePrices(p.prices),
       })),
     })),
   };

@@ -1,4 +1,6 @@
 import { clamp } from '@/components/ui/mostrador/clamp';
+import type { PublicCatalog } from '@/lib/api';
+import { catalogAvailability } from '@/lib/catalog-availability';
 import { formatCents } from '@/lib/format-price';
 
 export const MAX_QUANTITY = 50;
@@ -63,6 +65,26 @@ export function removeLine(lines: CartLine[], productId: string): CartLine[] {
 
 export function totalCents(lines: CartLine[]): number {
   return lines.reduce((sum, l) => sum + l.priceCents * l.quantity, 0);
+}
+
+/**
+ * Reevalúa el precio de cada línea contra el catálogo y el reloj del local.
+ * Un producto que ya no está en el catálogo conserva el precio congelado (el
+ * servidor lo rechazará con 409). Si ningún `priceCents` cambia, devuelve la
+ * misma referencia para no re-renderizar ni reescribir el carrito persistido.
+ */
+export function reevaluatePrices(lines: CartLine[], catalog: PublicCatalog, now: Date): CartLine[] {
+  const prices = catalogAvailability(catalog, now).prices;
+  let changed = false;
+  const next = lines.map((line) => {
+    const amount = prices[line.productId];
+    if (amount === undefined) return line;
+    const priceCents = Math.round(Number(amount) * 100);
+    if (!Number.isFinite(priceCents) || priceCents === line.priceCents) return line;
+    changed = true;
+    return { ...line, priceCents };
+  });
+  return changed ? next : lines;
 }
 
 export const lineTotalCents = (line: CartLine): number => line.priceCents * line.quantity;

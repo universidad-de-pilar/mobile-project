@@ -107,6 +107,57 @@ describe('getPublicCatalog availability normalization', () => {
   });
 });
 
+describe('getPublicCatalog prices normalization', () => {
+  const pricesOf = (value: unknown) => {
+    globalThis.fetch = respond(200, catalog({ categories: [{ category_id: 'c1', name: 'Bebidas', slots: [], products: [product({ prices: value })] }] })) as typeof fetch;
+    return getPublicCatalog('palermo', 'unpilar').then((r) => r.categories[0].products[0].prices);
+  };
+
+  it('defaults missing or non-array prices to []', async () => {
+    expect(await pricesOf(undefined)).toEqual([]);
+    expect(await pricesOf('900.00')).toEqual([]);
+  });
+
+  it('drops malformed prices (bad amount, invalid calendar date, non-object)', async () => {
+    const prices = await pricesOf([
+      { amount: '12,50', from: null, to: null, slots: [] },
+      { amount: 1200, from: null, to: null, slots: [] },
+      { amount: '100.00', from: '2026-02-30', to: '2026-03-01', slots: [] },
+      { amount: '100.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
+      'no-es-objeto',
+      null,
+    ]);
+
+    expect(prices).toEqual([{ amount: '100.00', from: '2026-12-01', to: '2026-12-31', slots: [] }]);
+  });
+
+  it('normalizes open dates to null and missing slots to []', async () => {
+    const prices = await pricesOf([{ amount: '900.00', from: undefined, to: null }]);
+
+    expect(prices).toEqual([{ amount: '900.00', from: null, to: null, slots: [] }]);
+  });
+
+  it('normalizes slots and sorts prices with comparePrices', async () => {
+    const prices = await pricesOf([
+      { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
+      {
+        amount: '900.00',
+        from: null,
+        to: null,
+        slots: [
+          { days: 64, start: '18:00', end: '20:00' },
+          { days: 1, start: '12:00', end: '08:00' },
+        ],
+      },
+    ]);
+
+    expect(prices).toEqual([
+      { amount: '900.00', from: null, to: null, slots: [{ days: 64, start: '18:00', end: '20:00' }] },
+      { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
+    ]);
+  });
+});
+
 describe('ApiError details', () => {
   it('dedupes the unavailable reasons from the 409 details', async () => {
     globalThis.fetch = respond(409, {

@@ -12,17 +12,21 @@ type ListProps = {
   slots: AvailabilitySlot[];
   onChange: (next: AvailabilitySlot[]) => void;
   disabled?: boolean;
+  /** Tope del contenedor; por defecto el de la disponibilidad del producto (50). */
+  maxSlots?: number;
+  /** Texto cuando no hay franjas; por defecto, el de disponibilidad del producto. */
+  emptyHint?: string;
 };
 
+const DEFAULT_EMPTY = 'Sin horarios: se puede pedir siempre que esté disponible.';
+
 /** Lista de franjas con quitar; el contenedor decide cómo agregar. */
-export function SlotList({ slots, onChange, disabled = false }: ListProps) {
+export function SlotList({ slots, onChange, disabled = false, emptyHint = DEFAULT_EMPTY }: ListProps) {
   const remove = (index: number) => onChange(slots.filter((_, i) => i !== index));
 
   return (
     <View style={styles.root}>
-      {slots.length === 0 ? (
-        <Text style={styles.hint}>Sin horarios: se puede pedir siempre que esté disponible.</Text>
-      ) : null}
+      {slots.length === 0 ? <Text style={styles.hint}>{emptyHint}</Text> : null}
       {slots.map((slot, index) => {
         const label = slotLabel(slot.days, slot.start, slot.end);
         return (
@@ -47,14 +51,20 @@ export function SlotList({ slots, onChange, disabled = false }: ListProps) {
 }
 
 /** Lista con el alta en su propia hoja; para pantallas que no son un modal (editor de producto). */
-export function AvailabilitySlotList({ slots, onChange, disabled = false }: ListProps) {
+export function AvailabilitySlotList({
+  slots,
+  onChange,
+  disabled = false,
+  maxSlots = MAX_SLOTS_PER_OWNER,
+  emptyHint,
+}: ListProps) {
   const [open, setOpen] = useState(false);
-  const full = slots.length >= MAX_SLOTS_PER_OWNER;
+  const full = slots.length >= maxSlots;
 
   return (
     <View style={styles.root}>
-      <SlotList slots={slots} onChange={onChange} disabled={disabled} />
-      {full ? <Text style={styles.hint}>{`Máximo ${MAX_SLOTS_PER_OWNER} horarios.`}</Text> : null}
+      <SlotList slots={slots} onChange={onChange} disabled={disabled} emptyHint={emptyHint} />
+      {full ? <Text style={styles.hint}>{`Máximo ${maxSlots} horarios.`}</Text> : null}
       <Button
         title="Agregar horario"
         variant="secondary"
@@ -66,7 +76,7 @@ export function AvailabilitySlotList({ slots, onChange, disabled = false }: List
       {open ? (
         <SlotSheet
           hidePlaylist
-          maxSlots={MAX_SLOTS_PER_OWNER - slots.length}
+          maxSlots={maxSlots - slots.length}
           onSave={(added) => {
             onChange([...slots, ...added]);
             setOpen(false);

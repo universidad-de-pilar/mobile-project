@@ -86,6 +86,8 @@ export function productErrorMessage(error: unknown): string {
     if (error.code === 'TOO_MANY_TAGS') return TOO_MANY_TAGS;
     if (error.code === 'INVALID_SLOT') return 'El fin de cada horario debe ser posterior al inicio.';
     if (error.code === 'SLOT_OVERLAP') return 'Dos horarios se superponen.';
+    if (error.code === 'INVALID_PRICE') return 'Cada precio condicionado necesita fechas u horarios, con la fecha de inicio anterior a la de fin.';
+    if (error.code === 'PRICE_OVERLAP') return 'Dos precios condicionados se superponen.';
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return OFFLINE;
   }

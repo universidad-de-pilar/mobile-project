@@ -8,6 +8,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
 import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
 import { AvailabilitySlotList } from '@/components/admin/availability-slots';
+import { DateField, PARTIAL_DATE } from '@/components/admin/date-field';
 import { SearchSelect } from '@/components/admin/search-select';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
@@ -20,6 +21,7 @@ import { useSession } from '@/context/SessionContext';
 import {
   createProduct,
   getProduct,
+  getStore,
   listCategories,
   listTags,
   updateProduct,
@@ -39,11 +41,20 @@ import {
   validateTags,
   type ProductErrors,
 } from '@/lib/product-rules';
+import {
+  MAX_PRICES_PER_PRODUCT,
+  MAX_PRICE_SLOTS,
+  isExpiredPrice,
+  isValidCalendarDate,
+  validatePrices,
+  type PriceIssue,
+} from '@/lib/price-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
-import { findOverlap, slotsIntersect, type AvailabilitySlot } from '@/lib/availability-rules';
+import { findOverlap, slotsIntersect, toLocalDate, type AvailabilitySlot } from '@/lib/availability-rules';
+import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 import { adminHref } from '@/lib/tenant';
 
-type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product };
+type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product; timeZone?: string };
 
 /** Shared by `/{tenant}/admin/catalogo/nuevo` (no id) and `/{tenant}/admin/catalogo/[id]`. */
 export function ProductEditor({ id }: { id?: string }) {
@@ -59,8 +70,17 @@ export function ProductEditor({ id }: { id?: string }) {
   useEffect(() => {
     if (!store || !allowed) return;
     let active = true;
-    Promise.all([listCategories(store.store_id), id ? getProduct(id) : undefined, listTags()])
-      .then(([categories, product, tags]) => active && setLoaded({ key, categories, product, tags }))
+    Promise.all([
+      listCategories(store.store_id),
+      id ? getProduct(id) : undefined,
+      listTags(),
+      // Zona del local para el badge "Vencido", como el resto del backoffice de F2.
+      getStore(store.store_id).catch(() => null),
+    ])
+      .then(
+        ([categories, product, tags, row]) =>
+          active && setLoaded({ key, categories, product, tags, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE }),
+      )
       .catch(() => active && setLoaded({ key }));
     return () => {
       active = false;
@@ -85,7 +105,16 @@ export function ProductEditor({ id }: { id?: string }) {
       />
     );
   } else {
-    form = <Form storeId={store!.store_id} categories={ready.categories} tags={ready.tags ?? []} product={ready.product} onCancel={back} />;
+    form = (
+      <Form
+        storeId={store!.store_id}
+        categories={ready.categories}
+        tags={ready.tags ?? []}
+        product={ready.product}
+        timeZone={ready.timeZone ?? DEFAULT_TIME_ZONE}
+        onCancel={back}
+      />
+    );
   }
 
   return (
@@ -100,9 +129,49 @@ export function ProductEditor({ id }: { id?: string }) {
   );
 }
 
-type FormProps = { storeId: string; categories: Category[]; tags: Tag[]; product?: Product; onCancel: () => void };
+type FormProps = {
+  storeId: string;
+  categories: Category[];
+  tags: Tag[];
+  product?: Product;
+  /** Zona IANA del local: pinta el badge "Vencido" con la fecha local correcta. */
+  timeZone: string;
+  onCancel: () => void;
+};
 
-function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
+/** Precio condicionado en el estado del formulario: el monto se edita como texto (coma decimal). */
+type PriceForm = {
+  /** Id local solo para la lista (key estable); nunca se envía al backend. */
+  id: string;
+  amount: string;
+  from: string | null;
+  to: string | null;
+  slots: AvailabilitySlot[];
+};
+
+let priceRowId = 0;
+const newPriceRowId = () => `price-${priceRowId++}`;
+
+const hasPartialDate = (p: PriceForm) => p.from === PARTIAL_DATE || p.to === PARTIAL_DATE;
+
+// Mensaje en español del aviso local; el backend devuelve los mismos casos como 422.
+function priceIssueMessage(issue: PriceIssue, prices: PriceForm[]): string {
+  if (issue.type === 'price_overlap') return 'Dos precios se superponen.';
+  const prefix = issue.index !== undefined ? `Precio ${issue.index + 1}: ` : '';
+  if (issue.type === 'slot') {
+    return issue.code === 'invalid_slot'
+      ? `${prefix}el fin de cada horario debe ser posterior al inicio.`
+      : `${prefix}dos horarios se superponen.`;
+  }
+  const index = issue.index ?? 0;
+  const p = prices[index];
+  if (p && p.from !== null && p.to !== null && p.from > p.to) {
+    return `Precio ${index + 1}: la fecha de inicio es posterior a la de fin.`;
+  }
+  return `${prefix}cada precio necesita fechas u horarios.`;
+}
+
+function Form({ storeId, categories, tags, product, timeZone, onCancel }: FormProps) {
   const router = useRouter();
   const wide = useWide();
   const [name, setName] = useState(product?.name ?? '');
@@ -113,6 +182,15 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
   const [selectedTags, setSelectedTags] = useState<string[]>(product?.tags ?? []);
   const [available, setAvailable] = useState(product?.is_available ?? true);
   const [slots, setSlots] = useState<AvailabilitySlot[]>(product?.slots ?? []);
+  const [prices, setPrices] = useState<PriceForm[]>(() =>
+    (product?.prices ?? []).map((p) => ({
+      id: newPriceRowId(),
+      amount: priceToInput(p.amount),
+      from: p.from,
+      to: p.to,
+      slots: p.slots,
+    })),
+  );
   const [image, setImage] = useState<PickedImage | null>(null);
   const [errors, setErrors] = useState<ProductErrors>({});
   const [imageError, setImageError] = useState<string | null>(null);
@@ -131,6 +209,46 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
   const category = categories.find((c) => c.category_id === categoryId);
   const categorySlots = category?.slots ?? [];
   const categoryMismatch = slots.length > 0 && categorySlots.length > 0 && !slotsIntersect(slots, categorySlots);
+
+  // Validación local de los condicionados (mismo orden que el backend). Bloquea el guardado.
+  const today = toLocalDate(new Date(), timeZone);
+  const priceAmounts = prices.map((p) => parsePrice(p.amount));
+  const amountErrorIndex = prices.length === 0 ? -1 : priceAmounts.findIndex((v) => v === null);
+  const dateErrorIndex = prices.findIndex(
+    (p) => (p.from !== null && !isValidCalendarDate(p.from)) || (p.to !== null && !isValidCalendarDate(p.to)),
+  );
+  const priceIssue =
+    prices.length === 0
+      ? null
+      : validatePrices(
+          prices.map((p, i) => ({ amount: priceAmounts[i] ?? '0.00', from: p.from, to: p.to, slots: p.slots })),
+        );
+  const priceError =
+    amountErrorIndex >= 0
+      ? `Precio ${amountErrorIndex + 1}: el monto debe ser mayor que 0.`
+      : dateErrorIndex >= 0
+        ? hasPartialDate(prices[dateErrorIndex])
+          ? `Precio ${dateErrorIndex + 1}: completá la fecha o dejala vacía.`
+          : `Precio ${dateErrorIndex + 1}: la fecha no es válida.`
+        : priceIssue
+          ? priceIssueMessage(priceIssue, prices)
+          : null;
+
+  function updatePrice(index: number, patch: Partial<PriceForm>) {
+    setPrices((current) => current.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  }
+
+  function addPrice() {
+    setPrices((current) =>
+      current.length >= MAX_PRICES_PER_PRODUCT
+        ? current
+        : [...current, { id: newPriceRowId(), amount: '', from: null, to: null, slots: [] }],
+    );
+  }
+
+  function removePrice(index: number) {
+    setPrices((current) => current.filter((_, i) => i !== index));
+  }
 
   function toggleTag(code: string) {
     setSelectedTags((current) =>
@@ -167,6 +285,10 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
       return;
     }
     if (overlap) return;
+    if (priceError) {
+      setError(priceError);
+      return;
+    }
     if (!lock.acquire()) return;
     setSending(true);
     try {
@@ -179,6 +301,8 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
         // Orden canónico por sort_order, como lo devuelve el servidor.
         tags: tags.filter((tag) => selectedTags.includes(tag.code)).map((tag) => tag.code),
         slots,
+        // Reemplazo de conjunto: [] quita todos los condicionados.
+        prices: prices.map((p) => ({ amount: parsePrice(p.amount)!, from: p.from, to: p.to, slots: p.slots })),
       };
       if (savedId.current) {
         await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
@@ -240,6 +364,88 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
               {categories.length === 0 ? <Text style={styles.hint}>Creá una categoría desde el catálogo.</Text> : null}
             </View>
           </FieldRow>
+        </FormSection>
+
+        <FormSection
+          wide={wide}
+          title="Precios"
+          description="Precios por fechas u horarios. Si ninguno aplica, se cobra el precio base."
+        >
+          {prices.length === 0 ? <Text style={styles.hint}>Solo se cobra el precio base.</Text> : null}
+          {prices.map((p, index) => (
+            <View key={p.id} style={styles.priceCard}>
+              <View style={styles.priceHeader}>
+                <Text style={styles.priceTitle}>{`Precio ${index + 1}`}</Text>
+                <View style={styles.priceHeaderActions}>
+                  {p.to !== null && isValidCalendarDate(p.to) && isExpiredPrice({ amount: '0.00', from: p.from, to: p.to, slots: [] }, today) ? (
+                    <View style={styles.expiredBadge}>
+                      <Text style={styles.expiredText}>Vencido</Text>
+                    </View>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quitar precio ${index + 1}`}
+                    accessibilityState={{ disabled: sending }}
+                    disabled={sending}
+                    onPress={() => removePrice(index)}
+                    hitSlop={8}
+                    style={({ hovered }) => [styles.removePrice, hovered && styles.removePriceHover]}
+                  >
+                    <Ionicons name="close" size={18} color={Colors.muted} />
+                  </Pressable>
+                </View>
+              </View>
+              <TextField
+                label="Monto"
+                value={p.amount}
+                onChangeText={(amount) => updatePrice(index, { amount })}
+                error={amountErrorIndex === index ? 'El monto debe ser mayor que 0.' : undefined}
+                keyboardType="decimal-pad"
+                editable={!sending}
+                accessibilityLabel={`Monto del precio ${index + 1}`}
+              />
+              <FieldRow wide={wide}>
+                <DateField
+                  label="Desde (opcional)"
+                  value={p.from}
+                  onChange={(from) => updatePrice(index, { from })}
+                  disabled={sending}
+                  containerStyle={wide && fieldInRow}
+                />
+                <DateField
+                  label="Hasta (opcional)"
+                  value={p.to}
+                  onChange={(to) => updatePrice(index, { to })}
+                  disabled={sending}
+                  containerStyle={wide && fieldInRow}
+                />
+              </FieldRow>
+              <AvailabilitySlotList
+                slots={p.slots}
+                onChange={(next) => updatePrice(index, { slots: next })}
+                disabled={sending}
+                maxSlots={MAX_PRICE_SLOTS}
+                emptyHint="Sin horarios, aplica todo el día."
+              />
+            </View>
+          ))}
+          <Button
+            title="Agregar precio"
+            variant="secondary"
+            size="compact"
+            onPress={addPrice}
+            disabled={sending || prices.length >= MAX_PRICES_PER_PRODUCT}
+            accessibilityLabel="Agregar precio condicionado"
+            style={styles.addPrice}
+          />
+          {prices.length >= MAX_PRICES_PER_PRODUCT ? (
+            <Text style={styles.hint}>{`Máximo ${MAX_PRICES_PER_PRODUCT} precios.`}</Text>
+          ) : null}
+          {priceError ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {priceError}
+            </Text>
+          ) : null}
         </FormSection>
 
         <FormSection wide={wide} title="Imagen" description="JPG o PNG, hasta 5 MB.">
@@ -332,7 +538,7 @@ function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
           size="compact"
           onPress={submit}
           loading={sending}
-          disabled={Boolean(overlap)}
+          disabled={Boolean(overlap) || Boolean(priceError)}
         />
       </SaveBar>
     </>
@@ -369,6 +575,22 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
   },
   tagText: { fontSize: Typography.body },
+  priceCard: {
+    gap: Spacing.md,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.bg,
+  },
+  priceHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
+  priceHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  priceTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  expiredBadge: { backgroundColor: Colors.dangerSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 2 },
+  expiredText: { color: Colors.danger, fontFamily: Fonts.bold, fontSize: Typography.micro },
+  removePrice: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  removePriceHover: { backgroundColor: Colors.dangerSoft },
+  addPrice: { alignSelf: 'flex-start' },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
   warning: {
     color: Colors.ink,

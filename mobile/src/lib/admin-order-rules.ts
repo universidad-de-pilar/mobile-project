@@ -1,7 +1,13 @@
 import { ApiError } from '@/lib/api';
-import { isAvailableAtLocalParts, toLocalParts, type AvailabilitySlot } from '@/lib/availability-rules';
+import {
+  isAvailableAtLocalParts,
+  toLocalDate,
+  toLocalParts,
+  type AvailabilitySlot,
+} from '@/lib/availability-rules';
 import { formatCents } from '@/lib/format-price';
 import { paymentErrorMessage } from '@/lib/payment-rules';
+import { effectivePriceAmount, type ConditionalPrice } from '@/lib/price-rules';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 
 /** Local calendar day as the ISO instants the API expects (`from` inclusive, `to` exclusive). */
@@ -78,6 +84,27 @@ export function createAvailabilityCheck({ categories, timeZone, now }: Availabil
 /** Conveniencia para un producto suelto; en lotes usá `createAvailabilityCheck`. */
 export function isProductOrderable(product: Schedulable, context: AvailabilityContext): boolean {
   return createAvailabilityCheck(context)(product);
+}
+
+/** Zona y reloj con los que el backoffice evalúa el precio vigente (el servidor recalcula igual). */
+export type PriceContext = { timeZone: string; now: Date };
+
+type Priced = { price: string; prices?: ConditionalPrice[] };
+
+/**
+ * Evaluador del precio vigente para un lote: fecha y hora locales (Intl) una sola vez,
+ * y por producto el condicionado que aplica o el base.
+ */
+export function createPriceCheck({ timeZone, now }: PriceContext) {
+  const date = toLocalDate(now, timeZone);
+  const { dayBit, time } = toLocalParts(now, timeZone);
+  return (product: Priced): string =>
+    effectivePriceAmount(product.price, product.prices ?? [], date, dayBit, time);
+}
+
+/** Conveniencia para un producto suelto; en lotes usá `createPriceCheck`. */
+export function activePrice(product: Priced, context: PriceContext): string {
+  return createPriceCheck(context)(product);
 }
 
 const orderableEntries = <T extends Orderable>(products: T[]): OrderableCatalog<T> =>

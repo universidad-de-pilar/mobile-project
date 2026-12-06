@@ -112,6 +112,10 @@ describe('server error messages', () => {
     expect(productErrorMessage(new ApiError(400, 'TOO_MANY_TAGS', 'x'))).toBe('Podés asignar hasta 5 etiquetas.');
     expect(productErrorMessage(new ApiError(422, 'INVALID_SLOT', 'x'))).toBe('El fin de cada horario debe ser posterior al inicio.');
     expect(productErrorMessage(new ApiError(422, 'SLOT_OVERLAP', 'x'))).toBe('Dos horarios se superponen.');
+    expect(productErrorMessage(new ApiError(422, 'INVALID_PRICE', 'x'))).toBe(
+      'Cada precio condicionado necesita fechas u horarios, con la fecha de inicio anterior a la de fin.',
+    );
+    expect(productErrorMessage(new ApiError(422, 'PRICE_OVERLAP', 'x'))).toBe('Dos precios condicionados se superponen.');
     expect(productErrorMessage(new Error('x'))).toBe('No se pudo guardar el producto.');
   });
   it('maps category codes', () => {
@@ -125,7 +129,7 @@ describe('server error messages', () => {
 describe('filterAdminProducts', () => {
   const make = (id: string, over: Partial<Product>): Product => ({
     product_id: id, category_id: 'c1', name: id, description: null, price: '1.00',
-    image_url: null, is_available: true, sku: null, tags: [], slots: [], ...over,
+    image_url: null, is_available: true, sku: null, tags: [], slots: [], prices: [], ...over,
   });
   const list = [
     make('Café', { sku: 'CAF-01' }),

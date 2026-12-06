@@ -3,10 +3,12 @@ import {
   effectiveAvailabilityText,
   effectiveSlots,
   isAvailableAtLocalParts,
+  toLocalDate,
   toLocalParts,
   type AvailabilitySlot,
   type LocalParts,
 } from '@/lib/availability-rules';
+import { effectivePriceAmount } from '@/lib/price-rules';
 import { slotLabel } from '@/lib/schedule-rules';
 
 /**
@@ -24,6 +26,8 @@ export type AvailabilityState = {
 export type CatalogAvailability = {
   categories: Record<string, AvailabilityState>;
   products: Record<string, AvailabilityState>;
+  /** Precio vigente por producto (`effectivePriceAmount`), base o condicionado. */
+  prices: Record<string, string>;
   /** Hay franjas en alguna categoría o producto: la tarjeta reserva la línea fija. */
   hasSlots: boolean;
 };
@@ -72,11 +76,24 @@ export function catalogHasSlots(catalog: PublicCatalog): boolean {
   );
 }
 
+/** `true` si algún producto tiene precios condicionados (el base no cuenta). */
+export function catalogHasPrices(catalog: PublicCatalog): boolean {
+  return catalog.categories.some((category) => category.products.some((product) => product.prices.length > 0));
+}
+
+/** Hay algo dependiente del reloj: franjas de disponibilidad o precios condicionados. */
+export function catalogHasDynamicAvailability(catalog: PublicCatalog): boolean {
+  return catalogHasSlots(catalog) || catalogHasPrices(catalog);
+}
+
 /** Estado de todo el catálogo para un instante y la zona del local (payload sin tiempo). */
 export function catalogAvailability(catalog: PublicCatalog, now: Date): CatalogAvailability {
+  // Una sola conversión local por instante: fecha para precios y partes para horarios.
+  const date = toLocalDate(now, catalog.store.timezone);
   const parts = toLocalParts(now, catalog.store.timezone);
   const categories: Record<string, AvailabilityState> = {};
   const products: Record<string, AvailabilityState> = {};
+  const prices: Record<string, string> = {};
   let hasSlots = false;
 
   for (const category of catalog.categories) {
@@ -84,11 +101,12 @@ export function catalogAvailability(catalog: PublicCatalog, now: Date): CatalogA
     if (category.slots.length > 0) hasSlots = true;
     for (const product of category.products) {
       products[product.product_id] = productState(category.slots, product.slots, parts);
+      prices[product.product_id] = effectivePriceAmount(product.price, product.prices, date, parts.dayBit, parts.time);
       if (product.slots.length > 0) hasSlots = true;
     }
   }
 
-  return { categories, products, hasSlots };
+  return { categories, products, prices, hasSlots };
 }
 
 /** Franjas efectivas de la ficha de detalle (producto ∩ categoría), ya formateadas. */

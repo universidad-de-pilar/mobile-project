@@ -22,7 +22,7 @@ import {
   type CreatedOrder,
   type Product,
 } from '@/lib/admin-api';
-import { buildOrderableCatalog, createOrderErrorMessage, orderBarLabel } from '@/lib/admin-order-rules';
+import { buildOrderableCatalog, createOrderErrorMessage, createPriceCheck, orderBarLabel } from '@/lib/admin-order-rules';
 import { paymentErrorMessage } from '@/lib/payment-rules';
 import { quantityByProduct, toOrderItems, totalCents } from '@/lib/cart-rules';
 import { formatPrice } from '@/lib/format-price';
@@ -87,11 +87,17 @@ export function NewOrderForm() {
     [data],
   );
   const quantities = useMemo(() => quantityByProduct(lines), [lines]);
+  // Precio vigente con la zona y el reloj del local que ya usa la disponibilidad (el servidor recalcula igual).
+  const priceOf = useMemo<(product: Product) => string>(
+    () => (data ? createPriceCheck({ timeZone: data.timeZone, now: data.now }) : () => ''),
+    [data],
+  );
   const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
 
   const setQuantity = useCallback(
-    (product: Product, quantity: number) => dispatch({ type: 'setQuantity', product, quantity }),
-    [],
+    (product: Product, quantity: number) =>
+      dispatch({ type: 'setQuantity', product, price: priceOf(product), quantity }),
+    [priceOf],
   );
   const changeQuantity = useCallback(
     (productId: string, quantity: number) => dispatch({ type: 'changeQuantity', productId, quantity }),
@@ -241,6 +247,7 @@ export function NewOrderForm() {
         categories={data.categories}
         quantities={quantities}
         disabled={sending}
+        priceOf={priceOf}
         onChange={setQuantity}
       />
     );

@@ -8,6 +8,7 @@ const product = (id: string) => ({
   image_url: null,
   tags: [],
   slots: [],
+  prices: [],
 });
 
 const categories = [
