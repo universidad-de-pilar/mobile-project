@@ -6,6 +6,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { MAX_QUANTITY } from '@/lib/cart-rules';
 import { formatPrice } from '@/lib/format-price';
+import { SIN_TACC_TAG, type ResolvedTag } from '@/lib/product-tags';
 
 import { Button } from './button';
 import { Stepper } from './stepper';
@@ -17,8 +18,27 @@ export type DetailProduct = {
   description?: string | null;
   price: string;
   imageUrl?: string | null;
-  glutenFree?: boolean;
+  /** Todas las etiquetas del producto (hasta 5), ya resueltas. */
+  tags?: ResolvedTag[];
 };
+
+/** Chip de etiqueta en la hoja: mismo par soft/text que la tarjeta, un punto más grande. */
+function TagChip({ tag }: { tag: ResolvedTag }) {
+  const { colors, fonts, shapes } = useCatalogTokens();
+  const tint = colors[tag.color.text];
+  return (
+    <View
+      accessible
+      accessibilityLabel={tag.label}
+      style={[styles.tag, { backgroundColor: colors[tag.color.soft], borderRadius: shapes.chip }]}
+    >
+      {tag.icon ? <Ionicons name={tag.icon} size={14} color={tint} /> : null}
+      <Text numberOfLines={1} style={[styles.tagText, { color: tint, fontFamily: fonts.medium }]}>
+        {tag.label}
+      </Text>
+    </View>
+  );
+}
 
 type ProductDetailSheetProps = {
   product: DetailProduct | null;
@@ -84,14 +104,23 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
                 <Text style={[styles.description, { color: colors.muted, fontFamily: fonts.body }]}>{product.description}</Text>
               ) : null}
               <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{formatPrice(product.price)}</Text>
-              {product.glutenFree ? (
-                <Image
-                  source={require('@/assets/images/frontend/sin-tacc.png')}
-                  accessible
-                  accessibilityLabel="Sin TACC"
-                  style={styles.glutenFree}
-                  contentFit="contain"
-                />
+              {product.tags && product.tags.length > 0 ? (
+                <View style={styles.tags}>
+                  {product.tags.map((tag) =>
+                    tag.code === SIN_TACC_TAG ? (
+                      <Image
+                        key={tag.code}
+                        source={require('@/assets/images/frontend/sin-tacc.png')}
+                        accessible
+                        accessibilityLabel={tag.label}
+                        style={styles.sinTacc}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <TagChip key={tag.code} tag={tag} />
+                    ),
+                  )}
+                </View>
               ) : null}
               {atMax ? (
                 <Text style={[styles.max, { color: colors.dangerText, fontFamily: fonts.medium }]}>
@@ -152,7 +181,18 @@ const styles = StyleSheet.create({
   name: { fontSize: Typography.heading },
   description: { fontSize: Typography.bodyLarge, lineHeight: 22 },
   price: { fontSize: Typography.subtitle, marginTop: Spacing.xs },
-  glutenFree: { width: 29, height: 32 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.xs },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
+  tagText: { fontSize: Typography.caption, flexShrink: 1 },
+  sinTacc: { width: 29, height: 32 },
   max: { fontSize: Typography.body },
   footer: {
     flexDirection: 'row',

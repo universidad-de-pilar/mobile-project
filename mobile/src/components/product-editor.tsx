@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
 import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
@@ -20,11 +20,13 @@ import {
   createProduct,
   getProduct,
   listCategories,
+  listTags,
   updateProduct,
   uploadProductImage,
   type Category,
   type PickedImage,
   type Product,
+  type Tag,
 } from '@/lib/admin-api';
 import {
   checkImage,
@@ -33,12 +35,13 @@ import {
   productErrorMessage,
   uploadErrorMessage,
   validateProduct,
+  validateTags,
   type ProductErrors,
 } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 
-type Loaded = { key: string; categories?: Category[]; product?: Product };
+type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product };
 
 /** Shared by `/{tenant}/admin/catalogo/nuevo` (no id) and `/{tenant}/admin/catalogo/[id]`. */
 export function ProductEditor({ id }: { id?: string }) {
@@ -54,8 +57,8 @@ export function ProductEditor({ id }: { id?: string }) {
   useEffect(() => {
     if (!store || !allowed) return;
     let active = true;
-    Promise.all([listCategories(store.store_id), id ? getProduct(id) : undefined])
-      .then(([categories, product]) => active && setLoaded({ key, categories, product }))
+    Promise.all([listCategories(store.store_id), id ? getProduct(id) : undefined, listTags()])
+      .then(([categories, product, tags]) => active && setLoaded({ key, categories, product, tags }))
       .catch(() => active && setLoaded({ key }));
     return () => {
       active = false;
@@ -80,7 +83,7 @@ export function ProductEditor({ id }: { id?: string }) {
       />
     );
   } else {
-    form = <Form storeId={store!.store_id} categories={ready.categories} product={ready.product} onCancel={back} />;
+    form = <Form storeId={store!.store_id} categories={ready.categories} tags={ready.tags ?? []} product={ready.product} onCancel={back} />;
   }
 
   return (
@@ -95,9 +98,9 @@ export function ProductEditor({ id }: { id?: string }) {
   );
 }
 
-type FormProps = { storeId: string; categories: Category[]; product?: Product; onCancel: () => void };
+type FormProps = { storeId: string; categories: Category[]; tags: Tag[]; product?: Product; onCancel: () => void };
 
-function Form({ storeId, categories, product, onCancel }: FormProps) {
+function Form({ storeId, categories, tags, product, onCancel }: FormProps) {
   const router = useRouter();
   const wide = useWide();
   const [name, setName] = useState(product?.name ?? '');
@@ -105,7 +108,7 @@ function Form({ storeId, categories, product, onCancel }: FormProps) {
   const [price, setPrice] = useState(product ? priceToInput(product.price) : '');
   const [categoryId, setCategoryId] = useState(product?.category_id ?? '');
   const [sku, setSku] = useState(product?.sku ?? '');
-  const [glutenFree, setGlutenFree] = useState(product?.gluten_free ?? false);
+  const [selectedTags, setSelectedTags] = useState<string[]>(product?.tags ?? []);
   const [available, setAvailable] = useState(product?.is_available ?? true);
   const [image, setImage] = useState<PickedImage | null>(null);
   const [errors, setErrors] = useState<ProductErrors>({});
@@ -115,6 +118,17 @@ function Form({ storeId, categories, product, onCancel }: FormProps) {
   // A new product is created once; a retry after a failed upload patches it instead.
   const savedId = useRef<string | null>(product?.product_id ?? null);
   const lock = useRef(createSubmitLock()).current;
+
+  // Solo se ofrecen las activas; las inactivas ya asignadas se muestran para poder quitarlas
+  // y desaparecen de la lista al quitarlas (no se pueden volver a agregar).
+  const visibleTags = tags.filter((tag) => tag.is_active || selectedTags.includes(tag.code));
+  const tagsWarning = validateTags(selectedTags);
+
+  function toggleTag(code: string) {
+    setSelectedTags((current) =>
+      current.includes(code) ? current.filter((selected) => selected !== code) : [...current, code],
+    );
+  }
 
   async function pickImage() {
     // On web the picker rejects non-image files by throwing.
@@ -140,7 +154,11 @@ function Form({ storeId, categories, product, onCancel }: FormProps) {
     const found = validateProduct({ name, description, price, categoryId, sku });
     setErrors(found);
     setError(null);
-    if (Object.keys(found).length > 0 || !lock.acquire()) return;
+    if (Object.keys(found).length > 0 || tagsWarning) {
+      setError(tagsWarning);
+      return;
+    }
+    if (!lock.acquire()) return;
     setSending(true);
     try {
       const fields = {
@@ -149,7 +167,8 @@ function Form({ storeId, categories, product, onCancel }: FormProps) {
         price: parsePrice(price)!,
         is_available: available,
         sku: sku.trim(),
-        gluten_free: glutenFree,
+        // Orden canónico por sort_order, como lo devuelve el servidor.
+        tags: tags.filter((tag) => selectedTags.includes(tag.code)).map((tag) => tag.code),
       };
       if (savedId.current) {
         await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
@@ -234,13 +253,49 @@ function Form({ storeId, categories, product, onCancel }: FormProps) {
           {imageError ? <Text accessibilityRole="alert" style={styles.error}>{imageError}</Text> : null}
         </FormSection>
 
+        <FormSection wide={wide} title="Etiquetas" description="Se muestran junto al producto en el menú.">
+          {visibleTags.length === 0 ? (
+            <Text style={styles.hint}>No hay etiquetas disponibles.</Text>
+          ) : (
+            <View style={styles.tagRow}>
+              {visibleTags.map((tag) => {
+                const selected = selectedTags.includes(tag.code);
+                return (
+                  <Pressable
+                    key={tag.code}
+                    accessibilityRole="button"
+                    accessibilityLabel={tag.is_active ? tag.label : `${tag.label} (inactiva)`}
+                    accessibilityState={{ selected, disabled: sending }}
+                    disabled={sending}
+                    onPress={() => toggleTag(tag.code)}
+                    style={[
+                      styles.tag,
+                      {
+                        backgroundColor: selected ? Colors.primarySoft : Colors.surface,
+                        borderColor: selected ? Colors.primary : Colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tagText,
+                        { color: selected ? Colors.primary : Colors.ink, fontFamily: selected ? Fonts.medium : Fonts.body },
+                      ]}
+                    >
+                      {tag.label}
+                    </Text>
+                    {selected ? <Ionicons name="checkmark" size={14} color={Colors.primary} /> : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+          {tagsWarning ? <Text accessibilityRole="alert" style={styles.error}>{tagsWarning}</Text> : null}
+        </FormSection>
+
         <FormSection wide={wide} title="Disponibilidad">
           <SwitchRow label="Disponible para pedir">
             <Toggle label="Disponible para pedir" value={available} onValueChange={setAvailable} disabled={sending} />
-          </SwitchRow>
-          <View style={styles.divider} />
-          <SwitchRow label="Sin TACC" hint="Muestra la etiqueta Sin TACC en el menú.">
-            <Toggle label="Sin TACC" value={glutenFree} onValueChange={setGlutenFree} disabled={sending} />
           </SwitchRow>
         </FormSection>
       </ScrollView>
@@ -271,6 +326,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   preview: { width: '100%', height: '100%' },
-  divider: { height: 1, backgroundColor: Colors.border },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+  },
+  tagText: { fontSize: Typography.body },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
 });

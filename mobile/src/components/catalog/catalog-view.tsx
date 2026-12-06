@@ -17,6 +17,7 @@ import type { PublicCatalog, PublicProduct } from '@/lib/api';
 import { cartButtonLabel, MAX_QUANTITY } from '@/lib/cart-rules';
 import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from '@/lib/catalog-rules';
 import { formatPrice } from '@/lib/format-price';
+import { cardTags, catalogHasCardChips, resolveProductTags } from '@/lib/product-tags';
 
 export type CatalogViewProps = {
   catalog: PublicCatalog;
@@ -62,6 +63,12 @@ export function CatalogView({
   const categories = visibleCategories(catalog.categories);
   const selectedId = (categories.find((c) => c.category_id === activeId) ?? categories[0])?.category_id;
   const products = productsForCategory(catalog.categories, selectedId ?? null);
+  // Se evalúa sobre todo el catálogo (no solo la categoría activa) para que la
+  // fila de chips reservada no mueva el layout al cambiar de categoría.
+  const reserveTagRow = useMemo(
+    () => catalogHasCardChips(catalog.categories, catalog.tags),
+    [catalog.categories, catalog.tags],
+  );
   // Memoized so the sheet's reset-on-change does not fire on every render.
   const detail = useMemo(
     () =>
@@ -70,9 +77,9 @@ export function CatalogView({
         description: selected.description,
         price: selected.price,
         imageUrl: selected.image_url,
-        glutenFree: selected.gluten_free,
+        tags: resolveProductTags(selected.tags, catalog.tags),
       },
-    [selected],
+    [selected, catalog.tags],
   );
   const inCart = inCartCount(selected?.product_id ?? '');
   // Última fila incompleta: se rellena con celdas vacías para que las tarjetas no se estiren.
@@ -84,7 +91,8 @@ export function CatalogView({
     description: item.description ?? undefined,
     price: formatPrice(item.price),
     imageUrl: item.image_url,
-    glutenFree: item.gluten_free,
+    tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
+    reserveTagRow,
     onAdd: () => onAdd(item),
     onPress: () => setSelected(item),
   });

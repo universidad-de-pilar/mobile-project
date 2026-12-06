@@ -4,13 +4,24 @@ import { getActiveTenant } from '@/lib/active-tenant';
 import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
 
+/** Familias de color semánticas de una etiqueta; los valores viven en el tema del cliente. */
+export type TagColor = 'accent' | 'success' | 'danger';
+
+/** Metadatos de una etiqueta en el catálogo público; `icon` es un token, no un glifo. */
+export type TagMeta = {
+  label: string;
+  icon: string | null;
+  color: TagColor;
+};
+
 export type PublicProduct = {
   product_id: string;
   name: string;
   description: string | null;
   price: string;
   image_url: string | null;
-  gluten_free: boolean;
+  /** Códigos de etiqueta ordenados por sort_order. */
+  tags: string[];
 };
 
 export type CatalogCategory = {
@@ -23,6 +34,8 @@ export type PublicCatalog = {
   tenant: { name: string; slug: string };
   store: { store_id: string; name: string; slug: string };
   categories: CatalogCategory[];
+  /** Solo las etiquetas usadas por el catálogo, indexadas por código. */
+  tags: Record<string, TagMeta>;
   /** Tema publicado; null si el comercio nunca publicó uno. */
   theme: ThemeSpec | null;
 };
@@ -195,6 +208,31 @@ function resolveThemeImages(images: ThemeImages): ThemeImages {
   };
 }
 
+const TAG_COLOR_TOKENS: readonly TagColor[] = ['accent', 'success', 'danger'];
+
+/**
+ * Normaliza el mapa de etiquetas del catálogo: una entrada sin `label` se
+ * descarta y un color desconocido cae a `accent`. Los tokens válidos viajan igual.
+ */
+function resolveTagMetaMap(raw: unknown): Record<string, TagMeta> {
+  const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const tags: Record<string, TagMeta> = {};
+  for (const [code, value] of Object.entries(obj)) {
+    const meta = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+    if (typeof meta.label !== 'string' || meta.label.length === 0) continue;
+    tags[code] = {
+      label: meta.label,
+      icon: typeof meta.icon === 'string' ? meta.icon : null,
+      color: TAG_COLOR_TOKENS.includes(meta.color as TagColor) ? (meta.color as TagColor) : 'accent',
+    };
+  }
+  return tags;
+}
+
+/** Un catálogo viejo sin `tags` no rompe el render: el producto queda sin etiquetas. */
+const productTagCodes = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((code): code is string => typeof code === 'string') : [];
+
 /**
  * `tenantSlug` lo pasa la vista previa del backoffice: ahí la URL es `/admin/...`
  * y el comercio sale de la sesión, no de la ruta.
@@ -210,10 +248,11 @@ export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | 
   const theme = catalog.theme ? resolveTheme(catalog.theme) : null;
   return {
     ...catalog,
+    tags: resolveTagMetaMap(catalog.tags),
     theme: theme ? { ...theme, images: resolveThemeImages(theme.images) } : null,
     categories: catalog.categories.map((c) => ({
       ...c,
-      products: c.products.map((p) => ({ ...p, image_url: resolveImageUrl(p.image_url) })),
+      products: c.products.map((p) => ({ ...p, tags: productTagCodes(p.tags), image_url: resolveImageUrl(p.image_url) })),
     })),
   };
 }

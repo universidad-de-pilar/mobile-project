@@ -49,6 +49,15 @@ const TOO_LARGE = 'La imagen supera el límite de 5 MB.';
 const BAD_TYPE = 'Elegí una imagen JPG o PNG.';
 const OFFLINE = 'No se pudo conectar con el servidor.';
 
+/** Tope de etiquetas por producto; el servidor lo valida igual (TOO_MANY_TAGS). */
+export const MAX_TAGS = 5;
+const TOO_MANY_TAGS = `Podés asignar hasta ${MAX_TAGS} etiquetas.`;
+
+/** El cliente solo valida el tope; la validez de cada código la decide el servidor. */
+export function validateTags(tags: readonly string[]): string | null {
+  return tags.length > MAX_TAGS ? TOO_MANY_TAGS : null;
+}
+
 export function checkImage(asset: { mimeType?: string | null; fileSize?: number }): string | null {
   if (asset.mimeType !== 'image/jpeg' && asset.mimeType !== 'image/png') return BAD_TYPE;
   if (asset.fileSize !== undefined && asset.fileSize > MAX_IMAGE_BYTES) return TOO_LARGE;
@@ -71,6 +80,10 @@ export function productErrorMessage(error: unknown): string {
     if (error.code === 'SKU_ALREADY_EXISTS') return 'Ya existe un producto con ese SKU.';
     if (error.code === 'SKU_REQUIRED') return 'Ingresá el SKU para guardar este producto.';
     if (error.code === 'PRODUCT_NOT_FOUND') return 'El producto ya no existe.';
+    if (error.code === 'TAG_NOT_FOUND') return 'Una de las etiquetas ya no está disponible.';
+    if (error.code === 'TAG_INACTIVE') return 'Una de las etiquetas ya no se puede asignar.';
+    if (error.code === 'TAG_DUPLICATED') return 'Hay una etiqueta repetida.';
+    if (error.code === 'TOO_MANY_TAGS') return TOO_MANY_TAGS;
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return OFFLINE;
   }

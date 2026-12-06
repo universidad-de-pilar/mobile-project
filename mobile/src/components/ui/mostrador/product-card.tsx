@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
+import { SIN_TACC_TAG, cardAccessibilityLabel, type ResolvedTag } from '@/lib/product-tags';
 
 import { useFocusRing } from './focus-ring';
 import { Spacing, Typography } from './tokens';
@@ -12,7 +13,13 @@ type ProductCardProps = {
   description?: string;
   price: string;
   imageUrl?: string | null;
-  glutenFree?: boolean;
+  /** Etiquetas ya resueltas y recortadas a `cardTagLimit`. */
+  tags?: ResolvedTag[];
+  /**
+   * Reserva la fila de chips (fija, de una línea) aunque este producto no tenga
+   * chips, para que todas las tarjetas del catálogo midan lo mismo.
+   */
+  reserveTagRow?: boolean;
   onAdd: () => void;
   onPress?: () => void;
 };
@@ -20,12 +27,46 @@ type ProductCardProps = {
 // Táctil de 44 dp en todas las variantes (requisito de UX).
 const ADD_SIZE = 44;
 
+// Métricas del chip: glifo de 14, texto `Typography.small` (12) con lineHeight
+// explícito y 2 dp de padding vertical. La fila de chips mide una línea con el
+// escalado de fuente máximo permitido; así ninguna tarjeta crece por etiquetas.
+const TAG_ICON_SIZE = 14;
+const TAG_TEXT_LINE_HEIGHT = 16;
+const TAG_CHIP_PADDING_Y = 2;
+const TAG_MAX_FONT_SCALE = 1.2;
+const TAG_ROW_HEIGHT =
+  Math.ceil(Math.max(TAG_ICON_SIZE, TAG_TEXT_LINE_HEIGHT * TAG_MAX_FONT_SCALE)) + TAG_CHIP_PADDING_Y * 2;
+
+/** Chip compacto: glifo + etiqueta. `sin_tacc` no llega acá (se pinta con su PNG). */
+function TagChip({ tag }: { tag: ResolvedTag }) {
+  const { colors, fonts, shapes } = useCatalogTokens();
+  const tint = colors[tag.color.text];
+  return (
+    <View
+      accessible
+      accessibilityLabel={tag.label}
+      style={[styles.tag, { backgroundColor: colors[tag.color.soft], borderRadius: shapes.chip }]}
+    >
+      {tag.icon ? <Ionicons name={tag.icon} size={TAG_ICON_SIZE} color={tint} /> : null}
+      {/* Tope de escalado: la fila tiene alto fijo y recortaría un texto más grande. */}
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={TAG_MAX_FONT_SCALE}
+        style={[styles.tagText, { color: tint, fontFamily: fonts.medium }]}
+      >
+        {tag.label}
+      </Text>
+    </View>
+  );
+}
+
 export function ProductCard({
   name,
   description,
   price,
   imageUrl,
-  glutenFree,
+  tags,
+  reserveTagRow = false,
   onAdd,
   onPress,
 }: ProductCardProps) {
@@ -37,14 +78,24 @@ export function ProductCard({
   const cardFocus = useFocusRing(colors.accent);
   const addFocus = useFocusRing(colors.accent);
 
-  const sinTacc = glutenFree ? (
+  const sinTacc = tags?.find((tag) => tag.code === SIN_TACC_TAG);
+  // La fila de chips no incluye sin_tacc: esa insignia va junto al precio o sobre la imagen.
+  const chips = tags?.filter((tag) => tag.code !== SIN_TACC_TAG) ?? [];
+  const sinTaccBadge = sinTacc ? (
     <Image
       source={require('@/assets/images/frontend/sin-tacc.png')}
       accessible
-      accessibilityLabel="Sin TACC"
-      style={grid ? styles.glutenFreeGrid : styles.glutenFree}
+      accessibilityLabel={sinTacc.label}
+      style={grid ? styles.sinTaccGrid : styles.sinTacc}
       contentFit="contain"
     />
+  ) : null;
+  const chipRow = chips.length > 0 || reserveTagRow ? (
+    <View style={[styles.tags, grid && styles.tagsGrid]}>
+      {chips.map((tag) => (
+        <TagChip key={tag.code} tag={tag} />
+      ))}
+    </View>
   ) : null;
 
   const image = (
@@ -63,27 +114,37 @@ export function ProductCard({
           color={colors.accent}
         />
       )}
-      {grid && sinTacc ? (
+      {grid && sinTaccBadge ? (
         // Insignia con fondo propio en la esquina: nunca texto suelto sobre la foto.
-        <View style={[styles.badge, { backgroundColor: colors.surface, borderColor: colors.border }]}>{sinTacc}</View>
+        <View style={[styles.badge, { backgroundColor: colors.surface, borderColor: colors.border }]}>{sinTaccBadge}</View>
       ) : null}
     </View>
   );
 
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shapes.card }]}>
+    <View
+      style={[
+        styles.card,
+        grid && styles.cardFill,
+        { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shapes.card },
+      ]}
+    >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Ver ${name}`}
+        accessibilityLabel={cardAccessibilityLabel(name, tags ?? [])}
         onPress={onPress}
         disabled={!onPress}
         {...cardFocus.focusProps}
-        style={[large ? styles.contentLarge : grid ? styles.contentGrid : styles.contentRow, cardFocus.ringStyle]}
+        style={[
+          large ? styles.contentLarge : grid ? styles.contentGrid : styles.contentRow,
+          grid && styles.contentFill,
+          cardFocus.ringStyle,
+        ]}
       >
         {large || grid ? image : null}
         <View style={[styles.info, large && styles.infoLarge]}>
           {grid ? (
-            // Grilla: nombre y precio en una línea cada uno, sin descripción.
+            // Grilla: nombre y precio en una línea cada uno, sin descripción; chips debajo del precio.
             <>
               <Text style={[styles.name, { color: colors.ink, fontFamily: fonts.subtitle }]} numberOfLines={1}>
                 {name}
@@ -98,6 +159,7 @@ export function ProductCard({
                   {price}
                 </Text>
               </View>
+              {chipRow}
             </>
           ) : (
             <>
@@ -112,9 +174,10 @@ export function ProductCard({
                   {description}
                 </Text>
               ) : null}
+              {chipRow}
               <View style={styles.row}>
                 <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{price}</Text>
-                {sinTacc}
+                {sinTaccBadge}
               </View>
             </>
           )}
@@ -151,6 +214,12 @@ const styles = StyleSheet.create({
   contentLarge: { gap: Spacing.sm },
   // Imagen cuadrada inscrita en la celda (aspectRatio 1), con aire alrededor.
   contentGrid: { gap: Spacing.sm, padding: Spacing.sm },
+  // La grilla estira la celda al alto de la fila; el card y su contenido llenan
+  // esa celda para que todas las tarjetas de una fila midan lo mismo. El
+  // porcentaje se ignora mientras la celda mide su contenido y se resuelve al
+  // alto definitivo en el layout final (no colapsa como `flex: 1`).
+  cardFill: { height: '100%' },
+  contentFill: { height: '100%' },
   infoLarge: { paddingHorizontal: Spacing.md, paddingTop: Spacing.md, paddingBottom: Spacing.md + ADD_SIZE },
   imageRow: { width: 88, height: 88 },
   imageCompact: { width: 64, height: 64 },
@@ -178,8 +247,39 @@ const styles = StyleSheet.create({
   price: { fontSize: Typography.regular },
   // Un punto menos que el precio normal: los precios largos entran en la celda de 2 columnas.
   priceGrid: { flexShrink: 1, minWidth: 0, fontSize: Typography.bodyLarge },
-  glutenFree: { width: 22, height: 24, marginLeft: Spacing.sm },
-  glutenFreeGrid: { width: 20, height: 22 },
+  // Fila fija de una sola línea: nunca crece por etiquetas. `overflow: hidden`
+  // recorta cualquier excedente; los chips se encogen y el texto corta con elipsis.
+  tags: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    height: TAG_ROW_HEIGHT,
+    overflow: 'hidden',
+  },
+  // En la grilla la fila va debajo del precio y reserva la esquina del botón absoluto.
+  tagsGrid: { paddingRight: ADD_SIZE + Spacing.xs },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: TAG_CHIP_PADDING_Y,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+  },
+  // lineHeight explícito para que el texto entre sin recortarse en la fila fija;
+  // sin el padding de fuente de Android el centrado vertical es exacto.
+  tagText: {
+    fontSize: Typography.small,
+    lineHeight: TAG_TEXT_LINE_HEIGHT,
+    includeFontPadding: false,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  sinTacc: { width: 22, height: 24, marginLeft: Spacing.sm },
+  sinTaccGrid: { width: 20, height: 22 },
   badge: {
     position: 'absolute',
     top: Spacing.sm,

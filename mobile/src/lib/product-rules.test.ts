@@ -9,6 +9,7 @@ import {
   productErrorMessage,
   uploadErrorMessage,
   validateProduct,
+  validateTags,
 } from './product-rules';
 
 describe('parsePrice', () => {
@@ -61,6 +62,17 @@ describe('validateProduct', () => {
   });
 });
 
+describe('validateTags', () => {
+  it('accepts up to five tags', () => {
+    expect(validateTags([])).toBeNull();
+    expect(validateTags(['a', 'b', 'c', 'd', 'e'])).toBeNull();
+  });
+
+  it('rejects more than five with the same message as the server error', () => {
+    expect(validateTags(['a', 'b', 'c', 'd', 'e', 'f'])).toBe('Podés asignar hasta 5 etiquetas.');
+  });
+});
+
 describe('checkImage', () => {
   const MB = 1024 * 1024;
   it('accepts JPG and PNG up to exactly 5 MB', () => {
@@ -94,6 +106,10 @@ describe('server error messages', () => {
     expect(productErrorMessage(new ApiError(0, null, 'x'))).toBe('No se pudo conectar con el servidor.');
     expect(productErrorMessage(new ApiError(409, 'SKU_ALREADY_EXISTS', 'x'))).toBe('Ya existe un producto con ese SKU.');
     expect(productErrorMessage(new ApiError(400, 'SKU_REQUIRED', 'x'))).toBe('Ingresá el SKU para guardar este producto.');
+    expect(productErrorMessage(new ApiError(400, 'TAG_NOT_FOUND', 'x'))).toBe('Una de las etiquetas ya no está disponible.');
+    expect(productErrorMessage(new ApiError(400, 'TAG_INACTIVE', 'x'))).toBe('Una de las etiquetas ya no se puede asignar.');
+    expect(productErrorMessage(new ApiError(400, 'TAG_DUPLICATED', 'x'))).toBe('Hay una etiqueta repetida.');
+    expect(productErrorMessage(new ApiError(400, 'TOO_MANY_TAGS', 'x'))).toBe('Podés asignar hasta 5 etiquetas.');
     expect(productErrorMessage(new Error('x'))).toBe('No se pudo guardar el producto.');
   });
   it('maps category codes', () => {
@@ -105,7 +121,7 @@ describe('server error messages', () => {
 describe('filterAdminProducts', () => {
   const make = (id: string, over: Partial<Product>): Product => ({
     product_id: id, category_id: 'c1', name: id, description: null, price: '1.00',
-    image_url: null, is_available: true, sku: null, gluten_free: false, ...over,
+    image_url: null, is_available: true, sku: null, tags: [], ...over,
   });
   const list = [
     make('Café', { sku: 'CAF-01' }),

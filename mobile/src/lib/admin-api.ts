@@ -1,13 +1,16 @@
 import { Platform } from 'react-native';
 
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
-import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus } from '@/lib/api';
+import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus, type TagMeta } from '@/lib/api';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
 import { resolveTheme, type ThemeDraftValues, type ThemePlace, type ThemeSpec } from '@/lib/theme';
 
 export type Category = { category_id: string; name: string; sort_order: number };
+
+/** Etiqueta de plataforma tal como la devuelve `GET /tags` (incluye inactivas). */
+export type Tag = TagMeta & { code: string; sort_order: number; is_active: boolean };
 
 export type Product = {
   product_id: string;
@@ -18,7 +21,8 @@ export type Product = {
   image_url: string | null;
   is_available: boolean;
   sku: string | null;
-  gluten_free: boolean;
+  /** Códigos de etiqueta ordenados por sort_order. */
+  tags: string[];
 };
 
 export type ProductInput = {
@@ -28,7 +32,7 @@ export type ProductInput = {
   price: string;
   is_available: boolean;
   sku: string;
-  gluten_free: boolean;
+  tags: string[];
 };
 
 export type PickedImage = {
@@ -56,6 +60,9 @@ export const listProducts = async (storeId: string, categoryId?: string) => {
 };
 
 export const getProduct = async (id: string) => withImage(await authRequest<Product>(`/products/${id}`));
+
+/** Lista completa de etiquetas (activas e inactivas), ordenada por sort_order. */
+export const listTags = () => authRequest<Tag[]>('/tags');
 
 export const createProduct = (storeId: string, input: ProductInput) =>
   authRequest<Product>('/products', json('POST', { store_id: storeId, ...input }));
