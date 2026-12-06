@@ -9,7 +9,8 @@ export class Product {
     is_available: boolean;
     sort_order: number;
     sku: string | null;
-    gluten_free: boolean;
+    // Codigos de etiqueta ordenados por tags.sort_order.
+    tags: string[];
     created_at: Date;
     updated_at: Date;
 }

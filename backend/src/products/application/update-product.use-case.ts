@@ -2,6 +2,9 @@ import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { PRODUCT_REPOSITORY, type IProductRepository, type UpdateProductData } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
 import { assertPositivePrice, categoryNotFound, productNotFound, skuAlreadyExists, skuRequired } from "../domain/product.errors";
+import { validateTagCodes } from "../domain/product-tag";
+
+export type UpdateProductInput = Omit<UpdateProductData, 'tag_codes'> & { tags?: string[] };
 
 @Injectable()
 export class UpdateProductUseCase {
@@ -11,14 +14,16 @@ export class UpdateProductUseCase {
         private readonly productRepository: IProductRepository,
     ){}
 
-    async execute(tenantId: string, productId: string, data: UpdateProductData){
+    async execute(tenantId: string, productId: string, data: UpdateProductInput){
+
+        const { tags, ...fields } = data;
 
         // Undefined keys must not reach the repository: TypeORM would bind them as NULL.
         const changes = Object.fromEntries(
-            Object.entries({ ...data, name: data.name?.trim(), sku: data.sku?.trim() }).filter(([, value]) => value !== undefined),
+            Object.entries({ ...fields, name: fields.name?.trim(), sku: fields.sku?.trim() }).filter(([, value]) => value !== undefined),
         ) as UpdateProductData;
 
-        if (Object.keys(changes).length === 0){
+        if (Object.keys(changes).length === 0 && tags === undefined){
             throw new BadRequestException({ statusCode: 400, message: 'At least one field is required', error: 'Bad Request' });
         }
 
@@ -44,6 +49,11 @@ export class UpdateProductUseCase {
             if (!(await this.productRepository.isCategoryOfStore(tenantId, changes.category_id, current.store_id))){
                 throw categoryNotFound();
             }
+        }
+
+        // Cuando viaja, reemplaza todo el conjunto; una etiqueta inactiva ya asignada se conserva.
+        if (tags !== undefined){
+            changes.tag_codes = validateTagCodes(tags, await this.productRepository.listTags(), current.tags);
         }
 
         const product = await this.productRepository.update(tenantId, productId, changes);

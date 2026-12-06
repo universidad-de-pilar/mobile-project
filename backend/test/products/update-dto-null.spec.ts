@@ -22,14 +22,33 @@ describe('DTOs de PATCH con null explícito', () => {
   });
 
   it('rechaza null y SKU vacio o largo en el PATCH de producto', () => {
-    expect(errorsOf(UpdateProductDto, { sku: null, gluten_free: null })).toEqual(expect.arrayContaining(['sku', 'gluten_free']));
+    expect(errorsOf(UpdateProductDto, { sku: null })).toEqual(['sku']);
     expect(errorsOf(UpdateProductDto, { sku: '   ' })).toEqual(['sku']);
     expect(errorsOf(UpdateProductDto, { sku: 'x'.repeat(65) })).toEqual(['sku']);
   });
 
-  it('exige sku al crear un producto y acepta gluten_free opcional', () => {
+  it('rechaza null y valores que no son arreglos de strings en tags', () => {
+    expect(errorsOf(UpdateProductDto, { tags: null })).toEqual(['tags']);
+    expect(errorsOf(UpdateProductDto, { tags: 'sin_tacc' })).toEqual(['tags']);
+    expect(errorsOf(UpdateProductDto, { tags: [1] })).toEqual(['tags']);
+  });
+
+  it('acepta tags opcional y un arreglo de strings (incluso vacío) en el PATCH', () => {
+    expect(errorsOf(UpdateProductDto, { tags: ['sin_tacc', 'vegano'] })).toEqual([]);
+    expect(errorsOf(UpdateProductDto, { tags: [] })).toEqual([]);
+    expect(errorsOf(UpdateProductDto, {})).toEqual([]);
+  });
+
+  it('exige sku al crear un producto y acepta tags opcional', () => {
     const base = { store_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10' };
     expect(errorsOf(CreateProductDto, base)).toEqual(['sku']);
-    expect(errorsOf(CreateProductDto, { ...base, sku: ' A1 ', gluten_free: true })).toEqual([]);
+    expect(errorsOf(CreateProductDto, { ...base, sku: ' A1 ', tags: ['vegano'] })).toEqual([]);
+    // En el alta null equivale a ausente (el caso de uso aplica []); solo el PATCH lo rechaza.
+    expect(errorsOf(CreateProductDto, { ...base, sku: 'A1', tags: null })).toEqual([]);
+  });
+
+  it('ya no expone gluten_free en los DTO de producto', () => {
+    expect(Object.keys(new CreateProductDto())).not.toContain('gluten_free');
+    expect(Object.keys(new UpdateProductDto())).not.toContain('gluten_free');
   });
 });

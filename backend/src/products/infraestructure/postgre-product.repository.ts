@@ -1,15 +1,16 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
-import { CatalogLine, CreateProductData, IProductRepository, ProductFilters, UpdateProductData } from "../domain/product.repository";
+import { EntityManager, Repository } from "typeorm";
+import { CatalogLine, CreateProductData, IProductRepository, ProductFilters, ProductTagLink, UpdateProductData } from "../domain/product.repository";
 import { Product } from "../domain/product.entity";
 import { skuAlreadyExists } from "../domain/product.errors";
+import { Tag } from "../domain/product-tag";
 import { ProductOrmEntity } from "./product.orm-entity";
 
 const UNIQUE_VIOLATION = '23505';
 const pgCode = (error: any): string | undefined => error?.driverError?.code ?? error?.code;
 
-const toProduct = (row: ProductOrmEntity): Product => ({
+const toProduct = (row: ProductOrmEntity, tags: string[]): Product => ({
     product_id: row.product_id,
     store_id: row.store_id,
     category_id: row.category_id,
@@ -20,7 +21,7 @@ const toProduct = (row: ProductOrmEntity): Product => ({
     is_available: row.is_available,
     sort_order: row.sort_order,
     sku: row.sku,
-    gluten_free: row.gluten_free,
+    tags,
     created_at: row.created_at,
     updated_at: row.updated_at,
 });
@@ -43,18 +44,23 @@ export class PostgreProductRepository implements IProductRepository{
             },
             order: { sort_order: 'ASC', name: 'ASC' },
         });
-        return rows.map(toProduct);
+        return this.withTags(tenantId, rows);
     }
 
     async findOne(tenantId: string, productId: string): Promise<Product | null> {
         const row = await this.productDb.findOne({ where: { product_id: productId, tenant_id: tenantId } });
-        return row ? toProduct(row) : null;
+        if (!row) {
+            return null;
+        }
+        const [product] = await this.withTags(tenantId, [row]);
+        return product;
     }
 
     // Inner join: categories without available products do not appear.
+    // Las etiquetas se cargan aparte (withTags) para no tocar la consulta caliente ni su indice.
     findCatalog(tenantId: string, storeId: string): Promise<CatalogLine[]> {
         return this.productDb.manager.query(
-            `SELECT c.category_id, c.name AS category_name, p.product_id, p.name, p.description, p.price, p.image_path, p.gluten_free
+            `SELECT c.category_id, c.name AS category_name, p.product_id, p.name, p.description, p.price, p.image_path
              FROM products p JOIN categories c ON c.category_id = p.category_id AND c.tenant_id = p.tenant_id
              WHERE p.tenant_id = $1 AND p.store_id = $2 AND p.is_available = true
              ORDER BY c.sort_order, c.name, c.category_id, p.sort_order, p.name, p.product_id`,
@@ -82,17 +88,59 @@ export class PostgreProductRepository implements IProductRepository{
         return rows.length > 0;
     }
 
+    listTags(): Promise<Tag[]> {
+        return this.productDb.manager.query(
+            'SELECT code, label_es, icon, color, sort_order, is_active FROM tags ORDER BY sort_order, code',
+        );
+    }
+
+    // Sin orden: el consumidor lo aplica con tags.sort_order. Una sola consulta por lote (sin N+1).
+    findTagsByProductIds(tenantId: string, productIds: string[]): Promise<ProductTagLink[]> {
+        return this.productDb.manager.query(
+            'SELECT product_id, tag_code FROM product_tags WHERE tenant_id = $1 AND product_id = ANY($2::uuid[])',
+            [tenantId, productIds],
+        );
+    }
+
     async create(tenantId: string, data: CreateProductData): Promise<Product> {
-        const saved = await this.productDb.save(this.productDb.create({ ...data, tenant_id: tenantId })).catch(this.mapSkuConflict);
+        const { tag_codes, ...fields } = data;
+        // El producto y sus etiquetas se persisten o se revierten juntos.
+        const productId = await this.productDb.manager.transaction(async (manager) => {
+            const repo = manager.getRepository(ProductOrmEntity);
+            const saved = await repo.save(repo.create({ ...fields, tenant_id: tenantId })).catch(this.mapSkuConflict);
+            await this.replaceTags(manager, tenantId, saved.product_id, tag_codes ?? []);
+            return saved.product_id;
+        });
         // Reload so price comes back as NUMERIC(12,2) text ("1500" -> "1500.00").
-        return (await this.findOne(tenantId, saved.product_id))!;
+        return (await this.findOne(tenantId, productId))!;
     }
 
     async update(tenantId: string, productId: string, data: UpdateProductData): Promise<Product | null> {
+        const { tag_codes, ...rest } = data;
         // TypeORM binds undefined keys as NULL; drop them. null (e.g. description) is kept.
-        const changes = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
-        const result = await this.productDb.update({ product_id: productId, tenant_id: tenantId }, changes).catch(this.mapSkuConflict);
-        if (result.affected === 0) {
+        const changes = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
+
+        const found = await this.productDb.manager.transaction(async (manager) => {
+            const repo = manager.getRepository(ProductOrmEntity);
+            if (Object.keys(changes).length > 0) {
+                const result = await repo.update({ product_id: productId, tenant_id: tenantId }, changes).catch(this.mapSkuConflict);
+                if (result.affected === 0) {
+                    return false;
+                }
+            } else {
+                // PATCH que solo cambia etiquetas: el UPDATE de updated_at confirma que el producto sigue en el tenant.
+                // Si un borrado concurrente ya lo elimino, affected es 0 y responde 404 antes de tocar product_tags.
+                const result = await repo.update({ product_id: productId, tenant_id: tenantId }, { updated_at: new Date() });
+                if (result.affected === 0) {
+                    return false;
+                }
+            }
+            if (tag_codes !== undefined) {
+                await this.replaceTags(manager, tenantId, productId, tag_codes);
+            }
+            return true;
+        });
+        if (!found) {
             return null;
         }
         return this.findOne(tenantId, productId);
@@ -101,6 +149,39 @@ export class PostgreProductRepository implements IProductRepository{
     // Red de seguridad ante una carrera: el indice unico de sku es la garantia final.
     private mapSkuConflict(error: unknown): never {
         throw pgCode(error) === UNIQUE_VIOLATION ? skuAlreadyExists() : error;
+    }
+
+    // Reemplazo atomico: un unnest vacio no inserta filas, asi que [] deja el producto sin etiquetas.
+    private async replaceTags(manager: EntityManager, tenantId: string, productId: string, tagCodes: string[]): Promise<void> {
+        await manager.query('DELETE FROM product_tags WHERE product_id = $1 AND tenant_id = $2', [productId, tenantId]);
+        await manager.query(
+            'INSERT INTO product_tags (product_id, tenant_id, tag_code) SELECT $1, $2, unnest($3::varchar[]) WHERE $3 IS NOT NULL',
+            [productId, tenantId, tagCodes],
+        );
+    }
+
+    // Una consulta de vinculos por lote y una de la lista de referencia; el orden sale de tags.sort_order.
+    private async withTags(tenantId: string, rows: ProductOrmEntity[]): Promise<Product[]> {
+        if (rows.length === 0) {
+            return [];
+        }
+        const [links, tags] = await Promise.all([
+            this.findTagsByProductIds(tenantId, rows.map((row) => row.product_id)),
+            this.listTags(),
+        ]);
+        const order = new Map(tags.map((tag, index) => [tag.code, index]));
+        const byProduct = new Map<string, string[]>();
+        for (const link of links) {
+            const codes = byProduct.get(link.product_id);
+            if (codes) {
+                codes.push(link.tag_code);
+            } else {
+                byProduct.set(link.product_id, [link.tag_code]);
+            }
+        }
+        return rows.map((row) =>
+            toProduct(row, (byProduct.get(row.product_id) ?? []).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))),
+        );
     }
 
     async delete(tenantId: string, productId: string): Promise<Product | null> {

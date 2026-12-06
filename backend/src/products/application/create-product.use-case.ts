@@ -3,6 +3,7 @@ import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/te
 import { PRODUCT_REPOSITORY, type IProductRepository } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
 import { assertPositivePrice, categoryNotFound, skuAlreadyExists } from "../domain/product.errors";
+import { validateTagCodes } from "../domain/product-tag";
 
 const MAX_PRODUCTS_PER_STORE = 200;
 
@@ -18,7 +19,7 @@ export class CreateProductUseCase {
 
     async execute(tenantId: string, data: {
         store_id: string; category_id: string; name: string; description?: string;
-        price: string; is_available?: boolean; sort_order?: number; sku: string; gluten_free?: boolean;
+        price: string; is_available?: boolean; sort_order?: number; sku: string; tags?: string[];
     }){
 
         if (!(await this.tenantRepository.isStoreOfTenant(tenantId, data.store_id))){
@@ -36,6 +37,9 @@ export class CreateProductUseCase {
             throw skuAlreadyExists();
         }
 
+        // Ausente equivale a producto sin etiquetas.
+        const tag_codes = validateTagCodes(data.tags ?? [], await this.productRepository.listTags());
+
         // ponytail: count-then-insert is not atomic; a concurrent burst could overshoot the limit slightly.
         if ((await this.productRepository.countByStore(tenantId, data.store_id)) >= MAX_PRODUCTS_PER_STORE){
             throw new UnprocessableEntityException({ statusCode: 422, message: 'Store product limit reached', error: 'Unprocessable Entity', code: 'PRODUCT_LIMIT_REACHED' });
@@ -50,7 +54,7 @@ export class CreateProductUseCase {
             is_available: data.is_available ?? true,
             sort_order: data.sort_order ?? 0,
             sku,
-            gluten_free: data.gluten_free ?? false,
+            tag_codes,
         });
 
         return toProductResponse(product);

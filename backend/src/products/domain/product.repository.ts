@@ -1,4 +1,5 @@
 import { Product } from "./product.entity";
+import { Tag } from "./product-tag";
 
 export const PRODUCT_REPOSITORY = Symbol('PRODUCT_REPOSITORY')
 
@@ -17,7 +18,8 @@ export interface CreateProductData {
     is_available: boolean;
     sort_order: number;
     sku: string;
-    gluten_free: boolean;
+    // Codigos ya validados; el repositorio reemplaza el conjunto dentro de la misma transaccion.
+    tag_codes?: string[];
 }
 
 export interface UpdateProductData {
@@ -28,7 +30,8 @@ export interface UpdateProductData {
     is_available?: boolean;
     sort_order?: number;
     sku?: string;
-    gluten_free?: boolean;
+    // undefined = sin cambios; [] = dejar el producto sin etiquetas.
+    tag_codes?: string[];
     // Set only by the image use cases, never by the PATCH DTO.
     image_path?: string | null;
 }
@@ -41,7 +44,11 @@ export interface CatalogLine {
     description: string | null;
     price: string;
     image_path: string | null;
-    gluten_free: boolean;
+}
+
+export interface ProductTagLink {
+    product_id: string;
+    tag_code: string;
 }
 
 export interface IProductRepository{
@@ -54,4 +61,6 @@ export interface IProductRepository{
     create(tenantId:string, data:CreateProductData):Promise<Product>;
     update(tenantId:string, productId:string, data:UpdateProductData):Promise<Product | null>;
     delete(tenantId:string, productId:string):Promise<Product | null>;
+    listTags():Promise<Tag[]>;
+    findTagsByProductIds(tenantId:string, productIds:string[]):Promise<ProductTagLink[]>;
 }

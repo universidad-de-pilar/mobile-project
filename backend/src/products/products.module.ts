@@ -5,11 +5,13 @@ import { cloudinaryEnabled } from 'src/media/cloudinary-media';
 import { TenantsModule } from 'src/tenants/tenants.module';
 import { ProductsController } from './api/products.controller';
 import { PublicCatalogController } from './api/public-catalog.controller';
+import { TagsController } from './api/tags.controller';
 import { CreateProductUseCase } from './application/create-product.use-case';
 import { DeleteProductUseCase } from './application/delete-product.use-case';
 import { GetPublicCatalogUseCase } from './application/get-public-catalog.use-case';
 import { GetProductUseCase } from './application/get-product.use-case';
 import { ListProductsUseCase } from './application/list-products.use-case';
+import { ListTagsUseCase } from './application/list-tags.use-case';
 import { UpdateProductUseCase } from './application/update-product.use-case';
 import { IMAGE_STORAGE } from './application/ports/image-storage';
 import { RemoveProductImageUseCase } from './application/remove-product-image.use-case';
@@ -26,7 +28,7 @@ import { ProductOrmEntity } from './infraestructure/product.orm-entity';
     TenantsModule,
     CatalogThemeModule,
   ],
-  controllers: [ProductsController, PublicCatalogController],
+  controllers: [ProductsController, PublicCatalogController, TagsController],
   providers: [
     { provide: PRODUCT_REPOSITORY, useClass: PostgreProductRepository },
     {
@@ -36,6 +38,7 @@ import { ProductOrmEntity } from './infraestructure/product.orm-entity';
     ListProductsUseCase,
     GetProductUseCase,
     GetPublicCatalogUseCase,
+    ListTagsUseCase,
     CreateProductUseCase,
     UpdateProductUseCase,
     DeleteProductUseCase,

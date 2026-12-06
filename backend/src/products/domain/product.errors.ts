@@ -27,3 +27,40 @@ export const skuAlreadyExists = () =>
 
 export const skuRequired = () =>
     new BadRequestException({ statusCode: 400, message: 'sku is required', error: 'Bad Request', code: 'SKU_REQUIRED' });
+
+export const tagNotFound = (code: string) =>
+    new BadRequestException({
+        statusCode: 400,
+        message: `Unknown tag: ${code}`,
+        error: 'Bad Request',
+        code: 'TAG_NOT_FOUND',
+        details: { code },
+    });
+
+// La etiqueta inactiva deja de ofrecerse; solo se conserva si el producto ya la tenia.
+export const tagInactive = (code: string) =>
+    new BadRequestException({
+        statusCode: 400,
+        message: `Tag is inactive and cannot be assigned: ${code}`,
+        error: 'Bad Request',
+        code: 'TAG_INACTIVE',
+        details: { code },
+    });
+
+export const tagDuplicated = (code: string) =>
+    new BadRequestException({
+        statusCode: 400,
+        message: `Tag is duplicated: ${code}`,
+        error: 'Bad Request',
+        code: 'TAG_DUPLICATED',
+        details: { code },
+    });
+
+export const tooManyTags = (count: number, limit: number) =>
+    new BadRequestException({
+        statusCode: 400,
+        message: `At most ${limit} tags per product`,
+        error: 'Bad Request',
+        code: 'TOO_MANY_TAGS',
+        details: { limit, count },
+    });

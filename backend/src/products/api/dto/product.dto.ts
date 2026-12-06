@@ -1,5 +1,5 @@
 import { Transform } from "class-transformer";
-import { IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf, Matches, MaxLength } from "class-validator";
+import { IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, ValidateIf, Matches, MaxLength } from "class-validator";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -59,8 +59,9 @@ export class CreateProductDto {
     sku: string;
 
     @IsOptional()
-    @IsBoolean()
-    gluten_free?: boolean;
+    @IsArray()
+    @IsString({ each: true })
+    tags?: string[];
 }
 
 export class UpdateProductDto {
@@ -98,6 +99,7 @@ export class UpdateProductDto {
     sku?: string;
 
     @IsDefinedIfSent()
-    @IsBoolean()
-    gluten_free?: boolean;
+    @IsArray()
+    @IsString({ each: true })
+    tags?: string[];
 }

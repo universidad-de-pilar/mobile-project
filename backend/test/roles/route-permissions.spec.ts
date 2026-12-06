@@ -1,5 +1,6 @@
 import { PERMISSIONS_KEY } from 'src/roles/api/require-permissions.decorator';
 import { ProductsController } from 'src/products/api/products.controller';
+import { TagsController } from 'src/products/api/tags.controller';
 import { CategoriesController } from 'src/categories/api/categories.controller';
 import { ContentController } from 'src/content/api/content.controller';
 import { PlaylistsController } from 'src/content/api/playlists.controller';
@@ -35,7 +36,7 @@ const requiredBy = (controller: any) =>
 describe('Permisos requeridos por ruta', () => {
   it.each([
     ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
-    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController, PaymentMethodsController,
+    TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController, PaymentMethodsController, TagsController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
       expect({ name, codes: codes?.length }).toEqual({ name, codes: expect.any(Number) });
@@ -135,6 +136,11 @@ describe('Permisos requeridos por ruta', () => {
   it('el estado público de pago no exige sesión ni permisos', () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, PublicOrderPaymentController.prototype.get)).toBe(true);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, PublicOrderPaymentController.prototype.get)).toBeUndefined();
+  });
+
+  it('GET /tags exige products:read (el empleado lo tiene; no crea permiso nuevo)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, TagsController.prototype.list)).toEqual(['products:read']);
+    expect(EMPLOYEE).toContain('products:read');
   });
 
   it('MetricsController exige metrics:read en todas sus rutas', () => {

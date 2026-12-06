@@ -3,10 +3,15 @@ import { CATALOG_THEME_REPOSITORY, type ICatalogThemeRepository } from "src/cata
 import { toPublicTheme } from "src/catalog-theme/domain/theme";
 import type { Tenant } from "src/tenants/domain/tenant.entity";
 import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
-import { PRODUCT_REPOSITORY, type IProductRepository } from "../domain/product.repository";
+import { PRODUCT_REPOSITORY, type CatalogLine, type IProductRepository } from "../domain/product.repository";
+import type { Tag, TagColor } from "../domain/product-tag";
 
 export interface PublicProduct {
-    product_id: string; name: string; description: string | null; price: string; image_url: string | null; gluten_free: boolean;
+    product_id: string; name: string; description: string | null; price: string; image_url: string | null; tags: string[];
+}
+
+export interface PublicTagMeta {
+    label: string; icon: string | null; color: TagColor;
 }
 
 @Injectable()
@@ -29,18 +34,27 @@ export class GetPublicCatalogUseCase {
             throw new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });
         }
 
-        const [lines, theme] = await Promise.all([
+        // Las etiquetas se piden aparte para no tocar la consulta caliente del catalogo ni su indice.
+        const [lines, theme, tags] = await Promise.all([
             this.productRepository.findCatalog(tenantId, store.store_id),
             this.themeRepository.find(tenantId),
+            this.productRepository.listTags(),
         ]);
+
+        const tagsByProduct = await this.tagsByProduct(tenantId, lines, tags);
 
         // Lines arrive ordered by category then product, so a Map keeps both orders.
         const categories = new Map<string, { category_id: string; name: string; products: PublicProduct[] }>();
+        const usedCodes = new Set<string>();
         for (const line of lines){
             let category = categories.get(line.category_id);
             if (!category){
                 category = { category_id: line.category_id, name: line.category_name, products: [] };
                 categories.set(line.category_id, category);
+            }
+            const productTags = tagsByProduct.get(line.product_id) ?? [];
+            for (const code of productTags){
+                usedCodes.add(code);
             }
             category.products.push({
                 product_id: line.product_id,
@@ -48,7 +62,7 @@ export class GetPublicCatalogUseCase {
                 description: line.description,
                 price: line.price,
                 image_url: line.image_path ? `/media/${line.image_path}` : null,
-                gluten_free: line.gluten_free,
+                tags: productTags,
             });
         }
 
@@ -56,8 +70,46 @@ export class GetPublicCatalogUseCase {
             tenant: { name: tenant.name, slug: tenant.slug },
             store,
             categories: [...categories.values()],
+            // Solo los codigos usados, ordenados por sort_order: es el contrato publico de las etiquetas.
+            tags: this.toTagMeta(tags, usedCodes),
             // Sin tema publicado el cliente usa el tema actual; las imágenes viajan como URL igual que image_url.
             theme: toPublicTheme(theme?.published ?? null),
         };
+    }
+
+    // Una sola consulta por lote de vinculos; sin N+1 aunque el catalogo tenga 200 productos.
+    private async tagsByProduct(tenantId: string, lines: CatalogLine[], tags: Tag[]): Promise<Map<string, string[]>> {
+        const byProduct = new Map<string, string[]>();
+        const productIds = [...new Set(lines.map((line) => line.product_id))];
+        if (productIds.length === 0){
+            return byProduct;
+        }
+
+        const links = await this.productRepository.findTagsByProductIds(tenantId, productIds);
+        for (const link of links){
+            const codes = byProduct.get(link.product_id);
+            if (codes){
+                codes.push(link.tag_code);
+            } else {
+                byProduct.set(link.product_id, [link.tag_code]);
+            }
+        }
+
+        // El orden de presentacion (y del mapa) es tags.sort_order.
+        const order = new Map(tags.map((tag, index) => [tag.code, index]));
+        for (const codes of byProduct.values()){
+            codes.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+        }
+        return byProduct;
+    }
+
+    private toTagMeta(tags: Tag[], usedCodes: Set<string>): Record<string, PublicTagMeta> {
+        const meta: Record<string, PublicTagMeta> = {};
+        for (const tag of tags){
+            if (usedCodes.has(tag.code)){
+                meta[tag.code] = { label: tag.label_es, icon: tag.icon, color: tag.color };
+            }
+        }
+        return meta;
     }
 }

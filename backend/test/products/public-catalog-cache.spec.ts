@@ -9,7 +9,7 @@ const theme = {
   buttonShape: 'rounded', cornerStyle: 'soft', headerAlign: 'left', logoSize: 'small', title: '¿Qué vas a pedir?',
   images: { logo: null, banner: null, background: null },
 };
-const catalog = { categories: [{ category_id: 'c1', name: 'Pizzas', products: [] }], theme };
+const catalog = { categories: [{ category_id: 'c1', name: 'Pizzas', products: [] }], tags: {}, theme };
 
 describe('public catalog caching', () => {
   let app: INestApplication;
@@ -73,8 +73,18 @@ describe('public catalog caching', () => {
     expect(res.headers['cache-control']).toBe('public, max-age=5');
   });
 
+  it('changes the ETag when the tag metadata of the catalog changes', async () => {
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    const tags = { sin_tacc: { label: 'Sin TACC', icon: null, color: 'accent' } };
+    execute.mockResolvedValue({ ...catalog, tags });
+    const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
+    expect(res.headers.etag).not.toBe(first.headers.etag);
+    expect(res.body.tags).toEqual(tags);
+    expect(res.headers['cache-control']).toBe('public, max-age=5');
+  });
+
   it('keeps theme null without a published theme and caches the body as usual', async () => {
-    execute.mockResolvedValue({ categories: [], theme: null });
+    execute.mockResolvedValue({ categories: [], tags: {}, theme: null });
 
     const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').expect(200);
 

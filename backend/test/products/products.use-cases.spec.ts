@@ -16,14 +16,24 @@ const expectCode = async (promise: Promise<unknown>, type: any, code?: string) =
 
 const row = (extra: object = {}) => ({
   product_id: 'p1', store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-  price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'AG-1', gluten_free: false,
+  price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'AG-1', tags: [],
   created_at: new Date(), updated_at: new Date(), ...extra,
 });
+
+const tag = (code: string, extra: object = {}) => ({
+  code, label_es: code, icon: null, color: 'accent', sort_order: 1, is_active: true, ...extra,
+});
+
+const TAGS = [
+  tag('sin_tacc', { sort_order: 1 }), tag('vegano', { sort_order: 2 }), tag('vegetariano', { sort_order: 3 }),
+  tag('picante', { sort_order: 4 }), tag('nuevo', { sort_order: 5 }), tag('mas_vendido', { sort_order: 6 }),
+  tag('retirada', { sort_order: 7, is_active: false }),
+];
 
 describe('Products use cases', () => {
   const productRepository = {
     findAll: jest.fn(), findOne: jest.fn(), countByStore: jest.fn(), isCategoryOfStore: jest.fn(), skuTaken: jest.fn(),
-    create: jest.fn(), update: jest.fn(), delete: jest.fn(),
+    create: jest.fn(), update: jest.fn(), delete: jest.fn(), listTags: jest.fn(),
   };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
   const input = { store_id: 's1', category_id: 'c1', name: 'Agua', price: '1500.00', sku: 'AG-1' };
@@ -36,6 +46,7 @@ describe('Products use cases', () => {
     productRepository.countByStore.mockResolvedValue(0);
     productRepository.create.mockResolvedValue(row());
     productRepository.skuTaken.mockResolvedValue(false);
+    productRepository.listTags.mockResolvedValue(TAGS);
     productRepository.findOne.mockResolvedValue(row());
   });
 
@@ -146,14 +157,43 @@ describe('Products use cases', () => {
       expect(productRepository.create).toHaveBeenCalled();
     });
 
-    it('debe aplicar defaults: disponible, sort_order 0, descripcion null y nombre recortado', async () => {
+    it('debe aplicar defaults: disponible, sort_order 0, descripcion null, nombre recortado y sin etiquetas', async () => {
       await useCase().execute('t1', { ...input, name: '  Agua  ', sku: ' AG-1 ' });
 
       expect(productRepository.create).toHaveBeenCalledWith('t1', {
         store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', gluten_free: false,
+        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', tag_codes: [],
       });
       expect(productRepository.skuTaken).toHaveBeenCalledWith('t1', 'AG-1');
+    });
+
+    it('debe validar y guardar las etiquetas enviadas', async () => {
+      await useCase().execute('t1', { ...input, tags: [' sin_tacc ', 'vegano'] });
+
+      expect(productRepository.listTags).toHaveBeenCalled();
+      expect(productRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({ tag_codes: ['sin_tacc', 'vegano'] }));
+    });
+
+    it('debe fallar con TAG_NOT_FOUND si una etiqueta no existe', async () => {
+      await expectCode(useCase().execute('t1', { ...input, tags: ['caro'] }), BadRequestException, 'TAG_NOT_FOUND');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con TAG_INACTIVE si se asigna una etiqueta inactiva en el alta', async () => {
+      await expectCode(useCase().execute('t1', { ...input, tags: ['retirada'] }), BadRequestException, 'TAG_INACTIVE');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con TAG_DUPLICATED si una etiqueta se repite', async () => {
+      await expectCode(useCase().execute('t1', { ...input, tags: ['vegano', 'vegano'] }), BadRequestException, 'TAG_DUPLICATED');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con TOO_MANY_TAGS con mas de 5 etiquetas', async () => {
+      const six = TAGS.slice(0, 6).map((t) => t.code);
+
+      await expectCode(useCase().execute('t1', { ...input, tags: six }), BadRequestException, 'TOO_MANY_TAGS');
+      expect(productRepository.create).not.toHaveBeenCalled();
     });
 
     it('debe fallar con SKU_ALREADY_EXISTS (409) si el SKU ya existe en el tenant', async () => {
@@ -161,12 +201,6 @@ describe('Products use cases', () => {
 
       await expectCode(useCase().execute('t1', input), ConflictException, 'SKU_ALREADY_EXISTS');
       expect(productRepository.create).not.toHaveBeenCalled();
-    });
-
-    it('debe guardar gluten_free cuando se envia', async () => {
-      await useCase().execute('t1', { ...input, gluten_free: true });
-
-      expect(productRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({ gluten_free: true }));
     });
 
     it('debe fallar con PRODUCT_LIMIT_REACHED al llegar a 200 productos', async () => {
@@ -236,6 +270,53 @@ describe('Products use cases', () => {
       await useCase().execute('t1', 'p1', { description: null });
 
       expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { description: null });
+    });
+
+    it('debe reemplazar el conjunto de etiquetas cuando se envian', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { tags: [' sin_tacc ', 'vegano'] });
+
+      expect(productRepository.listTags).toHaveBeenCalled();
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { tag_codes: ['sin_tacc', 'vegano'] });
+    });
+
+    it('debe permitir un PATCH que solo envia etiquetas y vaciarlas con []', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { tags: [] });
+
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { tag_codes: [] });
+    });
+
+    it('no debe tocar las etiquetas si no se envian', async () => {
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { name: 'Soda' });
+
+      expect(productRepository.listTags).not.toHaveBeenCalled();
+      expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name']);
+    });
+
+    it('debe conservar una etiqueta inactiva ya asignada al producto', async () => {
+      productRepository.findOne.mockResolvedValue(row({ tags: ['retirada'] }));
+      productRepository.update.mockResolvedValue(row());
+
+      await useCase().execute('t1', 'p1', { tags: ['retirada', 'vegano'] });
+
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { tag_codes: ['retirada', 'vegano'] });
+    });
+
+    it('debe rechazar una etiqueta inactiva que el producto no tenia', async () => {
+      await expectCode(useCase().execute('t1', 'p1', { tags: ['retirada'] }), BadRequestException, 'TAG_INACTIVE');
+      expect(productRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar mas de 5 etiquetas', async () => {
+      const six = TAGS.slice(0, 6).map((t) => t.code);
+
+      await expectCode(useCase().execute('t1', 'p1', { tags: six }), BadRequestException, 'TOO_MANY_TAGS');
+      expect(productRepository.update).not.toHaveBeenCalled();
     });
 
     it('debe fallar con PRODUCT_NOT_FOUND si no existe o es de otro tenant', async () => {
