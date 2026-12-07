@@ -1,4 +1,3 @@
-import type { Product } from '@/lib/admin-api';
 import { ApiError } from '@/lib/api';
 
 const WHOLE = String.raw`(\d{1,3}(?:\.\d{3})+|\d+)`;
@@ -76,10 +75,10 @@ export function uploadErrorMessage(error: unknown): string {
 
 export function productErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === 'PRODUCT_LIMIT_REACHED') return 'El local llegó al límite de 200 productos.';
     if (error.code === 'SKU_ALREADY_EXISTS') return 'Ya existe un producto con ese SKU.';
     if (error.code === 'SKU_REQUIRED') return 'Ingresá el SKU para guardar este producto.';
     if (error.code === 'PRODUCT_NOT_FOUND') return 'El producto ya no existe.';
+    if (error.code === 'STORE_NOT_FOUND') return 'No encontramos el local. Volvé a elegir el local.';
     if (error.code === 'TAG_NOT_FOUND') return 'Una de las etiquetas ya no está disponible.';
     if (error.code === 'TAG_INACTIVE') return 'Una de las etiquetas ya no se puede asignar.';
     if (error.code === 'TAG_DUPLICATED') return 'Hay una etiqueta repetida.';
@@ -107,15 +106,16 @@ export function categoryErrorMessage(error: unknown): string {
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
-export function filterAdminProducts(
-  products: Product[],
+export function filterAdminProducts<T extends { category_id: string; name: string; sku: string | null; sold_out?: boolean; in_menu?: boolean }>(
+  products: T[],
   { categoryId, query, onlyAvailable }: { categoryId: string | null; query: string; onlyAvailable: boolean },
-): Product[] {
+): T[] {
   const q = fold(query.trim());
   return products.filter(
     (p) =>
       (!categoryId || p.category_id === categoryId) &&
-      (!onlyAvailable || p.is_available) &&
+      // "Solo disponibles": en el menú del local y no agotado (F4-N5).
+      (!onlyAvailable || (p.in_menu !== false && !p.sold_out)) &&
       (!q || fold(p.name).includes(q) || fold(p.sku ?? '').includes(q)),
   );
 }

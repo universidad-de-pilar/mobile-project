@@ -23,7 +23,6 @@ export type Product = {
   description: string | null;
   price: string;
   image_url: string | null;
-  is_available: boolean;
   sku: string | null;
   /** Códigos de etiqueta ordenados por sort_order. */
   tags: string[];
@@ -31,6 +30,8 @@ export type Product = {
   slots: AvailabilitySlot[];
   /** Precios condicionados en orden canónico; [] = solo el precio base. */
   prices: ConditionalPrice[];
+  /** Solo en listados por local: agotado en ese local. */
+  sold_out?: boolean;
 };
 
 export type ProductInput = {
@@ -38,7 +39,6 @@ export type ProductInput = {
   name: string;
   description?: string | null;
   price: string;
-  is_available: boolean;
   sku: string;
   tags: string[];
   slots: AvailabilitySlot[];
@@ -69,11 +69,12 @@ const withPrices = <T extends { prices?: ConditionalPrice[] }>(row: T): T & { pr
 const withImage = (p: Product): Product => ({ ...withSlots(withPrices(p)), image_url: resolveImageUrl(p.image_url) });
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 
-export const listCategories = async (storeId: string) =>
-  (await authRequest<Category[]>(`/categories?store_id=${storeId}`)).map(withSlots);
+/** Sin `storeId` lista todas las del tenant (owner/root); con `storeId`, las del menú del local. */
+export const listCategories = async (storeId?: string) =>
+  (await authRequest<Category[]>(`/categories${storeId ? `?store_id=${storeId}` : ''}`)).map(withSlots);
 
-export const createCategory = async (storeId: string, name: string, sortOrder: number) =>
-  withSlots(await authRequest<Category>('/categories', json('POST', { store_id: storeId, name, sort_order: sortOrder })));
+export const createCategory = async (name: string, sortOrder: number) =>
+  withSlots(await authRequest<Category>('/categories', json('POST', { name, sort_order: sortOrder })));
 
 /** `undefined` deja el valor actual; `slots: []` quita todas las franjas. */
 export const updateCategory = async (
@@ -81,9 +82,13 @@ export const updateCategory = async (
   input: { name?: string; sort_order?: number; slots?: AvailabilitySlot[] },
 ) => withSlots(await authRequest<Category>(`/categories/${id}`, json('PATCH', input)));
 
-export const listProducts = async (storeId: string, categoryId?: string) => {
-  const query = `store_id=${storeId}${categoryId ? `&category_id=${categoryId}` : ''}`;
-  return (await authRequest<Product[]>(`/products?${query}`)).map(withImage);
+/** Sin `storeId` lista todos los productos del tenant; con `storeId`, los del menú del local con `sold_out`. */
+export const listProducts = async (storeId?: string, categoryId?: string) => {
+  const params = new URLSearchParams();
+  if (storeId) params.set('store_id', storeId);
+  if (categoryId) params.set('category_id', categoryId);
+  const query = params.toString();
+  return (await authRequest<Product[]>(`/products${query ? `?${query}` : ''}`)).map(withImage);
 };
 
 export const getProduct = async (id: string) => withImage(await authRequest<Product>(`/products/${id}`));
@@ -91,11 +96,77 @@ export const getProduct = async (id: string) => withImage(await authRequest<Prod
 /** Lista completa de etiquetas (activas e inactivas), ordenada por sort_order. */
 export const listTags = () => authRequest<Tag[]>('/tags');
 
-export const createProduct = (storeId: string, input: ProductInput) =>
-  authRequest<Product>('/products', json('POST', { store_id: storeId, ...input }));
+export const createProduct = (input: ProductInput) => authRequest<Product>('/products', json('POST', input));
 
 export const updateProduct = (id: string, input: Partial<ProductInput>) =>
   authRequest<Product>(`/products/${id}`, json('PATCH', input));
+
+/** Marca o desmarca agotado en un local (idempotente; requiere products:availability). */
+export const setProductSoldOut = (storeId: string, productId: string, soldOut: boolean) =>
+  authRequest<{ product_id: string; store_id: string; sold_out: boolean }>(
+    `/products/${productId}/stores/${storeId}/availability`,
+    json('PUT', { sold_out: soldOut }),
+  );
+
+// --- Menús por tenant ---
+
+export type Menu = {
+  menu_id: string;
+  name: string;
+  store_count: number;
+  item_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MenuItem = { product_id: string; name: string; sort_order: number };
+
+export type MenuStore = { store_id: string; name: string; slug: string };
+
+export type MenuDetail = Menu & { items: MenuItem[]; stores: MenuStore[] };
+
+export const listMenus = () => authRequest<Menu[]>('/menus');
+
+export const createMenu = (name: string) => authRequest<Menu>('/menus', json('POST', { name }));
+
+export const getMenu = (id: string) => authRequest<MenuDetail>(`/menus/${id}`);
+
+export const renameMenu = (id: string, name: string) => authRequest<Menu>(`/menus/${id}`, json('PATCH', { name }));
+
+export const deleteMenu = (id: string) => authRequest<unknown>(`/menus/${id}`, { method: 'DELETE' });
+
+/** El orden del arreglo es el sort_order; el backend rechaza más de 200 con 400. */
+export const saveMenuItems = (id: string, productIds: string[]) =>
+  authRequest<MenuDetail>(`/menus/${id}/items`, json('PUT', { product_ids: productIds }));
+
+/** Reemplaza los locales asignados; un local que ya tenía otro menú se reasigna. */
+export const saveMenuStores = (id: string, storeIds: string[]) =>
+  authRequest<MenuDetail>(`/menus/${id}/stores`, json('PUT', { store_ids: storeIds }));
+
+/** Listado + detalles de los menús en paralelo: única forma de resolver local→menú. */
+export type MenuIndex = {
+  menus: Menu[];
+  details: MenuDetail[];
+  /** store_id -> menu_id; un local tiene a lo sumo un menú. */
+  menuByStore: Map<string, string>;
+};
+
+export async function loadMenuIndex(): Promise<MenuIndex> {
+  const menus = await listMenus();
+  const details = (await Promise.all(menus.map((menu) => getMenu(menu.menu_id).catch(() => null)))).filter(
+    (detail): detail is MenuDetail => detail !== null,
+  );
+  const menuByStore = new Map<string, string>();
+  for (const detail of details) {
+    for (const store of detail.stores) menuByStore.set(store.store_id, detail.menu_id);
+  }
+  return { menus, details, menuByStore };
+}
+
+/** No hay ruta directa: el menú de un local se resuelve desde el índice. */
+export async function findStoreMenuId(storeId: string): Promise<string | null> {
+  return (await loadMenuIndex()).menuByStore.get(storeId) ?? null;
+}
 
 /** Web sends the File the picker gives; native sends the `{uri, name, type}` shape React Native understands. */
 export async function buildImageForm(image: PickedImage): Promise<FormData> {

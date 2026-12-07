@@ -55,6 +55,18 @@ describe('catalogAvailability', () => {
     expect(result.products.p1).toEqual({ disabled: false, label: null });
   });
 
+  it('an empty catalog (store without a menu) has no states and no dynamic availability', () => {
+    const empty: PublicCatalog = { ...catalogWith([], []), categories: [] };
+
+    expect(catalogAvailability(empty, AT(MONDAY_NOON))).toEqual({
+      categories: {},
+      products: {},
+      prices: {},
+      hasSlots: false,
+    });
+    expect(catalogHasDynamicAvailability(empty)).toBe(false);
+  });
+
   it('disables a product outside its own window and keeps the short schedule label', () => {
     const slots = [slot(127, '08:00', '12:00')];
     const result = catalogAvailability(catalogWith([], slots), AT(MONDAY_NOON));

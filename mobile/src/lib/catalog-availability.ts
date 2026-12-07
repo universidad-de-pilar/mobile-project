@@ -14,7 +14,7 @@ import { slotLabel } from '@/lib/schedule-rules';
 /**
  * Estado efectivo de un producto/categoría del catálogo público (F2-D-4).
  * Espejo de la regla del backend (`isAvailableNow`): el servidor ya ocultó
- * `is_available = false`, así que acá `is_available` es implícitamente `true`.
+ * los agotados del local, así que acá `is_available` es implícitamente `true`.
  */
 export type AvailabilityState = {
   /** `true` cuando está fuera de las franjas de su producto o de su categoría. */

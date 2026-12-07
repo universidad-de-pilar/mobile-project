@@ -76,16 +76,16 @@ describe('newOrderReducer', () => {
     expect(state.lines[0].quantity).toBe(MAX_QUANTITY);
   });
 
-  it('keepOrderable drops unavailable lines in order and preserves the error', () => {
+  it('keepOrderable drops sold-out lines in order and preserves the error', () => {
     let state: NewOrderState = initialNewOrder;
     for (const id of ['a', 'b', 'c']) state = newOrderReducer(state, { type: 'setQuantity', product: product(id), quantity: 1 });
     state = newOrderReducer(state, { type: 'setError', error: 'Ya no están disponibles' });
     state = newOrderReducer(state, {
       type: 'keepOrderable',
       products: [
-        { product_id: 'a', is_available: true },
-        { product_id: 'b', is_available: false },
-        { product_id: 'c', is_available: true },
+        { product_id: 'a', sold_out: false },
+        { product_id: 'b', sold_out: true },
+        { product_id: 'c', sold_out: false },
       ],
       availability: { categories: [], timeZone: 'UTC', now: new Date(2026, 11, 7, 12) },
     });

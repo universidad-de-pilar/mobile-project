@@ -56,10 +56,16 @@ export function NewOrderForm() {
   const [cashBusy, setCashBusy] = useState(false);
   const [cashError, setCashError] = useState<string | null>(null);
   const lock = useRef(createSubmitLock()).current;
+  const previousStoreId = useRef<string | null>(null);
   const key = `${store?.store_id}:${attempt}`;
 
   useEffect(() => {
     if (!store) return;
+    // Cambiar de local invalida el carrito: el catálogo y los precios son del local.
+    if (previousStoreId.current !== null && previousStoreId.current !== store.store_id) {
+      dispatch({ type: 'reset' });
+    }
+    previousStoreId.current = store.store_id;
     let active = true;
     Promise.all([listCategories(store.store_id), listProducts(store.store_id), getStore(store.store_id).catch(() => null)])
       .then(

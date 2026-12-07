@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, AppState } from 'react-native';
 
 import { HeaderCell, TableFrame, TableHeader } from '@/components/admin/data-table';
@@ -17,14 +17,27 @@ import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
 import { narrowBlock, useWide, wideGrid } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
-import { createCategory, getStore, listCategories, listProducts, updateProduct, type Category, type Product } from '@/lib/admin-api';
+import {
+  createCategory,
+  findStoreMenuId,
+  getStore,
+  listCategories,
+  listProducts,
+  setProductSoldOut,
+  type Category,
+  type Product,
+} from '@/lib/admin-api';
 import { createAvailabilityCheck } from '@/lib/admin-order-rules';
+import { buildAdminCatalog, type CatalogProduct } from '@/lib/menu-rules';
 import { categoryErrorMessage, filterAdminProducts, productErrorMessage } from '@/lib/product-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 
-type Result = { key: string; data?: { categories: Category[]; products: Product[]; timeZone: string } };
+type Result = {
+  key: string;
+  data?: { categories: Category[]; products: CatalogProduct[]; timeZone: string };
+};
 
 // Clave de la pestaña "Todas" (sin filtro de categoría).
 const ALL = 'all';
@@ -57,6 +70,17 @@ export default function CatalogTab() {
   const [savingIds, setSavingIds] = useState<string[]>([]);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  // El menú del local se resuelve recién al tocar la marca de F4-N5, no en cada carga.
+  // La carga y el error se atan a un local concreto para no mostrarlos en otro.
+  const [menuLoadingFor, setMenuLoadingFor] = useState<string | null>(null);
+  const [menuError, setMenuError] = useState<{ storeId: string; message: string } | null>(null);
+  // Local del último render: detecta el cambio de local sin efectos.
+  const [prevStoreId, setPrevStoreId] = useState(store?.store_id);
+  // Último local activo: un await en vuelo no debe navegar ni pintar estado de otro local.
+  const activeStoreIdRef = useRef<string | undefined>(store?.store_id);
+  // Locales con el menú en vuelo: el ref (no el estado) cierra la carrera de dos toques
+  // seguidos sobre el mismo local antes de que React re-renderice.
+  const menuRequestsRef = useRef(new Set<string>());
   const lock = useRef(createSubmitLock()).current;
 
   useEffect(() => {
@@ -72,27 +96,50 @@ export default function CatalogTab() {
     return () => sub.remove();
   }, []);
 
+  // El local activo se refleja antes de pintar (useLayoutEffect): un await en vuelo compara
+  // contra el último local sin esperar a los efectos pasivos.
+  useLayoutEffect(() => {
+    activeStoreIdRef.current = store?.store_id;
+  }, [store?.store_id]);
+
+  // Al cambiar de local se descarta el error del menú anterior (ajuste de estado en el render,
+  // igual que ProductDetailSheet).
+  if (store?.store_id !== prevStoreId) {
+    setPrevStoreId(store?.store_id);
+    if (menuError) setMenuError(null);
+  }
+
   const can = (code: string) => Boolean(me?.permissions.includes(code));
+  // Owner/root: todos los productos del tenant cruzados con el menú del local (F4-N5).
+  const tenantView = can('menus:read');
   // Loading is derived from the key; refocusing (after saving a product) refetches.
   const key = `${store?.store_id}:${attempt}:${focused}`;
 
   useEffect(() => {
     if (!store || !focused) return;
     let active = true;
-    Promise.all([listCategories(store.store_id), listProducts(store.store_id), getStore(store.store_id).catch(() => null)])
-      .then(
-        ([categories, products, row]) =>
-          active &&
-          setResult({
-            key,
-            data: { categories, products, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE },
-          }),
-      )
+    Promise.all([
+      // Para el owner las categorías son del tenant: el filtro abarca productos fuera del menú.
+      listCategories(tenantView ? undefined : store.store_id),
+      tenantView ? listProducts() : listProducts(store.store_id),
+      tenantView ? listProducts(store.store_id) : Promise.resolve<Product[]>([]),
+      getStore(store.store_id).catch(() => null),
+    ])
+      .then(([categories, ownProducts, menuProducts, row]) => {
+        if (!active) return;
+        const products: CatalogProduct[] = tenantView
+          ? buildAdminCatalog(ownProducts, menuProducts)
+          : ownProducts.map((product) => ({ ...product, in_menu: true }));
+        setResult({
+          key,
+          data: { categories, products, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE },
+        });
+      })
       .catch(() => active && setResult({ key }));
     return () => {
       active = false;
     };
-  }, [store, focused, key]);
+  }, [store, focused, key, tenantView]);
 
   async function addCategory() {
     const name = newName.trim();
@@ -101,7 +148,7 @@ export default function CatalogTab() {
     setSending(true);
     setAddError(null);
     try {
-      const created = await createCategory(store.store_id, name, result?.data?.categories.length ?? 0);
+      const created = await createCategory(name, result?.data?.categories.length ?? 0);
       setActiveId(created.category_id);
       setAdding(false);
       setNewName('');
@@ -114,24 +161,26 @@ export default function CatalogTab() {
     }
   }
 
-  function setAvailableLocally(id: string, isAvailable: boolean) {
+  function setSoldOutLocally(id: string, soldOut: boolean) {
     setResult((r) =>
       r?.data
-        ? { ...r, data: { ...r.data, products: r.data.products.map((p) => (p.product_id === id ? { ...p, is_available: isAvailable } : p)) } }
+        ? { ...r, data: { ...r.data, products: r.data.products.map((p) => (p.product_id === id ? { ...p, sold_out: soldOut } : p)) } }
         : r,
     );
   }
 
-  // Cambio optimista: se ve al instante y vuelve atrás si el PATCH falla.
-  async function toggleAvailable(product: Product, isAvailable: boolean) {
+  // Cambio optimista: se ve al instante y vuelve atrás si el PUT falla.
+  async function toggleSoldOut(product: CatalogProduct, available: boolean) {
+    if (!store || product.in_menu === false) return;
     const id = product.product_id;
+    const soldOut = !available;
     setSavingIds((ids) => [...ids, id]);
     setRowError(null);
-    setAvailableLocally(id, isAvailable);
+    setSoldOutLocally(id, soldOut);
     try {
-      await updateProduct(id, { is_available: isAvailable });
+      await setProductSoldOut(store.store_id, id, soldOut);
     } catch (e) {
-      setAvailableLocally(id, !isAvailable);
+      setSoldOutLocally(id, !soldOut);
       setRowError({ id, message: productErrorMessage(e) });
     } finally {
       setSavingIds((ids) => ids.filter((x) => x !== id));
@@ -144,16 +193,46 @@ export default function CatalogTab() {
   const filtering = Boolean(query.trim()) || onlyAvailable;
   const categoryName = new Map(data?.categories.map((c) => [c.category_id, c.name]));
   const activeCategory = activeId ? data?.categories.find((c) => c.category_id === activeId) : undefined;
-  // El toggle y el filtro "Solo disponibles" mantienen el estado manual; el badge solo informa.
+  // El toggle y el filtro "Solo disponibles" leen el agotado del local; el badge solo informa.
   const availability = data ? createAvailabilityCheck({ categories: data.categories, timeZone: data.timeZone, now }) : null;
   const outOfSchedule = new Set(
     data && availability
-      ? data.products.filter((p) => p.is_available && !availability(p)).map((p) => p.product_id)
+      ? data.products
+          .filter((p) => p.in_menu && !p.sold_out && !availability(p))
+          .map((p) => p.product_id)
       : [],
   );
   const total = data?.products.length ?? 0;
+  const outOfMenu = data ? data.products.filter((p) => !p.in_menu).length : 0;
   const noun = (n: number) => (n === 1 ? 'producto' : 'productos');
-  const count = products.length === total ? `${total} ${noun(total)}` : `${products.length} de ${total} ${noun(total)}`;
+  let count = products.length === total ? `${total} ${noun(total)}` : `${products.length} de ${total} ${noun(total)}`;
+  if (outOfMenu > 0) count += ` · ${outOfMenu} fuera del menú de este local`;
+
+  // La marca de F4-N5 resuelve el menú del local al tocarla; sin menú asignado, abre el listado.
+  // El registro en vuelo es por local: un pedido de otro local no bloquea el actual y el mismo
+  // local no se pide dos veces aunque se toque de nuevo al volver.
+  async function openStoreMenu() {
+    const storeId = store?.store_id;
+    if (!storeId || menuRequestsRef.current.has(storeId)) return;
+    menuRequestsRef.current.add(storeId);
+    setMenuLoadingFor(storeId);
+    setMenuError(null);
+    try {
+      const menuId = await findStoreMenuId(storeId);
+      // El local cambió mientras se resolvía: no abrir el menú de otro local.
+      if (activeStoreIdRef.current !== storeId) return;
+      router.push(adminHref(menuId ? `/catalogo/menus/${menuId}` : '/catalogo/menus'));
+    } catch {
+      if (activeStoreIdRef.current !== storeId) return;
+      setMenuError({
+        storeId,
+        message: 'No pudimos abrir el menú del local. Revisá la conexión e intentá nuevamente.',
+      });
+    } finally {
+      menuRequestsRef.current.delete(storeId);
+      setMenuLoadingFor((current) => (current === storeId ? null : current));
+    }
+  }
 
   let body;
   if (!loaded) {
@@ -180,19 +259,21 @@ export default function CatalogTab() {
     );
   } else {
     const canEdit = can('products:update');
+    const canAvailability = can('products:availability');
     const rows = products.map((p) => (
-          <ProductRow
-            key={p.product_id}
-            product={p}
-            category={activeId ? undefined : categoryName.get(p.category_id)}
-            layout={compact ? 'table' : 'card'}
-            showSku={compact && wide}
-            onPress={canEdit ? () => router.push(adminHref(`/catalogo/${p.product_id}`)) : undefined}
-            onToggleAvailable={canEdit ? (value) => toggleAvailable(p, value) : undefined}
-            saving={savingIds.includes(p.product_id)}
-            error={rowError?.id === p.product_id ? rowError.message : null}
-            outOfSchedule={outOfSchedule.has(p.product_id)}
-          />
+      <ProductRow
+        key={p.product_id}
+        product={p}
+        category={activeId ? undefined : categoryName.get(p.category_id)}
+        layout={compact ? 'table' : 'card'}
+        showSku={compact && wide}
+        onPress={canEdit ? () => router.push(adminHref(`/catalogo/${p.product_id}`)) : undefined}
+        onToggleAvailable={canAvailability && p.in_menu !== false ? (value) => toggleSoldOut(p, value) : undefined}
+        onPressNotInMenu={tenantView ? () => void openStoreMenu() : undefined}
+        saving={savingIds.includes(p.product_id)}
+        error={rowError?.id === p.product_id ? rowError.message : null}
+        outOfSchedule={outOfSchedule.has(p.product_id)}
+      />
     ));
     body = compact ? (
       <TableFrame>
@@ -217,6 +298,9 @@ export default function CatalogTab() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {data ? (
           <PageHeader summary={count}>
+            {tenantView ? (
+              <Button title="Menús" variant="secondary" size="compact" onPress={() => router.push(adminHref('/catalogo/menus'))} />
+            ) : null}
             {can('categories:create') ? (
               <Button title="Nueva categoría" variant="secondary" size="compact" onPress={() => setAdding((v) => !v)} />
             ) : null}
@@ -298,6 +382,10 @@ export default function CatalogTab() {
             </View>
           </View>
         ) : null}
+        {menuLoadingFor === store?.store_id ? <Text style={styles.menuStatus}>Buscando el menú del local...</Text> : null}
+        {menuError && menuError.storeId === store?.store_id ? (
+          <Text accessibilityRole="alert" style={styles.menuError}>{menuError.message}</Text>
+        ) : null}
         {body}
       </ScrollView>
       {editingCategory ? (
@@ -318,6 +406,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   content: { padding: Layout.screenPadding, gap: Spacing.lg },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md },
+  menuStatus: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  menuError: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.caption },
   search: { flex: 1, width: 'auto', minWidth: 220 },
   searchWide: { flexGrow: 0, flexBasis: 360 },
   searchInput: { minHeight: 44, paddingVertical: 10, borderRadius: Radius.sm },

@@ -98,10 +98,8 @@ describe('server error messages', () => {
     expect(uploadErrorMessage(new Error('x'))).toBe('No se pudo subir la imagen.');
   });
   it('maps product codes', () => {
-    expect(productErrorMessage(new ApiError(422, 'PRODUCT_LIMIT_REACHED', 'x'))).toBe(
-      'El local llegó al límite de 200 productos.',
-    );
     expect(productErrorMessage(new ApiError(404, 'PRODUCT_NOT_FOUND', 'x'))).toBe('El producto ya no existe.');
+    expect(productErrorMessage(new ApiError(404, 'STORE_NOT_FOUND', 'x'))).toBe('No encontramos el local. Volvé a elegir el local.');
     expect(productErrorMessage(new ApiError(403, null, 'x'))).toBe('No tenés permiso para esta acción.');
     expect(productErrorMessage(new ApiError(0, null, 'x'))).toBe('No se pudo conectar con el servidor.');
     expect(productErrorMessage(new ApiError(409, 'SKU_ALREADY_EXISTS', 'x'))).toBe('Ya existe un producto con ese SKU.');
@@ -127,13 +125,13 @@ describe('server error messages', () => {
 });
 
 describe('filterAdminProducts', () => {
-  const make = (id: string, over: Partial<Product>): Product => ({
+  const make = (id: string, over: Partial<Product & { in_menu?: boolean }> = {}): Product & { in_menu?: boolean } => ({
     product_id: id, category_id: 'c1', name: id, description: null, price: '1.00',
-    image_url: null, is_available: true, sku: null, tags: [], slots: [], prices: [], ...over,
+    image_url: null, sku: null, tags: [], slots: [], prices: [], ...over,
   });
   const list = [
     make('Café', { sku: 'CAF-01' }),
-    make('Medialuna', { category_id: 'c2', sku: 'MED-02', is_available: false }),
+    make('Medialuna', { category_id: 'c2', sku: 'MED-02', sold_out: true }),
     make('Tostado', { category_id: 'c2' }),
   ];
   const all: { categoryId: string | null; query: string; onlyAvailable: boolean } = { categoryId: null, query: '', onlyAvailable: false };
@@ -152,7 +150,12 @@ describe('filterAdminProducts', () => {
     expect(names({ query: 'med-02' })).toEqual(['Medialuna']);
     expect(names({ query: 'zzz' })).toEqual([]);
   });
-  it('filters only available', () => expect(names({ onlyAvailable: true })).toEqual(['Café', 'Tostado']));
+  // "Solo disponibles" en el local: ni agotado ni fuera del menú.
+  it('filters only available in this store', () => {
+    expect(names({ onlyAvailable: true })).toEqual(['Café', 'Tostado']);
+    const outside = [...list, make('Vino', { in_menu: false })];
+    expect(filterAdminProducts(outside, { ...all, onlyAvailable: true }).map((p) => p.name)).toEqual(['Café', 'Tostado']);
+  });
   it('combines filters', () => {
     expect(names({ categoryId: 'c2', onlyAvailable: true, query: 'tost' })).toEqual(['Tostado']);
     expect(names({ categoryId: 'c1', query: 'tost' })).toEqual([]);

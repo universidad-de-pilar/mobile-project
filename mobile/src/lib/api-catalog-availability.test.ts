@@ -175,4 +175,20 @@ describe('ApiError details', () => {
       unavailableReasons: ['out_of_schedule', 'unavailable'],
     });
   });
+
+  it('keeps the not_found reason even when the 409 does not name the removed product', async () => {
+    globalThis.fetch = respond(409, {
+      code: 'PRODUCTS_UNAVAILABLE',
+      message: 'Hay productos que ya no están disponibles',
+      details: [
+        { product_id: 'p1', reason: 'not_found' },
+        { product_id: 'p2', name: 'Agotado', reason: 'unavailable' },
+      ],
+    }) as typeof fetch;
+
+    await expect(getPublicCatalog('palermo', 'unpilar')).rejects.toMatchObject({
+      unavailableNames: ['Agotado'],
+      unavailableReasons: ['not_found', 'unavailable'],
+    });
+  });
 });

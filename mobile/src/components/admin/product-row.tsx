@@ -10,7 +10,7 @@ import type { Product } from '@/lib/admin-api';
 import { formatPrice } from '@/lib/format-price';
 
 type ProductRowProps = {
-  product: Product;
+  product: Product & { in_menu?: boolean };
   category?: string;
   /** `table`: fila de la tabla; `card`: tarjeta suelta. */
   layout: 'table' | 'card';
@@ -19,23 +19,35 @@ type ProductRowProps = {
   onPress?: () => void;
   /** Sin handler (sin permiso) el estado se muestra como etiqueta. */
   onToggleAvailable?: (value: boolean) => void;
+  /** Abre el editor del menú del local; solo para productos fuera del menú (owner/root). */
+  onPressNotInMenu?: () => void;
   /** Disponible manualmente pero fuera de su horario ahora (solo informativo). */
   outOfSchedule?: boolean;
   saving?: boolean;
   error?: string | null;
 };
 
-export function ProductRow({ product, category, layout, showSku, onPress, onToggleAvailable, outOfSchedule = false, saving, error }: ProductRowProps) {
+export function ProductRow({ product, category, layout, showSku, onPress, onToggleAvailable, onPressNotInMenu, outOfSchedule = false, saving, error }: ProductRowProps) {
   const { focusProps, ringStyle } = useFocusRing();
   const table = layout === 'table';
-  const available = product.is_available;
-  const status = available ? 'Disponible' : 'No disponible';
+  // Fuera del menú del local no hay estado de agotado: no se puede pedir (F4-N5).
+  const inMenu = product.in_menu !== false;
+  const soldOut = product.sold_out === true;
+  const available = inMenu && !soldOut;
+  const status = available ? 'Disponible' : 'Agotado';
   const meta = [category, !showSku && product.sku].filter(Boolean).join(' · ');
+  const label = [
+    `Editar ${product.name}`,
+    !inMenu ? 'no está en el menú de este local' : soldOut ? 'agotado en este local' : '',
+    outOfSchedule ? 'fuera de horario' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={onPress ? `Editar ${product.name}${outOfSchedule ? ', fuera de horario' : ''}` : undefined}
+      accessibilityLabel={onPress ? label : undefined}
       disabled={!onPress}
       onPress={onPress}
       {...focusProps}
@@ -57,7 +69,27 @@ export function ProductRow({ product, category, layout, showSku, onPress, onTogg
         </View>
         {showSku ? <Text numberOfLines={1} style={[styles.sku, styles.numeric]}>{product.sku ?? '—'}</Text> : null}
         <View style={[styles.stateCell, !table && styles.autoWidth]}>
-          {onToggleAvailable ? (
+          {!inMenu ? (
+            onPressNotInMenu ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`No está en el menú de este local: ${product.name}. Abrir el menú del local`}
+                onPress={(event) => {
+                  event.stopPropagation();
+                  onPressNotInMenu();
+                }}
+                hitSlop={4}
+                style={({ hovered }) => [styles.notInMenu, hovered && styles.notInMenuHover]}
+              >
+                <Ionicons name="information-circle-outline" size={14} color={Colors.ink} />
+                <Text style={styles.notInMenuText}>No está en el menú de este local</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.notInMenu}>
+                <Text style={styles.notInMenuText}>No está en el menú de este local</Text>
+              </View>
+            )
+          ) : onToggleAvailable ? (
             <>
               <Toggle
                 label={`Disponible: ${product.name}`}
@@ -72,7 +104,7 @@ export function ProductRow({ product, category, layout, showSku, onPress, onTogg
               <Text style={[styles.badgeText, { color: available ? Colors.success : Colors.muted }]}>{status}</Text>
             </View>
           )}
-          {outOfSchedule ? (
+          {inMenu && outOfSchedule ? (
             <View style={styles.outBadge}>
               <Text style={styles.outBadgeText}>Fuera de horario</Text>
             </View>
@@ -101,7 +133,7 @@ function Thumb({ uri }: { uri: string | null }) {
 
 export const PRODUCT_COLUMNS = {
   sku: { flex: 1 },
-  state: { width: 168 },
+  state: { width: 220 },
   price: { width: 96 },
 } as const;
 
@@ -139,13 +171,26 @@ const styles = StyleSheet.create({
   unavailable: { color: Colors.muted },
   meta: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
   sku: { ...PRODUCT_COLUMNS.sku, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
-  stateCell: { ...PRODUCT_COLUMNS.state, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  stateCell: { ...PRODUCT_COLUMNS.state, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.sm },
   autoWidth: { width: 'auto' },
   stateText: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   badge: { paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.pill },
   badgeOn: { backgroundColor: Colors.successSoft },
   badgeOff: { backgroundColor: Colors.subtle },
   badgeText: { fontFamily: Fonts.bold, fontSize: Typography.micro },
+  notInMenu: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.subtle,
+  },
+  notInMenuHover: { backgroundColor: Colors.primarySoft },
+  notInMenuText: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.micro },
   outBadge: { paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.pill, backgroundColor: Colors.primarySoft },
   outBadgeText: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.micro },
   price: { ...PRODUCT_COLUMNS.price, textAlign: 'right', color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },

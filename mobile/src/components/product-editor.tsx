@@ -6,14 +6,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
-import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
+import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
 import { AvailabilitySlotList } from '@/components/admin/availability-slots';
 import { DateField, PARTIAL_DATE } from '@/components/admin/date-field';
 import { SearchSelect } from '@/components/admin/search-select';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
@@ -63,6 +62,8 @@ export function ProductEditor({ id }: { id?: string }) {
   // Al entrar por URL directa (web) no hay historial: vuelve al catálogo.
   const back = () => (router.canGoBack() ? router.back() : router.replace(adminHref('/catalogo')));
   const allowed = me?.permissions.includes(id ? 'products:update' : 'products:create');
+  // Mismo criterio que la pestaña Catálogo: el owner ve las categorías del tenant.
+  const tenantView = Boolean(me?.permissions.includes('menus:read'));
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const key = `${store?.store_id}:${id}:${attempt}`;
@@ -71,7 +72,7 @@ export function ProductEditor({ id }: { id?: string }) {
     if (!store || !allowed) return;
     let active = true;
     Promise.all([
-      listCategories(store.store_id),
+      listCategories(tenantView ? undefined : store.store_id),
       id ? getProduct(id) : undefined,
       listTags(),
       // Zona del local para el badge "Vencido", como el resto del backoffice de F2.
@@ -85,7 +86,7 @@ export function ProductEditor({ id }: { id?: string }) {
     return () => {
       active = false;
     };
-  }, [store, id, allowed, key]);
+  }, [store, id, allowed, key, tenantView]);
 
   const ready = loaded?.key === key ? loaded : null;
   let body;
@@ -107,7 +108,6 @@ export function ProductEditor({ id }: { id?: string }) {
   } else {
     form = (
       <Form
-        storeId={store!.store_id}
         categories={ready.categories}
         tags={ready.tags ?? []}
         product={ready.product}
@@ -130,7 +130,6 @@ export function ProductEditor({ id }: { id?: string }) {
 }
 
 type FormProps = {
-  storeId: string;
   categories: Category[];
   tags: Tag[];
   product?: Product;
@@ -171,7 +170,7 @@ function priceIssueMessage(issue: PriceIssue, prices: PriceForm[]): string {
   return `${prefix}cada precio necesita fechas u horarios.`;
 }
 
-function Form({ storeId, categories, tags, product, timeZone, onCancel }: FormProps) {
+function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
   const router = useRouter();
   const wide = useWide();
   const [name, setName] = useState(product?.name ?? '');
@@ -180,7 +179,6 @@ function Form({ storeId, categories, tags, product, timeZone, onCancel }: FormPr
   const [categoryId, setCategoryId] = useState(product?.category_id ?? '');
   const [sku, setSku] = useState(product?.sku ?? '');
   const [selectedTags, setSelectedTags] = useState<string[]>(product?.tags ?? []);
-  const [available, setAvailable] = useState(product?.is_available ?? true);
   const [slots, setSlots] = useState<AvailabilitySlot[]>(product?.slots ?? []);
   const [prices, setPrices] = useState<PriceForm[]>(() =>
     (product?.prices ?? []).map((p) => ({
@@ -296,7 +294,6 @@ function Form({ storeId, categories, tags, product, timeZone, onCancel }: FormPr
         category_id: categoryId,
         name: name.trim(),
         price: parsePrice(price)!,
-        is_available: available,
         sku: sku.trim(),
         // Orden canónico por sort_order, como lo devuelve el servidor.
         tags: tags.filter((tag) => selectedTags.includes(tag.code)).map((tag) => tag.code),
@@ -307,7 +304,7 @@ function Form({ storeId, categories, tags, product, timeZone, onCancel }: FormPr
       if (savedId.current) {
         await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
       } else {
-        const created = await createProduct(storeId, { ...fields, description: description.trim() || undefined });
+        const created = await createProduct({ ...fields, description: description.trim() || undefined });
         savedId.current = created.product_id;
       }
     } catch (e) {
@@ -509,16 +506,10 @@ function Form({ storeId, categories, tags, product, timeZone, onCancel }: FormPr
           {tagsWarning ? <Text accessibilityRole="alert" style={styles.error}>{tagsWarning}</Text> : null}
         </FormSection>
 
-        <FormSection wide={wide} title="Disponibilidad">
-          <SwitchRow label="Disponible para pedir">
-            <Toggle label="Disponible para pedir" value={available} onValueChange={setAvailable} disabled={sending} />
-          </SwitchRow>
-        </FormSection>
-
         <FormSection
           wide={wide}
           title="Horarios"
-          description="Sin horarios, el producto se puede pedir siempre que esté disponible."
+          description="Sin horarios, el producto se puede pedir siempre que no esté agotado en el local."
         >
           <AvailabilitySlotList slots={slots} onChange={setSlots} disabled={sending} />
           {overlap ? (

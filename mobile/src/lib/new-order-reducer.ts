@@ -5,7 +5,7 @@ import type { AvailabilitySlot } from '@/lib/availability-rules';
 type LineProduct = { product_id: string; name: string; price: string; image_url: string | null };
 type OrderableProduct = {
   product_id: string;
-  is_available: boolean;
+  sold_out?: boolean;
   category_id?: string;
   slots?: AvailabilitySlot[];
 };

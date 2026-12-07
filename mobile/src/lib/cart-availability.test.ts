@@ -69,6 +69,13 @@ describe('cartAvailability', () => {
     expect(result.statuses).toEqual({});
     expect(result.blocked.size).toBe(0);
   });
+
+  it('with an empty catalog (store without a menu) it marks nothing and blocks nothing', () => {
+    const result = cartAvailability({ ...catalog, categories: [] }, [line('p1')], AT(MONDAY_NOON));
+
+    expect(result.statuses).toEqual({});
+    expect(result.blocked.size).toBe(0);
+  });
 });
 
 describe('unavailableOrderMessage', () => {
@@ -89,6 +96,12 @@ describe('unavailableOrderMessage', () => {
       'Algunos productos ya no están disponibles: Pizza. Revisá tu pedido.',
     );
     expect(unavailableOrderMessage([], [])).toBe('Algunos productos ya no están disponibles. Revisá tu pedido.');
+  });
+
+  it('names no product when the removed one has no name in the 409 (not_found outside the menu)', () => {
+    expect(unavailableOrderMessage([], ['not_found'])).toBe(
+      'Algunos productos ya no están disponibles. Revisá tu pedido.',
+    );
   });
 
   it('mentions the schedule when reasons are mixed', () => {

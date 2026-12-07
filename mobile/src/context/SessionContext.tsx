@@ -12,6 +12,7 @@ import {
 import { router } from 'expo-router';
 
 import { getActiveTenant, hydrateActiveTenant, setActiveTenant } from '@/lib/active-tenant';
+import { clearActiveStores, getActiveStoreId, hydrateActiveStore, resolveActiveStore, setActiveStoreId } from '@/lib/active-store';
 import { listTenants, startSupport } from '@/lib/admin-api';
 import { ApiError, configureAuth, getMe, getMyTenants, type Me, type TenantMembership } from '@/lib/api';
 import { clearToken, loadToken, saveToken } from '@/lib/session-storage';
@@ -24,8 +25,14 @@ type SessionValue = {
   /** `pick`: hay sesión pero falta elegir comercio (sin activo o con varios). */
   status: 'loading' | 'out' | 'pick' | 'in';
   me: Me | null;
-  /** ponytail: first store from /me; a multi-store owner needs a store switcher here. */
+  /** Local elegido en el selector; cae al primero de `/me` si el guardado no existe. */
   store: Store | undefined;
+  /** Local elegido del comercio activo (id), o null si todavía no hay ninguno. */
+  activeStoreId: string | null;
+  /** Hay más de un local: el TopBar muestra el selector. */
+  canSwitchStore: boolean;
+  /** Cambia el local del comercio activo y lo persiste por comercio. */
+  selectStore: (storeId: string) => void;
   /** Comercios del usuario, incluidos los suspendidos o inactivos. */
   memberships: TenantMembership[];
   /** Solo cuando hay más de un comercio activo: habilita "Cambiar de comercio". */
@@ -55,21 +62,31 @@ const isContextError = (error: unknown) =>
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionValue['status']>('loading');
   const [me, setMe] = useState<Me | null>(null);
+  const [activeStoreId, setActiveStoreIdState] = useState<string | null>(null);
   const [memberships, setMemberships] = useState<TenantMembership[]>([]);
   // Ref: the API client reads it outside React, and a 401 must see the latest token.
   const token = useRef<string | null>(null);
 
-  const loadMe = useCallback(async () => {
-    setMe(await getMe());
-    setStatus('in');
+  // F4-D-6: el local sale del guardado por comercio; si ya no existe, cae al primero.
+  const applyMe = useCallback((next: Me) => {
+    setMe(next);
+    const slug = next.tenant?.slug ?? '';
+    const saved = slug ? getActiveStoreId(slug) : null;
+    setActiveStoreIdState(resolveActiveStore(next.stores, saved)?.store_id ?? null);
   }, []);
+
+  const loadMe = useCallback(async () => {
+    applyMe(await getMe());
+    setStatus('in');
+  }, [applyMe]);
 
   const signOut = useCallback(async () => {
     token.current = null;
     setMe(null);
+    setActiveStoreIdState(null);
     setMemberships([]);
     setStatus('out');
-    await Promise.all([clearToken(), setActiveTenant(null)]);
+    await Promise.all([clearToken(), setActiveTenant(null), clearActiveStores()]);
   }, []);
 
   /**
@@ -78,6 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
    */
   const resolveContext = useCallback(async () => {
     const persisted = await hydrateActiveTenant();
+    await hydrateActiveStore();
     const { is_root, tenants } = await getMyTenants();
     setMemberships(tenants);
     // El root sin comercio entra como 'admin'; con uno guardado, retoma el soporte.
@@ -141,6 +159,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const switchTenant = useCallback(async () => {
     await setActiveTenant(null);
     setMe(null);
+    setActiveStoreIdState(null);
     setStatus('pick');
   }, []);
 
@@ -185,7 +204,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     router.replace('/admin');
   }, [loadMe]);
 
-  const refresh = useCallback(async () => setMe(await getMe()), []);
+  // Recarga `/me` conservando el local elegido (applyMe lo resuelve desde el guardado).
+  const refresh = useCallback(async () => applyMe(await getMe()), [applyMe]);
+
+  const selectStore = useCallback(
+    (storeId: string) => {
+      if (!me?.stores.some((store) => store.store_id === storeId)) return;
+      setActiveStoreIdState(storeId);
+      void setActiveStoreId(me.tenant?.slug ?? '', storeId);
+    },
+    [me],
+  );
 
   useEffect(() => {
     configureAuth({ getToken: () => token.current, onUnauthorized: () => void signOut() });
@@ -206,12 +235,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [resolveContext, signOut]);
 
   const switchable = activeMemberships(memberships).length > 1;
+  const store = useMemo(() => resolveActiveStore(me?.stores ?? [], activeStoreId), [me, activeStoreId]);
 
   const value = useMemo(
     () => ({
       status,
       me,
-      store: me?.stores[0],
+      store,
+      activeStoreId,
+      canSwitchStore: Boolean(me && me.stores.length > 1),
+      selectStore,
       memberships,
       canSwitchTenant: Boolean(me && !me.is_root && switchable),
       signIn,
@@ -225,6 +258,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [
       status,
       me,
+      store,
+      activeStoreId,
+      selectStore,
       memberships,
       switchable,
       signIn,

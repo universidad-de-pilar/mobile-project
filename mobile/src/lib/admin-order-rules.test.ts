@@ -18,10 +18,10 @@ import {
 } from './admin-order-rules';
 
 describe('filterOrderableProducts', () => {
-  const p = (name: string, is_available = true) => ({ name, is_available });
-  const products = [p('Café con leche'), p('Medialuna'), p('Tostado', false), p('CAFÉ doble')];
+  const p = (name: string, sold_out = false) => ({ name, sold_out });
+  const products = [p('Café con leche'), p('Medialuna'), p('Tostado', true), p('CAFÉ doble')];
 
-  it('excludes unavailable products', () => {
+  it('excludes products sold out in this store', () => {
     expect(filterOrderableProducts(products, '').map((x) => x.name)).toEqual(['Café con leche', 'Medialuna', 'CAFÉ doble']);
     expect(filterOrderableProducts(products, 'tostado')).toEqual([]);
   });
@@ -41,13 +41,13 @@ describe('orderable catalog index', () => {
     { category_id: 'b', sort_order: 2 },
     { category_id: 'a', sort_order: 1 },
   ];
-  const p = (name: string, category_id: string, is_available = true) => ({ name, category_id, is_available });
+  const p = (name: string, category_id: string, sold_out = false) => ({ name, category_id, sold_out });
   // La API no agrupa por categoría.
-  const products = [p('Medialuna', 'b'), p('Café con leche', 'a'), p('Tostado', 'a', false), p('Sin cat', 'z'), p('CAFÉ doble', 'a'), p('Té', 'b')];
+  const products = [p('Medialuna', 'b'), p('Café con leche', 'a'), p('Tostado', 'a', true), p('Sin cat', 'z'), p('CAFÉ doble', 'a'), p('Té', 'b')];
   const catalog = buildOrderableCatalog(products, categories);
   const names = (list: { name: string }[]) => list.map((x) => x.name);
 
-  it('excludes unavailable products and folds the names once', () => {
+  it('excludes sold-out products and folds the names once', () => {
     expect(catalog.map((e) => e.product.name)).not.toContain('Tostado');
     expect(catalog.find((e) => e.product.name === 'CAFÉ doble')?.folded).toBe('cafe doble');
   });
@@ -74,7 +74,7 @@ describe('buildOrderableCatalog with effective availability', () => {
   const p = (name: string, category_id: string, slots: { days: number; start: string; end: string }[] = []) => ({
     name,
     category_id,
-    is_available: true,
+    sold_out: false,
     slots,
   });
   // 2026-12-07T12:00Z son las 09:00 del lunes en Buenos Aires.
@@ -82,7 +82,7 @@ describe('buildOrderableCatalog with effective availability', () => {
   const lunch = [{ days: 1, start: '08:00', end: '12:00' }];
   const products = [p('Almuerzo', 'a', lunch), p('Café', 'a'), p('Cena', 'b', [{ days: 1, start: '20:00', end: '23:00' }])];
 
-  it('without availability it only looks at the manual toggle', () => {
+  it('without availability it only looks at the store sold-out state', () => {
     expect(buildOrderableCatalog(products, categories).map((e) => e.product.name)).toEqual(['Almuerzo', 'Café', 'Cena']);
   });
 
@@ -102,17 +102,17 @@ describe('isProductOrderable', () => {
   const now = new Date('2026-12-07T12:00:00Z');
   const base = { timeZone: 'America/Argentina/Buenos_Aires', now, categories: [{ category_id: 'c1', slots: [] }] };
 
-  it('follows the manual toggle with no schedules', () => {
-    expect(isProductOrderable({ is_available: true }, base)).toBe(true);
-    expect(isProductOrderable({ is_available: false }, base)).toBe(false);
+  it('follows the store sold-out state with no schedules', () => {
+    expect(isProductOrderable({ sold_out: false }, base)).toBe(true);
+    expect(isProductOrderable({ sold_out: true }, base)).toBe(false);
   });
 
   it('intersects product and category slots', () => {
     const categories = [{ category_id: 'c1', slots: [{ days: 1, start: '08:00', end: '12:00' }] }];
     const context = { ...base, categories };
-    expect(isProductOrderable({ is_available: true, category_id: 'c1' }, context)).toBe(true);
-    expect(isProductOrderable({ is_available: true, category_id: 'c1', slots: [{ days: 1, start: '12:00', end: '14:00' }] }, context)).toBe(false);
-    expect(isProductOrderable({ is_available: true, category_id: 'other', slots: [{ days: 1, start: '20:00', end: '23:00' }] }, context)).toBe(false);
+    expect(isProductOrderable({ sold_out: false, category_id: 'c1' }, context)).toBe(true);
+    expect(isProductOrderable({ sold_out: false, category_id: 'c1', slots: [{ days: 1, start: '12:00', end: '14:00' }] }, context)).toBe(false);
+    expect(isProductOrderable({ sold_out: false, category_id: 'other', slots: [{ days: 1, start: '20:00', end: '23:00' }] }, context)).toBe(false);
   });
 });
 
@@ -125,11 +125,11 @@ describe('createAvailabilityCheck', () => {
     categories: [{ category_id: 'c1', slots: [{ days: 1, start: '08:00', end: '12:00' }] }],
   };
 
-  it('evaluates a whole batch with the category window and the manual toggle', () => {
+  it('evaluates a whole batch with the category window and the store sold-out state', () => {
     const check = createAvailabilityCheck(context);
-    expect(check({ is_available: true, category_id: 'c1' })).toBe(true);
-    expect(check({ is_available: true, category_id: 'c1', slots: [{ days: 1, start: '12:00', end: '14:00' }] })).toBe(false);
-    expect(check({ is_available: false })).toBe(false);
+    expect(check({ sold_out: false, category_id: 'c1' })).toBe(true);
+    expect(check({ sold_out: false, category_id: 'c1', slots: [{ days: 1, start: '12:00', end: '14:00' }] })).toBe(false);
+    expect(check({ sold_out: true })).toBe(false);
   });
 });
 
@@ -138,11 +138,11 @@ describe('keepOrderable', () => {
   const now = new Date('2026-12-07T12:00:00Z');
   const manual = { categories: [], timeZone: 'UTC', now };
 
-  it('drops lines whose product is unavailable or gone, keeping the order', () => {
+  it('drops lines whose product is sold out or gone, keeping the order', () => {
     const products = [
-      { product_id: 'a', is_available: true },
-      { product_id: 'b', is_available: false },
-      { product_id: 'c', is_available: true },
+      { product_id: 'a', sold_out: false },
+      { product_id: 'b', sold_out: true },
+      { product_id: 'c', sold_out: false },
     ];
     expect(keepOrderable(lines, products, manual)).toEqual([{ productId: 'c' }, { productId: 'a' }]);
     expect(keepOrderable(lines, [], manual)).toEqual([]);
@@ -150,9 +150,9 @@ describe('keepOrderable', () => {
 
   it('drops lines out of schedule in the store zone', () => {
     const products = [
-      { product_id: 'a', is_available: true, category_id: 'c1', slots: [{ days: 1, start: '08:00', end: '12:00' }] },
-      { product_id: 'b', is_available: true, category_id: 'c1', slots: [{ days: 1, start: '20:00', end: '23:00' }] },
-      { product_id: 'c', is_available: true, category_id: 'c1' },
+      { product_id: 'a', sold_out: false, category_id: 'c1', slots: [{ days: 1, start: '08:00', end: '12:00' }] },
+      { product_id: 'b', sold_out: false, category_id: 'c1', slots: [{ days: 1, start: '20:00', end: '23:00' }] },
+      { product_id: 'c', sold_out: false, category_id: 'c1' },
     ];
     const availability = {
       categories: [{ category_id: 'c1', slots: [{ days: 1, start: '07:00', end: '15:00' }] }],
@@ -163,7 +163,7 @@ describe('keepOrderable', () => {
   });
 
   it('a product without slots inherits the category window', () => {
-    const products = [{ product_id: 'c', is_available: true, category_id: 'c1' }];
+    const products = [{ product_id: 'c', sold_out: false, category_id: 'c1' }];
     const closed = { categories: [{ category_id: 'c1', slots: [{ days: 1, start: '20:00', end: '23:00' }] }], timeZone: 'America/Argentina/Buenos_Aires', now };
     expect(keepOrderable([{ productId: 'c' }], products, closed)).toEqual([]);
   });

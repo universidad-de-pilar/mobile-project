@@ -49,8 +49,8 @@ export function orderTime(createdAt: string, now: Date): string {
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
-type Orderable = { name: string; is_available: boolean };
-type Schedulable = { is_available: boolean; category_id?: string; slots?: AvailabilitySlot[] };
+type Orderable = { name: string; sold_out?: boolean };
+type Schedulable = { sold_out?: boolean; category_id?: string; slots?: AvailabilitySlot[] };
 
 /** Zona y reloj con los que el backoffice evalúa la disponibilidad efectiva. */
 export type AvailabilityContext = {
@@ -65,7 +65,8 @@ export type OrderableCatalog<T> = OrderableEntry<T>[];
 
 /**
  * Evaluador de disponibilidad efectiva para un lote: calcula las partes locales
- * (Intl) una sola vez y las reutiliza por producto.
+ * (Intl) una sola vez y las reutiliza por producto. F4: el "toggle manual" es el
+ * agotado del local (`sold_out`).
  */
 export function createAvailabilityCheck({ categories, timeZone, now }: AvailabilityContext) {
   const parts = toLocalParts(now, timeZone);
@@ -73,7 +74,7 @@ export function createAvailabilityCheck({ categories, timeZone, now }: Availabil
   return (product: Schedulable): boolean =>
     isAvailableAtLocalParts(
       {
-        is_available: product.is_available,
+        is_available: !product.sold_out,
         categorySlots: (product.category_id ? slotsByCategory.get(product.category_id) : undefined) ?? [],
         productSlots: product.slots ?? [],
       },
@@ -108,21 +109,21 @@ export function activePrice(product: Priced, context: PriceContext): string {
 }
 
 const orderableEntries = <T extends Orderable>(products: T[]): OrderableCatalog<T> =>
-  products.filter((p) => p.is_available).map((product) => ({ product, folded: fold(product.name) }));
+  products.filter((p) => !p.sold_out).map((product) => ({ product, folded: fold(product.name) }));
 
 const matches = <T>(entries: OrderableCatalog<T>, query: string): T[] => {
   const q = fold(query.trim());
   return entries.filter((e) => !q || e.folded.includes(q)).map((e) => e.product);
 };
 
-/** Productos que se pueden pedir: solo disponibles, filtrados por nombre sin importar mayúsculas ni tildes. */
+/** Productos que se pueden pedir: no agotados en el local, filtrados por nombre sin importar mayúsculas ni tildes. */
 export function filterOrderableProducts<T extends Orderable>(products: T[], query: string): T[] {
   return matches(orderableEntries(products), query);
 }
 
 /**
  * Índice del catálogo pedible, ordenado por categoría (GET /products no viene agrupado).
- * Con `availability` deja afuera lo que está fuera de horario ahora; sin él, solo mira el toggle manual.
+ * Con `availability` deja afuera lo que está fuera de horario ahora; sin él, solo mira el agotado del local.
  * Las categorías desconocidas van al final.
  */
 export function buildOrderableCatalog<T extends Orderable & { category_id: string; slots?: AvailabilitySlot[] }>(
@@ -156,10 +157,10 @@ export function searchOrderable<T extends { category_id: string }>(
   return matches(inCategory, query);
 }
 
-/** Deja en la orden solo las líneas pedibles ahora (toggle manual + franjas + zona), conservando el orden. */
+/** Deja en la orden solo las líneas pedibles ahora (agotado del local + franjas + zona), conservando el orden. */
 export function keepOrderable<L extends { productId: string }>(
   lines: L[],
-  products: { product_id: string; is_available: boolean; category_id?: string; slots?: AvailabilitySlot[] }[],
+  products: { product_id: string; sold_out?: boolean; category_id?: string; slots?: AvailabilitySlot[] }[],
   availability: AvailabilityContext,
 ): L[] {
   const byId = new Map(products.map((p) => [p.product_id, p]));
