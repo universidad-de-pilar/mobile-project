@@ -13,8 +13,9 @@ import { GetProductUseCase } from '../application/get-product.use-case';
 import { ListProductsUseCase } from '../application/list-products.use-case';
 import { RemoveProductImageUseCase } from '../application/remove-product-image.use-case';
 import { SetProductImageUseCase } from '../application/set-product-image.use-case';
+import { SetProductStoreAvailabilityUseCase } from '../application/set-product-store-availability.use-case';
 import { UpdateProductUseCase } from '../application/update-product.use-case';
-import { CreateProductDto, ListProductsQueryDto, UpdateProductDto } from './dto/product.dto';
+import { CreateProductDto, ListProductsQueryDto, SetProductStoreAvailabilityDto, UpdateProductDto } from './dto/product.dto';
 import { IMAGE_UPLOAD_OPTIONS } from './image-upload';
 import { MediaTooLargeFilter } from './media-too-large.filter';
 
@@ -28,6 +29,7 @@ export class ProductsController {
     private readonly deleteProduct: DeleteProductUseCase,
     private readonly setProductImage: SetProductImageUseCase,
     private readonly removeProductImage: RemoveProductImageUseCase,
+    private readonly setAvailability: SetProductStoreAvailabilityUseCase,
   ) {}
 
   @Get()
@@ -38,8 +40,8 @@ export class ProductsController {
 
   @Get(':productId')
   @RequirePermissions('products:read')
-  get(@CurrentTenant() tenant: Tenant, @CurrentUserId() userId: string, @Param('productId', ParseUUIDPipe) productId: string) {
-    return this.getProduct.execute(tenant.tenant_id, productId, userId);
+  get(@CurrentTenant() tenant: Tenant, @Param('productId', ParseUUIDPipe) productId: string) {
+    return this.getProduct.execute(tenant.tenant_id, productId);
   }
 
   @Post()
@@ -84,5 +86,17 @@ export class ProductsController {
   @RequirePermissions('products:update')
   removeImage(@CurrentTenant() tenant: Tenant, @Param('productId', ParseUUIDPipe) productId: string) {
     return this.removeProductImage.execute(tenant.tenant_id, productId);
+  }
+
+  @Put(':productId/stores/:storeId/availability')
+  @RequirePermissions('products:availability')
+  setStoreAvailability(
+    @CurrentTenant() tenant: Tenant,
+    @CurrentUserId() userId: string,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Body() dto: SetProductStoreAvailabilityDto,
+  ) {
+    return this.setAvailability.execute(tenant.tenant_id, productId, storeId, dto.sold_out, userId);
   }
 }

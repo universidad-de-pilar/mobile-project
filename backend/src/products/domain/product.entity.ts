@@ -3,14 +3,11 @@ import type { AvailabilitySlot } from "src/shared/domain/schedule";
 
 export class Product {
     product_id: string;
-    store_id: string;
     category_id: string;
     name: string;
     description: string | null;
     price: string;
     image_path: string | null;
-    is_available: boolean;
-    sort_order: number;
     sku: string | null;
     // Codigos de etiqueta ordenados por tags.sort_order.
     tags: string[];
@@ -18,12 +15,14 @@ export class Product {
     slots: AvailabilitySlot[];
     // Precios condicionados en orden canonico; [] = solo el base.
     prices: ConditionalPrice[];
+    // Estado por local: solo viaja en los listados consultados con store_id.
+    sold_out?: boolean;
     created_at: Date;
     updated_at: Date;
 }
 
-// Cada precio viaja siempre con from/to y slots definidos (null/[] = abierto).
-export const toProductResponse = ({ image_path, slots, prices, ...product }: Product) => ({
+// Cada precio viaja siempre con from/to y slots definidos (null/[] = abierto). sold_out solo si aplica.
+export const toProductResponse = ({ image_path, slots, prices, sold_out, ...product }: Product) => ({
     ...product,
     slots: slots ?? [],
     prices: (prices ?? []).map((price) => ({
@@ -32,5 +31,6 @@ export const toProductResponse = ({ image_path, slots, prices, ...product }: Pro
         to: price.to ?? null,
         slots: price.slots ?? [],
     })),
+    ...(sold_out === undefined ? {} : { sold_out }),
     image_url: image_path ? `/media/${image_path}` : null,
 });

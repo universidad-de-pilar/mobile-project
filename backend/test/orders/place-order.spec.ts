@@ -6,7 +6,7 @@ const at = (local: string) => new Date(local);
 
 const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: null, timezone: BA };
 const product = (extra: object = {}) => ({
-  product_id: 'p1', category_id: 'c1', name: 'Agua', price: '1500.00', is_available: true, ...extra,
+  product_id: 'p1', category_id: 'c1', name: 'Agua', price: '1500.00', sold_out: false, ...extra,
 });
 
 describe('placeOrder con reloj fijo', () => {
@@ -67,8 +67,8 @@ describe('placeOrder con reloj fijo', () => {
     await expect(run(at('2026-12-07T12:00:00-03:00'))).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('is_available=false manda aunque las franjas contengan el instante', async () => {
-    tx.findProducts.mockResolvedValue([product({ is_available: false })]);
+  it('sold_out=true manda aunque las franjas contengan el instante', async () => {
+    tx.findProducts.mockResolvedValue([product({ sold_out: true })]);
 
     const error: any = await run(at('2026-12-07T09:00:00-03:00')).catch((e) => e);
 

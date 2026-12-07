@@ -7,8 +7,8 @@ const errorsOf = (cls: any, body: object) => validateSync(plainToInstance(cls, b
 
 describe('DTOs de PATCH con null explícito', () => {
   it('rechaza null en columnas NOT NULL de producto', () => {
-    expect(errorsOf(UpdateProductDto, { is_available: null, sort_order: null, category_id: null })).toEqual(
-      expect.arrayContaining(['is_available', 'sort_order', 'category_id']),
+    expect(errorsOf(UpdateProductDto, { category_id: null, price: null, name: null })).toEqual(
+      expect.arrayContaining(['category_id', 'price', 'name']),
     );
   });
 
@@ -35,7 +35,7 @@ describe('DTOs de PATCH con null explícito', () => {
   });
 
   it('acepta slots opcional (incluido null) al crear un producto', () => {
-    const base = { store_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10', sku: 'A1' };
+    const base = { category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10', sku: 'A1' };
     expect(errorsOf(CreateProductDto, { ...base, slots: null })).toEqual([]);
     expect(errorsOf(CreateProductDto, { ...base, slots: [{ days: 127, start: '08:00', end: '24:00' }] })).toEqual([]);
   });
@@ -59,7 +59,7 @@ describe('DTOs de PATCH con null explícito', () => {
   });
 
   it('exige sku al crear un producto y acepta tags opcional', () => {
-    const base = { store_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10' };
+    const base = { category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10' };
     expect(errorsOf(CreateProductDto, base)).toEqual(['sku']);
     expect(errorsOf(CreateProductDto, { ...base, sku: ' A1 ', tags: ['vegano'] })).toEqual([]);
     // En el alta null equivale a ausente (el caso de uso aplica []); solo el PATCH lo rechaza.

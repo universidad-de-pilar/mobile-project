@@ -25,6 +25,9 @@ export const mediaUnreadable = () =>
 export const skuAlreadyExists = () =>
     new ConflictException({ statusCode: 409, message: 'SKU already exists in this tenant', error: 'Conflict', code: 'SKU_ALREADY_EXISTS' });
 
+export const storeNotFound = () =>
+    new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });
+
 export const skuRequired = () =>
     new BadRequestException({ statusCode: 400, message: 'sku is required', error: 'Bad Request', code: 'SKU_REQUIRED' });
 

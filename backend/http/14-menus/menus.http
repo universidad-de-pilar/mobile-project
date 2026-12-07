@@ -1,0 +1,121 @@
+# Prerrequisitos: correr 01-admin, 05-categories y 06-products.
+# Este archivo usa el primer local de GET /stores y el primer producto de GET /products
+# (el que crea 06-products). Funciona con un solo local; para probar varios, agregar
+# mas store_id al arreglo de PUT /menus/:id/stores.
+
+@baseUrl = http://localhost:3000
+@tenant = local3
+@email = dueno@local3.test
+@password = Dueno-dev-2026!
+@token = {{login.response.body.$.access_token}}
+@storeId = {{stores.response.body.$[0].store_id}}
+@productId = {{products.response.body.$[0].product_id}}
+@menuId = {{newMenu.response.body.$.menu_id}}
+
+### Login (guarda el token)
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+### Local para asociar el menu (guarda storeId)
+# @name stores
+GET {{baseUrl}}/stores
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Producto del tenant para el menu (guarda productId)
+# @name products
+GET {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Crear menu (guarda menuId). El nombre no es unico.
+# @name newMenu
+POST {{baseUrl}}/menus
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Menu principal" }
+
+### Listar menus (store_count e item_count)
+GET {{baseUrl}}/menus
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Detalle del menu (items y locales)
+GET {{baseUrl}}/menus/{{menuId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Renombrar el menu
+PATCH {{baseUrl}}/menus/{{menuId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Menu del local" }
+
+### Reemplazar los productos del menu (el orden del arreglo es sort_order; 0 a 200)
+# Para probar el orden, agregar mas ids de GET /products al arreglo.
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "product_ids": ["{{productId}}"] }
+
+### Vaciar el menu
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "product_ids": [] }
+
+### Mas de 200 productos (400 del DTO, sin PRODUCT_LIMIT_REACHED)
+# Enviar un arreglo de 201 uuids distintos; el DTO responde 400 antes del caso de uso.
+
+### Asignar el menu al local (un local tiene a lo sumo un menu)
+PUT {{baseUrl}}/menus/{{menuId}}/stores
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "store_ids": ["{{storeId}}"] }
+
+### Desasignar todos los locales (el local queda con catalogo vacio)
+PUT {{baseUrl}}/menus/{{menuId}}/stores
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "store_ids": [] }
+
+### Producto de otro tenant (404 PRODUCT_NOT_FOUND)
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "product_ids": ["00000000-0000-4000-8000-000000000000"] }
+
+### Local de otro tenant (404 STORE_NOT_FOUND)
+PUT {{baseUrl}}/menus/{{menuId}}/stores
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "store_ids": ["00000000-0000-4000-8000-000000000000"] }
+
+### Menu inexistente o de otro tenant (404 MENU_NOT_FOUND)
+GET {{baseUrl}}/menus/00000000-0000-4000-8000-000000000000
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Borrar menu (204). Los locales quedan sin menu (catalogo vacio); correr al final.
+DELETE {{baseUrl}}/menus/{{menuId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}

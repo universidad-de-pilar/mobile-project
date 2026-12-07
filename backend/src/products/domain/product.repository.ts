@@ -6,19 +6,16 @@ import { Tag } from "./product-tag";
 export const PRODUCT_REPOSITORY = Symbol('PRODUCT_REPOSITORY')
 
 export interface ProductFilters {
-    store_id: string;
+    // Con store_id se listan los productos del menu de ese local (con sold_out); sin el, los del tenant.
+    store_id?: string;
     category_id?: string;
-    is_available?: boolean;
 }
 
 export interface CreateProductData {
-    store_id: string;
     category_id: string;
     name: string;
     description: string | null;
     price: string;
-    is_available: boolean;
-    sort_order: number;
     sku: string;
     // Codigos ya validados; el repositorio reemplaza el conjunto dentro de la misma transaccion.
     tag_codes?: string[];
@@ -33,8 +30,6 @@ export interface UpdateProductData {
     name?: string;
     description?: string | null;
     price?: string;
-    is_available?: boolean;
-    sort_order?: number;
     sku?: string;
     // undefined = sin cambios; [] = dejar el producto sin etiquetas.
     tag_codes?: string[];
@@ -94,12 +89,13 @@ export interface IProductRepository{
     findAll(tenantId:string, filters:ProductFilters):Promise<Product[]>;
     findOne(tenantId:string, productId:string):Promise<Product | null>;
     findCatalog(tenantId:string, storeId:string):Promise<CatalogLine[]>;
-    countByStore(tenantId:string, storeId:string):Promise<number>;
-    isCategoryOfStore(tenantId:string, categoryId:string, storeId:string):Promise<boolean>;
+    isCategoryOfTenant(tenantId:string, categoryId:string):Promise<boolean>;
     skuTaken(tenantId:string, sku:string, exceptProductId?:string):Promise<boolean>;
     create(tenantId:string, data:CreateProductData):Promise<Product>;
     update(tenantId:string, productId:string, data:UpdateProductData):Promise<Product | null>;
     delete(tenantId:string, productId:string):Promise<Product | null>;
+    // Agotado por local: alta = INSERT idempotente, baja = DELETE. Ausencia de fila = disponible.
+    setSoldOut(tenantId:string, productId:string, storeId:string, soldOut:boolean):Promise<void>;
     listTags():Promise<Tag[]>;
     findTagsByProductIds(tenantId:string, productIds:string[]):Promise<ProductTagLink[]>;
     // Una sola consulta por lote (sin N+1); start/end como "HH:MM".

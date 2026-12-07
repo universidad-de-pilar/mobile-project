@@ -6,7 +6,7 @@
 
 @storeSlug = centro
 
-### Catalogo publico (solo productos disponibles)
+### Catalogo publico (productos del menu del local, sin agotados). Correr antes 14-menus.
 # @name catalog
 GET {{baseUrl}}/public/stores/{{storeSlug}}/catalog
 X-Tenant-Slug: {{tenant}}

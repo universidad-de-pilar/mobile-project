@@ -2,6 +2,7 @@ import { PERMISSIONS_KEY } from 'src/roles/api/require-permissions.decorator';
 import { ProductsController } from 'src/products/api/products.controller';
 import { TagsController } from 'src/products/api/tags.controller';
 import { CategoriesController } from 'src/categories/api/categories.controller';
+import { MenusController } from 'src/menus/api/menus.controller';
 import { ContentController } from 'src/content/api/content.controller';
 import { PlaylistsController } from 'src/content/api/playlists.controller';
 import { ScreensController } from 'src/screens/api/screens.controller';
@@ -22,8 +23,8 @@ import { WebhooksController } from 'src/payments/api/webhooks.controller';
 import { IS_PUBLIC_KEY } from 'src/auth/api/public.decorator';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
-// Mirrors the employee grants in database/scripts/001_schema.sql.
-const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'orders:read', 'orders:update', 'orders:create'];
+// Mirrors the employee grants in database/scripts/001_schema.sql and 017_menus.sql.
+const EMPLOYEE = ['stores:read', 'categories:read', 'products:read', 'products:availability', 'orders:read', 'orders:update', 'orders:create'];
 
 // Permisos que solo tiene root (database/scripts/008_root_audit.sql).
 const ROOT_ONLY = ['users:read', 'users:update', 'platform:read'];
@@ -35,7 +36,7 @@ const requiredBy = (controller: any) =>
 
 describe('Permisos requeridos por ruta', () => {
   it.each([
-    ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
+    ProductsController, CategoriesController, MenusController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
     TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController, PaymentMethodsController, TagsController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
@@ -44,10 +45,12 @@ describe('Permisos requeridos por ruta', () => {
     }
   });
 
-  it.each([ProductsController, CategoriesController, ContentController, PlaylistsController, ScreensController, StoresController])(
-    '%p: el empleado no puede editar catalogo, contenido, pantallas ni locales',
+  it.each([ProductsController, CategoriesController, MenusController, ContentController, PlaylistsController, ScreensController, StoresController])(
+    '%p: el empleado no puede editar catalogo, menus, contenido, pantallas ni locales',
     (controller) => {
       for (const [name, codes] of requiredBy(controller)) {
+        // F4-N1: el agotado por local es la unica escritura de producto del empleado.
+        if (name === 'setStoreAvailability') continue;
         const isRead = codes!.every((c) => c.endsWith(':read'));
         if (!isRead) expect({ name, allowed: codes!.every((c) => EMPLOYEE.includes(c)) }).toEqual({ name, allowed: false });
       }
@@ -141,6 +144,25 @@ describe('Permisos requeridos por ruta', () => {
   it('GET /tags exige products:read (el empleado lo tiene; no crea permiso nuevo)', () => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, TagsController.prototype.list)).toEqual(['products:read']);
     expect(EMPLOYEE).toContain('products:read');
+  });
+
+  it('las rutas de /menus exigen menus:read/create/update/delete (root y owner, no employee)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.list)).toEqual(['menus:read']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.get)).toEqual(['menus:read']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.create)).toEqual(['menus:create']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.update)).toEqual(['menus:update']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.setItems)).toEqual(['menus:update']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.setStores)).toEqual(['menus:update']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.remove)).toEqual(['menus:delete']);
+    for (const [, codes] of requiredBy(MenusController)) {
+      expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
+    }
+  });
+
+  it('el agotado por local exige products:availability (F4-N1: el empleado lo tiene)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, ProductsController.prototype.setStoreAvailability)).toEqual(['products:availability']);
+    expect(EMPLOYEE).toContain('products:availability');
+    expect(EMPLOYEE).not.toContain('products:update');
   });
 
   it('MetricsController exige metrics:read en todas sus rutas', () => {

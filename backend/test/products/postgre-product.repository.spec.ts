@@ -232,6 +232,109 @@ describe('PostgreProductRepository franjas', () => {
     });
   });
 
+  describe('findAll por local (menu + agotado)', () => {
+    const db2 = { manager: { query: jest.fn() }, find: jest.fn() };
+    const repo = new PostgreProductRepository(db2 as any);
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(repo, 'findTagsByProductIds').mockResolvedValue([]);
+      jest.spyOn(repo, 'listTags').mockResolvedValue([]);
+      jest.spyOn(repo, 'findSlotsByProductIds').mockResolvedValue([]);
+      jest.spyOn(repo, 'findPricesByProductIds').mockResolvedValue([]);
+      jest.spyOn(repo, 'findPriceSlotsByPriceIds').mockResolvedValue([]);
+    });
+
+    it('sin store_id lista por tenant con find y ordena por nombre', async () => {
+      db2.find.mockResolvedValue([{ product_id: 'p1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, sku: 'A1', created_at: new Date(), updated_at: new Date() }]);
+
+      const [product] = await repo.findAll('t1', {});
+
+      expect(db2.find).toHaveBeenCalledWith({ where: { tenant_id: 't1' }, order: { name: 'ASC' } });
+      expect(product).not.toHaveProperty('sold_out');
+    });
+
+    it('con store_id resuelve el menu del local, el filtro de categoria y el agotado en una sola consulta', async () => {
+      db2.manager.query.mockResolvedValue([
+        { product_id: 'p1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, sku: 'A1', sold_out: false, created_at: new Date(), updated_at: new Date() },
+        { product_id: 'p2', category_id: 'c1', name: 'Soda', description: null, price: '1800.00', image_path: null, sku: 'A2', sold_out: true, created_at: new Date(), updated_at: new Date() },
+      ]);
+
+      const products = await repo.findAll('t1', { store_id: 's1', category_id: 'c1' });
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM menu_stores ms');
+      expect(sql).toContain('JOIN menu_items mi');
+      expect(sql).toContain('LEFT JOIN product_store_sold_out so');
+      expect(sql).toContain('ms.store_id = $2');
+      expect(sql).toContain('p.category_id = $3');
+      expect(sql).toContain('ORDER BY mi.sort_order, p.name, p.product_id');
+      expect(params).toEqual(['t1', 's1', 'c1']);
+      expect(products.map((p) => ({ id: p.product_id, sold_out: p.sold_out }))).toEqual([
+        { id: 'p1', sold_out: false }, { id: 'p2', sold_out: true },
+      ]);
+      // Una consulta por lote de cada detalle: sin N+1.
+      expect(repo.findTagsByProductIds).toHaveBeenCalledWith('t1', ['p1', 'p2']);
+    });
+
+    it('un local sin menu devuelve []', async () => {
+      db2.manager.query.mockResolvedValue([]);
+
+      await expect(repo.findAll('t1', { store_id: 's1' })).resolves.toEqual([]);
+      expect(repo.findTagsByProductIds).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findCatalog por menu + agotado', () => {
+    it('debe excluir los agotados del local y ordenar por categoria y menu', async () => {
+      db.manager.query.mockResolvedValue([]);
+
+      await repository.findCatalog('t1', 's1');
+
+      const [sql, params] = db.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM menu_stores ms');
+      expect(sql).toContain('JOIN menu_items mi ON mi.menu_id = ms.menu_id');
+      expect(sql).toContain('LEFT JOIN product_store_sold_out so');
+      expect(sql).toContain('so.product_id IS NULL');
+      expect(sql).toContain('ORDER BY c.sort_order, c.name, c.category_id, mi.sort_order, p.name, p.product_id');
+      expect(params).toEqual(['t1', 's1']);
+    });
+  });
+
+  describe('isCategoryOfTenant y setSoldOut', () => {
+    it('valida la categoria contra el tenant (sin store_id)', async () => {
+      db.manager.query.mockResolvedValue([{ '?column?': 1 }]);
+
+      await expect(repository.isCategoryOfTenant('t1', 'c1')).resolves.toBe(true);
+
+      const [sql, params] = db.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM categories');
+      expect(sql).not.toContain('store_id');
+      expect(params).toEqual(['c1', 't1']);
+    });
+
+    it('marca agotado con INSERT ... ON CONFLICT DO NOTHING (idempotente)', async () => {
+      db.manager.query.mockResolvedValue([]);
+
+      await repository.setSoldOut('t1', 'p1', 's1', true);
+
+      const [sql, params] = db.manager.query.mock.calls[0];
+      expect(sql).toContain('INSERT INTO product_store_sold_out');
+      expect(sql).toContain('ON CONFLICT (product_id, store_id) DO NOTHING');
+      expect(params).toEqual(['p1', 's1', 't1']);
+    });
+
+    it('desmarca agotado con DELETE acotado al tenant', async () => {
+      db.manager.query.mockResolvedValue([]);
+
+      await repository.setSoldOut('t1', 'p1', 's1', false);
+
+      const [sql, params] = db.manager.query.mock.calls[0];
+      expect(sql).toContain('DELETE FROM product_store_sold_out');
+      expect(params).toEqual(['p1', 's1', 't1']);
+    });
+  });
+
   describe('withDetails con precios', () => {
     const db2 = { manager: { query: jest.fn() }, find: jest.fn() };
     const detailed = new PostgreProductRepository(db2 as any);
@@ -241,7 +344,7 @@ describe('PostgreProductRepository franjas', () => {
       jest.spyOn(detailed, 'findTagsByProductIds').mockResolvedValue([]);
       jest.spyOn(detailed, 'listTags').mockResolvedValue([]);
       jest.spyOn(detailed, 'findSlotsByProductIds').mockResolvedValue([]);
-      db2.find.mockResolvedValue([{ product_id: 'p1', store_id: 's1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'A1', created_at: new Date(), updated_at: new Date() }]);
+      db2.find.mockResolvedValue([{ product_id: 'p1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, sku: 'A1', created_at: new Date(), updated_at: new Date() }]);
     });
 
     it('debe cargar precios y franjas por lote y devolverlos en orden canonico', async () => {
@@ -254,7 +357,7 @@ describe('PostgreProductRepository franjas', () => {
         { price_id: 'a', days: 64, start: '18:00', end: '20:00' },
       ]);
 
-      const [product] = await detailed.findAll('t1', { store_id: 's1' });
+      const [product] = await detailed.findAll('t1', {});
 
       expect(detailed.findPricesByProductIds).toHaveBeenCalledWith('t1', ['p1']);
       expect(detailed.findPriceSlotsByPriceIds).toHaveBeenCalledWith('t1', ['b', 'a']);

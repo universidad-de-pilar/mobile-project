@@ -16,6 +16,7 @@ import { UpdateProductUseCase } from './application/update-product.use-case';
 import { IMAGE_STORAGE } from './application/ports/image-storage';
 import { RemoveProductImageUseCase } from './application/remove-product-image.use-case';
 import { SetProductImageUseCase } from './application/set-product-image.use-case';
+import { SetProductStoreAvailabilityUseCase } from './application/set-product-store-availability.use-case';
 import { PRODUCT_REPOSITORY } from './domain/product.repository';
 import { CloudinaryImageStorage } from './infraestructure/cloudinary-image-storage';
 import { LocalImageStorage } from './infraestructure/local-image-storage';
@@ -44,6 +45,7 @@ import { ProductOrmEntity } from './infraestructure/product.orm-entity';
     DeleteProductUseCase,
     SetProductImageUseCase,
     RemoveProductImageUseCase,
+    SetProductStoreAvailabilityUseCase,
   ],
 })
 export class ProductsModule {}

@@ -19,8 +19,8 @@ describe('CreateOrderUseCase', () => {
   const offeredMethods = { execute: jest.fn() };
   const checkout = { execute: jest.fn() };
   const useCase = new CreateOrderUseCase(orderRepository as any, offeredMethods as any, checkout as any);
-  const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
-  const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', is_available: true };
+  const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', sold_out: false };
+  const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', sold_out: false };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -147,7 +147,7 @@ describe('CreateOrderUseCase', () => {
   });
 
   it('debe lanzar 409 PRODUCTS_UNAVAILABLE con details y no guardar nada', async () => {
-    tx.findProducts.mockResolvedValue([{ ...sandwich, is_available: false }]);
+    tx.findProducts.mockResolvedValue([{ ...sandwich, sold_out: true }]);
 
     const error: any = await useCase.execute('t1', 'palermo', dto()).catch((e) => e);
 

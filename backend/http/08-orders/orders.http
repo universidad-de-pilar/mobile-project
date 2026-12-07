@@ -20,13 +20,14 @@ GET {{baseUrl}}/stores
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Producto disponible para el pedido
+### Producto del menu del local para el pedido.
+# Prerrequisito: correr 14-menus (el local debe tener un menu con el producto).
 # @name products
-GET {{baseUrl}}/products?store_id={{storeId}}&is_available=true
+GET {{baseUrl}}/products?store_id={{storeId}}
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Crear pedido como cliente publico (guarda order_id)
+### Crear pedido como cliente publico. El producto tiene que estar en el menu del local y no estar agotado.
 # @name newOrder
 POST {{baseUrl}}/public/stores/centro/orders
 X-Tenant-Slug: {{tenant}}

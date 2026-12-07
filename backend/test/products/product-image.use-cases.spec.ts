@@ -11,8 +11,8 @@ const expectCode = async (promise: Promise<unknown>, type: any, code: string) =>
 };
 
 const row = (extra: object = {}) => ({
-  product_id: 'p1', store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-  price: '1500.00', image_path: null, is_available: true, sort_order: 0,
+  product_id: 'p1', category_id: 'c1', name: 'Agua', description: null,
+  price: '1500.00', image_path: null,
   created_at: new Date(), updated_at: new Date(), ...extra,
 });
 

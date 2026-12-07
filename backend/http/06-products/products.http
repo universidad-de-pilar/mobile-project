@@ -20,25 +20,30 @@ GET {{baseUrl}}/stores
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Categoria para el producto (guarda category_id)
+### Categoria para el producto (guarda category_id; todas las del tenant)
 # @name categories
-GET {{baseUrl}}/categories?store_id={{storeId}}
+GET {{baseUrl}}/categories
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Listar productos (filtros opcionales)
-GET {{baseUrl}}/products?store_id={{storeId}}&category_id={{categoryId}}&is_available=true
+### Listar productos del local (menu + agotado)
+GET {{baseUrl}}/products?store_id={{storeId}}&category_id={{categoryId}}
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Crear producto (guarda product_id)
+### Listar todos los productos del tenant (sin store_id, solo dueno/root)
+GET {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Crear producto (guarda product_id). Nace fuera de todo menu: se publica con 14-menus.
 # @name newProduct
 POST {{baseUrl}}/products
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "store_id": "{{storeId}}", "category_id": "{{categoryId}}", "name": "Papas fritas", "description": "Porcion grande", "price": "2900.00", "is_available": true, "sort_order": 9 }
+{ "category_id": "{{categoryId}}", "name": "Papas fritas", "description": "Porcion grande", "price": "2900.00", "sku": "PAPAS-001" }
 
 ### Precio invalido (400)
 POST {{baseUrl}}/products
@@ -46,28 +51,36 @@ X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "store_id": "{{storeId}}", "category_id": "{{categoryId}}", "name": "Gratis", "price": "0" }
+{ "category_id": "{{categoryId}}", "name": "Gratis", "price": "0", "sku": "GRATIS-001" }
 
-### Detalle del producto
+### Detalle del producto (sin sold_out)
 GET {{baseUrl}}/products/{{productId}}
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Editar producto (ocultarlo del catalogo)
+### Editar producto (precio)
 PATCH {{baseUrl}}/products/{{productId}}
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "price": "3100.00", "is_available": false }
+{ "price": "3100.00" }
 
-### Volver a mostrarlo (07-public y 08-orders necesitan un producto disponible)
-PATCH {{baseUrl}}/products/{{productId}}
+### Marcar agotado en el local (idempotente; el producto tiene que estar en el menu)
+PUT {{baseUrl}}/products/{{productId}}/stores/{{storeId}}/availability
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "is_available": true }
+{ "sold_out": true }
+
+### Desmarcar agotado en el local
+PUT {{baseUrl}}/products/{{productId}}/stores/{{storeId}}/availability
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "sold_out": false }
 
 ### Subir imagen (PUT multipart, campo file)
 PUT {{baseUrl}}/products/{{productId}}/image

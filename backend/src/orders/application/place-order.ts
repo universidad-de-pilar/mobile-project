@@ -38,7 +38,7 @@ export async function placeOrder(
             const product = byId.get(item.product_id);
             if (!product){
                 details.push({ product_id: item.product_id, reason: 'not_found' });
-            } else if (!product.is_available){
+            } else if (product.sold_out){
                 details.push({ product_id: item.product_id, name: product.name, reason: 'unavailable' });
             }
         }

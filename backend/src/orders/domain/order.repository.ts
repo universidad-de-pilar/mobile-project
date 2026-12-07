@@ -18,7 +18,8 @@ export interface OrderProduct {
     category_id: string;
     name: string;
     price: string;
-    is_available: boolean;
+    // Estado por local: el producto esta en el menu pero agotado en ese local.
+    sold_out: boolean;
 }
 
 export interface OrderProductSlot { product_id: string; days: number; start: string; end: string }

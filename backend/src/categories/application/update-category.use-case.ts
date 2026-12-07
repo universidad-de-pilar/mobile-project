@@ -27,7 +27,7 @@ export class UpdateCategoryUseCase {
             });
         } catch (error) {
             if (error instanceof CategoryNameTakenError){
-                throw new ConflictException({ statusCode: 409, message: 'Category name already exists in this store', error: 'Conflict', code: 'CATEGORY_NAME_TAKEN' });
+                throw new ConflictException({ statusCode: 409, message: 'Category name already exists in this tenant', error: 'Conflict', code: 'CATEGORY_NAME_TAKEN' });
             }
             throw error;
         }

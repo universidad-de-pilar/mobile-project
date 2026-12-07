@@ -9,9 +9,6 @@ export class ProductOrmEntity {
     tenant_id: string;
 
     @Column({type: 'uuid'})
-    store_id: string;
-
-    @Column({type: 'uuid'})
     category_id: string;
 
     @Column({type: 'varchar', length: 80})
@@ -26,14 +23,8 @@ export class ProductOrmEntity {
     @Column({type: 'varchar', length: 255, nullable: true})
     image_path: string | null;
 
-    @Column({type: 'boolean', default: true})
-    is_available: boolean;
-
     @Column({type: 'varchar', length: 64, nullable: true})
     sku: string | null;
-
-    @Column({type: 'int', default: 0})
-    sort_order: number;
 
     @CreateDateColumn({type: 'timestamptz', name: 'created_at'})
     created_at: Date;

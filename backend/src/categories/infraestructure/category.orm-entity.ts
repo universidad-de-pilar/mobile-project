@@ -8,9 +8,6 @@ export class CategoryOrmEntity {
     @Column({type: 'uuid'})
     tenant_id: string;
 
-    @Column({type: 'uuid'})
-    store_id: string;
-
     @Column({type: 'varchar', length: 80})
     name: string;
 

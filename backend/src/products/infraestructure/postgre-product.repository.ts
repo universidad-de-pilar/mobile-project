@@ -14,14 +14,11 @@ const pgCode = (error: any): string | undefined => error?.driverError?.code ?? e
 
 const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlot[], prices: ConditionalPrice[]): Product => ({
     product_id: row.product_id,
-    store_id: row.store_id,
     category_id: row.category_id,
     name: row.name,
     description: row.description,
     price: row.price,
     image_path: row.image_path,
-    is_available: row.is_available,
-    sort_order: row.sort_order,
     sku: row.sku,
     tags,
     slots,
@@ -38,19 +35,41 @@ export class PostgreProductRepository implements IProductRepository{
         private readonly productDb: Repository<ProductOrmEntity>
     ){}
 
+    // Con store_id: productos del menu del local, en el orden del menu y con el agotado por lote.
+    // Sin store_id: todos los productos del tenant (entidad de tenant), por nombre.
     async findAll(tenantId: string, filters: ProductFilters): Promise<Product[]> {
-        const rows = await this.productDb.find({
-            where: {
-                tenant_id: tenantId,
-                store_id: filters.store_id,
-                ...(filters.category_id !== undefined && { category_id: filters.category_id }),
-                ...(filters.is_available !== undefined && { is_available: filters.is_available }),
-            },
-            order: { sort_order: 'ASC', name: 'ASC' },
-        });
-        return this.withDetails(tenantId, rows);
+        if (filters.store_id === undefined) {
+            const rows = await this.productDb.find({
+                where: {
+                    tenant_id: tenantId,
+                    ...(filters.category_id !== undefined && { category_id: filters.category_id }),
+                },
+                order: { name: 'ASC' },
+            });
+            return this.withDetails(tenantId, rows);
+        }
+
+        const categoryFilter = filters.category_id !== undefined ? ' AND p.category_id = $3' : '';
+        const params = filters.category_id !== undefined
+            ? [tenantId, filters.store_id, filters.category_id]
+            : [tenantId, filters.store_id];
+        const rows = await this.productDb.manager.query(
+            `SELECT p.*, (so.product_id IS NOT NULL) AS sold_out
+             FROM menu_stores ms
+             JOIN menu_items mi ON mi.menu_id = ms.menu_id AND mi.tenant_id = ms.tenant_id
+             JOIN products p ON p.product_id = mi.product_id AND p.tenant_id = mi.tenant_id
+             LEFT JOIN product_store_sold_out so ON so.product_id = p.product_id AND so.store_id = ms.store_id
+             WHERE ms.tenant_id = $1 AND ms.store_id = $2${categoryFilter}
+             ORDER BY mi.sort_order, p.name, p.product_id`,
+            params,
+        );
+        const products = await this.withDetails(tenantId, rows);
+        // El agotado viene en la misma consulta por lote que los productos (sin N+1).
+        const soldOut = new Map(rows.map((row: { product_id: string; sold_out: boolean }) => [row.product_id, row.sold_out]));
+        return products.map((product) => ({ ...product, sold_out: Boolean(soldOut.get(product.product_id)) }));
     }
 
+    // F4: el producto es del tenant; el detalle no incluye sold_out.
     async findOne(tenantId: string, productId: string): Promise<Product | null> {
         const row = await this.productDb.findOne({ where: { product_id: productId, tenant_id: tenantId } });
         if (!row) {
@@ -60,26 +79,26 @@ export class PostgreProductRepository implements IProductRepository{
         return product;
     }
 
-    // Inner join: categories without available products do not appear.
+    // Las categorias se derivan de los productos incluidos en el menu y se excluyen los agotados del local.
     // Las etiquetas y franjas se cargan aparte (withDetails) para no tocar la consulta caliente ni su indice.
     findCatalog(tenantId: string, storeId: string): Promise<CatalogLine[]> {
         return this.productDb.manager.query(
             `SELECT c.category_id, c.name AS category_name, p.product_id, p.name, p.description, p.price, p.image_path
-             FROM products p JOIN categories c ON c.category_id = p.category_id AND c.tenant_id = p.tenant_id
-             WHERE p.tenant_id = $1 AND p.store_id = $2 AND p.is_available = true
-             ORDER BY c.sort_order, c.name, c.category_id, p.sort_order, p.name, p.product_id`,
+             FROM menu_stores ms
+             JOIN menu_items mi ON mi.menu_id = ms.menu_id AND mi.tenant_id = ms.tenant_id
+             JOIN products p ON p.product_id = mi.product_id AND p.tenant_id = mi.tenant_id
+             JOIN categories c ON c.category_id = p.category_id AND c.tenant_id = p.tenant_id
+             LEFT JOIN product_store_sold_out so ON so.product_id = p.product_id AND so.store_id = ms.store_id
+             WHERE ms.tenant_id = $1 AND ms.store_id = $2 AND so.product_id IS NULL
+             ORDER BY c.sort_order, c.name, c.category_id, mi.sort_order, p.name, p.product_id`,
             [tenantId, storeId],
         );
     }
 
-    countByStore(tenantId: string, storeId: string): Promise<number> {
-        return this.productDb.count({ where: { tenant_id: tenantId, store_id: storeId } });
-    }
-
-    async isCategoryOfStore(tenantId: string, categoryId: string, storeId: string): Promise<boolean> {
+    async isCategoryOfTenant(tenantId: string, categoryId: string): Promise<boolean> {
         const rows = await this.productDb.manager.query(
-            'SELECT 1 FROM categories WHERE category_id = $1 AND tenant_id = $2 AND store_id = $3 LIMIT 1',
-            [categoryId, tenantId, storeId],
+            'SELECT 1 FROM categories WHERE category_id = $1 AND tenant_id = $2 LIMIT 1',
+            [categoryId, tenantId],
         );
         return rows.length > 0;
     }
@@ -309,5 +328,21 @@ export class PostgreProductRepository implements IProductRepository{
         }
         const result = await this.productDb.delete({ product_id: productId, tenant_id: tenantId });
         return result.affected === 0 ? null : product;
+    }
+
+    // Idempotente: marcar agotado inserta una sola vez; desmarcar borra si existe.
+    async setSoldOut(tenantId: string, productId: string, storeId: string, soldOut: boolean): Promise<void> {
+        if (soldOut) {
+            await this.productDb.manager.query(
+                `INSERT INTO product_store_sold_out (product_id, store_id, tenant_id)
+                 VALUES ($1, $2, $3) ON CONFLICT (product_id, store_id) DO NOTHING`,
+                [productId, storeId, tenantId],
+            );
+            return;
+        }
+        await this.productDb.manager.query(
+            'DELETE FROM product_store_sold_out WHERE product_id = $1 AND store_id = $2 AND tenant_id = $3',
+            [productId, storeId, tenantId],
+        );
     }
 }

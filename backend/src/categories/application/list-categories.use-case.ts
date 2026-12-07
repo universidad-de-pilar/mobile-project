@@ -13,9 +13,14 @@ export class ListCategoriesUseCase {
         private readonly tenantRepository: ITenantRepository,
     ){}
 
-    async execute(tenantId: string, storeId: string, userId: string){
+    async execute(tenantId: string, storeId: string | undefined, userId: string){
 
-        if (!(await this.tenantRepository.isStoreOfTenant(tenantId, storeId)) || !(await canAccessStore(this.tenantRepository, tenantId, userId, storeId))){
+        if (storeId !== undefined){
+            if (!(await this.tenantRepository.isStoreOfTenant(tenantId, storeId)) || !(await canAccessStore(this.tenantRepository, tenantId, userId, storeId))){
+                throw new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });
+            }
+        } else if ((await this.tenantRepository.allowedStoreIds(tenantId, userId)) !== null){
+            // El empleado necesita store_id; sin el se ocultan las categorias del tenant.
             throw new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });
         }
 

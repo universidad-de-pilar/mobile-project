@@ -9,14 +9,13 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 const IsDefinedIfSent = () => ValidateIf((_, value) => value !== undefined);
 
 export class ListCategoriesQueryDto {
+    // Opcional para owner/root; obligatorio para el empleado (lo resuelve el caso de uso).
+    @IsOptional()
     @IsUUID()
-    store_id: string;
+    store_id?: string;
 }
 
 export class CreateCategoryDto {
-    @IsUUID()
-    store_id: string;
-
     @Transform(trim)
     @IsString()
     @Length(1, 80)

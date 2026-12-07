@@ -1,12 +1,16 @@
 import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 import { ListProductsQueryDto } from 'src/products/api/dto/product.dto';
 import { CreateProductUseCase } from 'src/products/application/create-product.use-case';
 import { DeleteProductUseCase } from 'src/products/application/delete-product.use-case';
 import { GetProductUseCase } from 'src/products/application/get-product.use-case';
 import { ListProductsUseCase } from 'src/products/application/list-products.use-case';
+import { SetProductStoreAvailabilityUseCase } from 'src/products/application/set-product-store-availability.use-case';
 import { UpdateProductUseCase } from 'src/products/application/update-product.use-case';
 import { toProductResponse } from 'src/products/domain/product.entity';
+
+const errorsOf = (cls: any, body: object) => validateSync(plainToInstance(cls, body)).map((e) => e.property);
 
 const expectCode = async (promise: Promise<unknown>, type: any, code?: string) => {
   const error: any = await promise.catch((e) => e);
@@ -15,8 +19,8 @@ const expectCode = async (promise: Promise<unknown>, type: any, code?: string) =
 };
 
 const row = (extra: object = {}) => ({
-  product_id: 'p1', store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-  price: '1500.00', image_path: null, is_available: true, sort_order: 0, sku: 'AG-1', tags: [], slots: [], prices: [],
+  product_id: 'p1', category_id: 'c1', name: 'Agua', description: null,
+  price: '1500.00', image_path: null, sku: 'AG-1', tags: [], slots: [], prices: [],
   created_at: new Date(), updated_at: new Date(), ...extra,
 });
 
@@ -32,18 +36,17 @@ const TAGS = [
 
 describe('Products use cases', () => {
   const productRepository = {
-    findAll: jest.fn(), findOne: jest.fn(), countByStore: jest.fn(), isCategoryOfStore: jest.fn(), skuTaken: jest.fn(),
-    create: jest.fn(), update: jest.fn(), delete: jest.fn(), listTags: jest.fn(),
+    findAll: jest.fn(), findOne: jest.fn(), isCategoryOfTenant: jest.fn(), skuTaken: jest.fn(),
+    create: jest.fn(), update: jest.fn(), delete: jest.fn(), listTags: jest.fn(), setSoldOut: jest.fn(),
   };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
-  const input = { store_id: 's1', category_id: 'c1', name: 'Agua', price: '1500.00', sku: 'AG-1' };
+  const input = { category_id: 'c1', name: 'Agua', price: '1500.00', sku: 'AG-1' };
 
   beforeEach(() => {
     jest.clearAllMocks();
     tenantRepository.isStoreOfTenant.mockResolvedValue(true);
     tenantRepository.allowedStoreIds.mockResolvedValue(null);
-    productRepository.isCategoryOfStore.mockResolvedValue(true);
-    productRepository.countByStore.mockResolvedValue(0);
+    productRepository.isCategoryOfTenant.mockResolvedValue(true);
     productRepository.create.mockResolvedValue(row());
     productRepository.skuTaken.mockResolvedValue(false);
     productRepository.listTags.mockResolvedValue(TAGS);
@@ -70,19 +73,23 @@ describe('Products use cases', () => {
       expect(response.prices).toEqual([{ amount: '1200.00', from: '2026-12-01', to: null, slots: [] }]);
       expect(toProductResponse(row({ prices: undefined }) as any).prices).toEqual([]);
     });
+
+    it('debe incluir sold_out solo cuando viene definido', () => {
+      expect(toProductResponse(row({ sold_out: false }) as any).sold_out).toBe(false);
+      expect(toProductResponse(row() as any)).not.toHaveProperty('sold_out');
+    });
   });
 
   describe('ListProductsQueryDto', () => {
-    const parse = (is_available: unknown) =>
-      plainToInstance(ListProductsQueryDto, { store_id: 's1', is_available }).is_available;
+    const parse = (body: object) => plainToInstance(ListProductsQueryDto, body);
 
-    it('debe convertir "false" en false y "true" en true', () => {
-      expect(parse('false')).toBe(false);
-      expect(parse('true')).toBe(true);
+    it('debe aceptar store_id y category_id opcionales', () => {
+      expect(parse({})).toEqual({});
+      expect(parse({ store_id: '8b4c7d1e-5f2a-4c3b-9d6e-1a2b3c4d5e6f' }).store_id).toBe('8b4c7d1e-5f2a-4c3b-9d6e-1a2b3c4d5e6f');
     });
 
-    it('debe dejar sin definir el filtro ausente', () => {
-      expect(parse(undefined)).toBeUndefined();
+    it('debe rechazar un store_id que no es uuid', () => {
+      expect(errorsOf(ListProductsQueryDto, { store_id: 's1' })).toEqual(['store_id']);
     });
   });
 
@@ -103,55 +110,62 @@ describe('Products use cases', () => {
       expect(productRepository.findAll).not.toHaveBeenCalled();
     });
 
-    it('debe pasar los filtros acotados al tenant y mapear la respuesta', async () => {
+    it('debe ocultar con STORE_NOT_FOUND el listado sin store_id para el empleado', async () => {
+      tenantRepository.allowedStoreIds.mockResolvedValue(['s1']);
+
+      await expectCode(useCase().execute('t1', {}, 'u1'), NotFoundException, 'STORE_NOT_FOUND');
+      expect(productRepository.findAll).not.toHaveBeenCalled();
+    });
+
+    it('debe listar todos los productos del tenant para owner/root sin store_id', async () => {
       productRepository.findAll.mockResolvedValue([row({ image_path: 'x.webp' })]);
 
-      const result: any = await useCase().execute('t1', { store_id: 's1', category_id: 'c1', is_available: false }, 'u1');
+      const result: any = await useCase().execute('t1', { category_id: 'c1' }, 'u1');
 
-      expect(productRepository.findAll).toHaveBeenCalledWith('t1', { store_id: 's1', category_id: 'c1', is_available: false });
+      expect(tenantRepository.allowedStoreIds).toHaveBeenCalledWith('t1', 'u1');
+      expect(productRepository.findAll).toHaveBeenCalledWith('t1', { category_id: 'c1' });
       expect(result[0].image_url).toBe('/media/x.webp');
+      expect(result[0]).not.toHaveProperty('sold_out');
+    });
+
+    it('debe pasar el local al repositorio y exponer sold_out del menu', async () => {
+      productRepository.findAll.mockResolvedValue([row({ sold_out: true })]);
+
+      const result: any = await useCase().execute('t1', { store_id: 's1', category_id: 'c1' }, 'u1');
+
+      expect(productRepository.findAll).toHaveBeenCalledWith('t1', { store_id: 's1', category_id: 'c1' });
+      expect(result[0].sold_out).toBe(true);
     });
   });
 
   describe('GetProductUseCase', () => {
-    const useCase = () => new GetProductUseCase(productRepository as any, tenantRepository as any);
+    const useCase = () => new GetProductUseCase(productRepository as any);
 
     it('debe fallar con PRODUCT_NOT_FOUND si no existe o es de otro tenant', async () => {
       productRepository.findOne.mockResolvedValue(null);
 
-      await expectCode(useCase().execute('t1', 'p1', 'u1'), NotFoundException, 'PRODUCT_NOT_FOUND');
+      await expectCode(useCase().execute('t1', 'p1'), NotFoundException, 'PRODUCT_NOT_FOUND');
       expect(productRepository.findOne).toHaveBeenCalledWith('t1', 'p1');
     });
 
-    it('debe devolver el producto mapeado', async () => {
+    it('debe devolver el producto mapeado sin sold_out', async () => {
       productRepository.findOne.mockResolvedValue(row());
 
-      await expect(useCase().execute('t1', 'p1', 'u1')).resolves.toMatchObject({ product_id: 'p1', image_url: null });
-    });
+      const result: any = await useCase().execute('t1', 'p1');
 
-    it('debe ocultar como PRODUCT_NOT_FOUND un producto de un local no asignado al empleado', async () => {
-      productRepository.findOne.mockResolvedValue(row({ store_id: 's1' }));
-      tenantRepository.allowedStoreIds.mockResolvedValue(['s2']);
-
-      await expectCode(useCase().execute('t1', 'p1', 'u1'), NotFoundException, 'PRODUCT_NOT_FOUND');
+      expect(result).toMatchObject({ product_id: 'p1', image_url: null });
+      expect(result).not.toHaveProperty('sold_out');
     });
   });
 
   describe('CreateProductUseCase', () => {
-    const useCase = () => new CreateProductUseCase(productRepository as any, tenantRepository as any);
+    const useCase = () => new CreateProductUseCase(productRepository as any);
 
-    it('debe fallar con STORE_NOT_FOUND si el local no es del tenant', async () => {
-      tenantRepository.isStoreOfTenant.mockResolvedValue(false);
-
-      await expectCode(useCase().execute('t1', input), NotFoundException, 'STORE_NOT_FOUND');
-      expect(productRepository.create).not.toHaveBeenCalled();
-    });
-
-    it('debe fallar con CATEGORY_NOT_FOUND si la categoria es de otro local', async () => {
-      productRepository.isCategoryOfStore.mockResolvedValue(false);
+    it('debe fallar con CATEGORY_NOT_FOUND si la categoria es de otro tenant', async () => {
+      productRepository.isCategoryOfTenant.mockResolvedValue(false);
 
       await expectCode(useCase().execute('t1', input), NotFoundException, 'CATEGORY_NOT_FOUND');
-      expect(productRepository.isCategoryOfStore).toHaveBeenCalledWith('t1', 'c1', 's1');
+      expect(productRepository.isCategoryOfTenant).toHaveBeenCalledWith('t1', 'c1');
       expect(productRepository.create).not.toHaveBeenCalled();
     });
 
@@ -166,12 +180,12 @@ describe('Products use cases', () => {
       expect(productRepository.create).toHaveBeenCalled();
     });
 
-    it('debe aplicar defaults: disponible, sort_order 0, descripcion null, nombre recortado, sin etiquetas, sin franjas y sin precios', async () => {
+    it('debe aplicar defaults: descripcion null, nombre recortado, sin etiquetas, sin franjas y sin precios', async () => {
       await useCase().execute('t1', { ...input, name: '  Agua  ', sku: ' AG-1 ' });
 
       expect(productRepository.create).toHaveBeenCalledWith('t1', {
-        store_id: 's1', category_id: 'c1', name: 'Agua', description: null,
-        price: '1500.00', is_available: true, sort_order: 0, sku: 'AG-1', tag_codes: [], slots: [], prices: [],
+        category_id: 'c1', name: 'Agua', description: null,
+        price: '1500.00', sku: 'AG-1', tag_codes: [], slots: [], prices: [],
       });
       expect(productRepository.skuTaken).toHaveBeenCalledWith('t1', 'AG-1');
     });
@@ -268,18 +282,11 @@ describe('Products use cases', () => {
       expect(productRepository.create).not.toHaveBeenCalled();
     });
 
-    it('debe fallar con PRODUCT_LIMIT_REACHED al llegar a 200 productos', async () => {
-      productRepository.countByStore.mockResolvedValue(200);
-
-      await expectCode(useCase().execute('t1', input), UnprocessableEntityException, 'PRODUCT_LIMIT_REACHED');
-      expect(productRepository.create).not.toHaveBeenCalled();
-    });
-
-    it('debe permitir crear con 199 productos', async () => {
-      productRepository.countByStore.mockResolvedValue(199);
-
+    it('el alta ya no aplica el tope de productos: el tope es por menu', async () => {
       await expect(useCase().execute('t1', input)).resolves.toMatchObject({ product_id: 'p1', image_url: null });
-      expect(productRepository.countByStore).toHaveBeenCalledWith('t1', 's1');
+
+      expect(productRepository).not.toHaveProperty('countByStore');
+      expect(productRepository.create).toHaveBeenCalled();
     });
 
     it('debe validar y guardar las franjas enviadas', async () => {
@@ -333,13 +340,14 @@ describe('Products use cases', () => {
     });
 
     it('debe actualizar acotado al tenant, recortando el nombre y sin claves undefined', async () => {
-      productRepository.update.mockResolvedValue(row({ is_available: false }));
+      productRepository.update.mockResolvedValue(row({ name: 'Soda' }));
 
-      const result: any = await useCase().execute('t1', 'p1', { name: ' Soda ', is_available: false, price: undefined });
+      const result: any = await useCase().execute('t1', 'p1', { name: ' Soda ', price: undefined });
 
-      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { name: 'Soda', is_available: false });
-      expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name', 'is_available']);
-      expect(result.is_available).toBe(false);
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { name: 'Soda' });
+      expect(Object.keys(productRepository.update.mock.calls[0][2])).toEqual(['name']);
+      expect(result.name).toBe('Soda');
+      expect(result).not.toHaveProperty('is_available');
     });
 
     it('debe fallar con SKU_REQUIRED si el producto no tiene SKU y la peticion no lo envia', async () => {
@@ -494,12 +502,12 @@ describe('Products use cases', () => {
       await expectCode(useCase().execute('t1', 'p1', { name: 'Soda' }), NotFoundException, 'PRODUCT_NOT_FOUND');
     });
 
-    it('al cambiar de categoria debe validar que sea del local del producto', async () => {
+    it('al cambiar de categoria debe validar que sea del tenant', async () => {
       productRepository.findOne.mockResolvedValue(row());
-      productRepository.isCategoryOfStore.mockResolvedValue(false);
+      productRepository.isCategoryOfTenant.mockResolvedValue(false);
 
       await expectCode(useCase().execute('t1', 'p1', { category_id: 'c2' }), NotFoundException, 'CATEGORY_NOT_FOUND');
-      expect(productRepository.isCategoryOfStore).toHaveBeenCalledWith('t1', 'c2', 's1');
+      expect(productRepository.isCategoryOfTenant).toHaveBeenCalledWith('t1', 'c2');
       expect(productRepository.update).not.toHaveBeenCalled();
     });
 
@@ -509,13 +517,51 @@ describe('Products use cases', () => {
       await expectCode(useCase().execute('t1', 'p1', { category_id: 'c2' }), NotFoundException, 'PRODUCT_NOT_FOUND');
     });
 
-    it('debe cambiar de categoria si es del mismo local', async () => {
+    it('debe cambiar de categoria si es del tenant', async () => {
       productRepository.findOne.mockResolvedValue(row());
       productRepository.update.mockResolvedValue(row({ category_id: 'c2' }));
 
       await useCase().execute('t1', 'p1', { category_id: 'c2' });
 
       expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { category_id: 'c2' });
+    });
+  });
+
+  describe('SetProductStoreAvailabilityUseCase', () => {
+    const useCase = () => new SetProductStoreAvailabilityUseCase(productRepository as any, tenantRepository as any);
+
+    it('debe marcar agotado on idempotente y devolver el estado', async () => {
+      await expect(useCase().execute('t1', 'p1', 's1', true, 'u1')).resolves.toEqual({ product_id: 'p1', store_id: 's1', sold_out: true });
+
+      expect(tenantRepository.isStoreOfTenant).toHaveBeenCalledWith('t1', 's1');
+      expect(productRepository.setSoldOut).toHaveBeenCalledWith('t1', 'p1', 's1', true);
+    });
+
+    it('debe desmarcar agotado con DELETE', async () => {
+      await useCase().execute('t1', 'p1', 's1', false, 'u1');
+
+      expect(productRepository.setSoldOut).toHaveBeenCalledWith('t1', 'p1', 's1', false);
+    });
+
+    it('debe fallar con STORE_NOT_FOUND si el local no es del tenant', async () => {
+      tenantRepository.isStoreOfTenant.mockResolvedValue(false);
+
+      await expectCode(useCase().execute('t1', 'p1', 's1', true, 'u1'), NotFoundException, 'STORE_NOT_FOUND');
+      expect(productRepository.setSoldOut).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con STORE_NOT_FOUND si el empleado no tiene asignado el local', async () => {
+      tenantRepository.allowedStoreIds.mockResolvedValue(['s2']);
+
+      await expectCode(useCase().execute('t1', 'p1', 's1', true, 'u1'), NotFoundException, 'STORE_NOT_FOUND');
+      expect(productRepository.setSoldOut).not.toHaveBeenCalled();
+    });
+
+    it('debe fallar con PRODUCT_NOT_FOUND si el producto no es del tenant', async () => {
+      productRepository.findOne.mockResolvedValue(null);
+
+      await expectCode(useCase().execute('t1', 'p1', 's1', true, 'u1'), NotFoundException, 'PRODUCT_NOT_FOUND');
+      expect(productRepository.setSoldOut).not.toHaveBeenCalled();
     });
   });
 

@@ -11,10 +11,16 @@ class PostgreOrderTransaction implements IOrderTransaction {
 
     constructor(private readonly manager: EntityManager){}
 
+    // Productos del menu del local (fuera del menu = no se devuelve) + agotado por local.
     findProducts(tenantId: string, storeId: string, productIds: string[]): Promise<OrderProduct[]> {
         return this.manager.query(
-            `SELECT product_id, category_id, name, price, is_available FROM products
-             WHERE tenant_id = $1 AND store_id = $2 AND product_id = ANY($3::uuid[])`,
+            `SELECT p.product_id, p.category_id, p.name, p.price,
+                    (so.product_id IS NOT NULL) AS sold_out
+             FROM menu_stores ms
+             JOIN menu_items mi ON mi.menu_id = ms.menu_id AND mi.tenant_id = ms.tenant_id
+             JOIN products p ON p.product_id = mi.product_id AND p.tenant_id = mi.tenant_id
+             LEFT JOIN product_store_sold_out so ON so.product_id = p.product_id AND so.store_id = ms.store_id
+             WHERE ms.tenant_id = $1 AND ms.store_id = $2 AND p.product_id = ANY($3::uuid[])`,
             [tenantId, storeId, productIds],
         );
     }

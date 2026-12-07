@@ -48,7 +48,7 @@ export class UpdateProductUseCase {
         }
 
         if (changes.category_id !== undefined){
-            if (!(await this.productRepository.isCategoryOfStore(tenantId, changes.category_id, current.store_id))){
+            if (!(await this.productRepository.isCategoryOfTenant(tenantId, changes.category_id))){
                 throw categoryNotFound();
             }
         }

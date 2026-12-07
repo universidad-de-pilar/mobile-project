@@ -12,7 +12,6 @@ const FOREIGN_KEY_VIOLATION = '23503';
 
 const toCategory = (row: CategoryOrmEntity, slots: AvailabilitySlot[]): Category => ({
     category_id: row.category_id,
-    store_id: row.store_id,
     name: row.name,
     sort_order: row.sort_order,
     slots,
@@ -30,16 +29,26 @@ export class PostgreCategoryRepository implements ICategoryRepository{
         private readonly categoryDb: Repository<CategoryOrmEntity>
     ){}
 
-    async findAll(tenantId: string, storeId: string): Promise<Category[]> {
-        const rows = await this.categoryDb.find({
-            where: { tenant_id: tenantId, store_id: storeId },
-            order: { sort_order: 'ASC', name: 'ASC' },
-        });
+    // Sin local: todas las categorias del tenant. Con local: las derivadas de los productos de su menu.
+    async findAll(tenantId: string, storeId?: string): Promise<Category[]> {
+        const rows = storeId === undefined
+            ? await this.categoryDb.find({ where: { tenant_id: tenantId }, order: { sort_order: 'ASC', name: 'ASC' } })
+            : await this.categoryDb.manager.query(
+                `SELECT c.category_id, c.tenant_id, c.name, c.sort_order, c.created_at, c.updated_at
+                 FROM menu_stores ms
+                 JOIN menu_items mi ON mi.menu_id = ms.menu_id AND mi.tenant_id = ms.tenant_id
+                 JOIN products p ON p.product_id = mi.product_id AND p.tenant_id = mi.tenant_id
+                 JOIN categories c ON c.category_id = p.category_id AND c.tenant_id = p.tenant_id
+                 WHERE ms.tenant_id = $1 AND ms.store_id = $2
+                 GROUP BY c.category_id
+                 ORDER BY c.sort_order, c.name, c.category_id`,
+                [tenantId, storeId],
+            );
         if (rows.length === 0) {
             return [];
         }
-        const slotsByCategory = await this.slotsByCategory(tenantId, rows.map((row) => row.category_id));
-        return rows.map((row) => toCategory(row, slotsByCategory.get(row.category_id) ?? []));
+        const slotsByCategory = await this.slotsByCategory(tenantId, rows.map((row: CategoryOrmEntity) => row.category_id));
+        return rows.map((row: CategoryOrmEntity) => toCategory(row, slotsByCategory.get(row.category_id) ?? []));
     }
 
     // Una sola consulta por lote (sin N+1); TIME '24:00:00' queda como "24:00".
@@ -74,6 +83,14 @@ export class PostgreCategoryRepository implements ICategoryRepository{
 
         // La categoria y sus franjas se persisten o se revierten juntos.
         const found = await this.categoryDb.manager.transaction(async (manager) => {
+            // F4-N2: el lock serializa PATCH concurrentes antes de reemplazar las franjas (espejo de F3-D-6).
+            const locked = await manager.query(
+                'SELECT category_id FROM categories WHERE category_id = $1 AND tenant_id = $2 FOR UPDATE',
+                [categoryId, tenantId],
+            );
+            if (locked.length === 0) {
+                return false;
+            }
             const repo = manager.getRepository(CategoryOrmEntity);
             if (Object.keys(changes).length > 0) {
                 try {

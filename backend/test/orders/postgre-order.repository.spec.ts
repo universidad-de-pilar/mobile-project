@@ -32,6 +32,23 @@ describe('PostgreOrderRepository', () => {
   });
 
   describe('franjas del pedido', () => {
+    it('debe leer los productos del menu del local con el agotado por lote', async () => {
+      manager.query.mockResolvedValue([
+        { product_id: 'p1', category_id: 'c1', name: 'Agua', price: '1500.00', sold_out: false },
+      ]);
+
+      const rows = await repository.transaction((tx) => tx.findProducts('t1', 's1', ['p1', 'p2']));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('FROM menu_stores ms');
+      expect(sql).toContain('JOIN menu_items mi');
+      expect(sql).toContain('LEFT JOIN product_store_sold_out so');
+      expect(sql).toContain('(so.product_id IS NOT NULL) AS sold_out');
+      expect(sql).toContain('p.product_id = ANY($3::uuid[])');
+      expect(params).toEqual(['t1', 's1', ['p1', 'p2']]);
+      expect(rows).toEqual([{ product_id: 'p1', category_id: 'c1', name: 'Agua', price: '1500.00', sold_out: false }]);
+    });
+
     it('debe leer las franjas de producto por lote y dejar la hora como HH:MM', async () => {
       manager.query.mockResolvedValue([
         { product_id: 'p1', days: 1, start: '08:00:00', end: '24:00:00' },

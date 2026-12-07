@@ -18,8 +18,8 @@ describe('CreateBackofficeOrderUseCase', () => {
   const orderRepository = { findStoreById: jest.fn(), transaction: jest.fn((work: any) => work(tx)) };
   const tenantRepository = { allowedStoreIds: jest.fn() };
   const useCase = new CreateBackofficeOrderUseCase(orderRepository as any, tenantRepository as any);
-  const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', is_available: true };
-  const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', is_available: true };
+  const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', sold_out: false };
+  const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', sold_out: false };
 
   const dto = (extra: object = {}) => ({
     store_id: 's1',
@@ -111,7 +111,7 @@ describe('CreateBackofficeOrderUseCase', () => {
   });
 
   it('debe lanzar 409 PRODUCTS_UNAVAILABLE y no guardar nada si un producto no esta disponible o no existe', async () => {
-    tx.findProducts.mockResolvedValue([{ ...sandwich, is_available: false }]);
+    tx.findProducts.mockResolvedValue([{ ...sandwich, sold_out: true }]);
 
     const error: any = await useCase.execute('t1', 'u1', dto()).catch((e) => e);
 
