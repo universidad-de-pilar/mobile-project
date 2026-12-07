@@ -20,6 +20,8 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Cambia en el catálogo avanzado F2 (sin RF) | `stores` (columna `timezone`, sección 5.2) |
 | Nuevas en el catálogo avanzado F2 (sin RF) | `product_availability_slots` (sección 6.14) y `category_availability_slots` (sección 6.15) |
 | Nuevas en el catálogo avanzado F3 (sin RF) | `product_prices` (sección 6.16) y `product_price_slots` (sección 6.17); el precio base sigue en `products.price` |
+| Cambia en el catálogo avanzado F4 (sin RF) | `categories` y `products` dejan de colgar del local: se quitan `categories.store_id`, `products.store_id`, `products.is_available` y `products.sort_order`; el nombre de categoría pasa a ser único por tenant (secciones 6.1 y 6.2) |
+| Nuevas en el catálogo avanzado F4 (sin RF) | `menus` (6.18), `menu_stores` (6.19), `menu_items` (6.20) y `product_store_sold_out` (6.21) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -38,8 +40,15 @@ erDiagram
     permissions ||--o{ roles_permissions : "incluido"
     users ||--o{ users_stores : "asignado"
     stores ||--o{ users_stores : "empleados"
-    stores ||--o{ categories : "catalogo"
-    stores ||--o{ products : "catalogo"
+    tenants ||--o{ categories : "catalogo"
+    tenants ||--o{ products : "catalogo"
+    tenants ||--o{ menus : "menus"
+    menus ||--o{ menu_stores : "asignado a"
+    stores ||--o{ menu_stores : "recibe"
+    menus ||--o{ menu_items : "contiene"
+    products ||--o{ menu_items : "incluido en"
+    products ||--o{ product_store_sold_out : "agotado en"
+    stores ||--o{ product_store_sold_out : "agotado aqui"
     tenants ||--o{ media_items : "biblioteca"
     tenants ||--o{ playlists : "playlists"
     playlists ||--o{ playlist_items : "items"
@@ -97,21 +106,17 @@ erDiagram
     categories {
         uuid category_id PK
         uuid tenant_id FK
-        uuid store_id FK
         varchar name
         int sort_order
     }
     products {
         uuid product_id PK
         uuid tenant_id FK
-        uuid store_id FK
         uuid category_id FK
         varchar name
         varchar description
         numeric price
         varchar image_path
-        boolean is_available
-        int sort_order
         varchar sku
     }
     tags {
@@ -159,6 +164,27 @@ erDiagram
         smallint days "bitmask lunes=1 ... domingo=64"
         time start_time "hora local del local"
         time end_time "fin exclusivo, admite 24:00"
+    }
+    menus {
+        uuid menu_id PK
+        uuid tenant_id FK
+        varchar name "no unico"
+    }
+    menu_stores {
+        uuid menu_id PK "ON DELETE CASCADE"
+        uuid store_id PK "UNIQUE: un local, un menu"
+        uuid tenant_id FK
+    }
+    menu_items {
+        uuid menu_id PK "ON DELETE CASCADE"
+        uuid product_id PK "ON DELETE CASCADE"
+        uuid tenant_id FK
+        int sort_order
+    }
+    product_store_sold_out {
+        uuid product_id PK "ON DELETE CASCADE"
+        uuid store_id PK "ON DELETE CASCADE"
+        uuid tenant_id FK
     }
     media_items {
         uuid media_id PK
@@ -275,8 +301,8 @@ erDiagram
 
 | Decisión | Motivo | Cómo evoluciona en R2 |
 | --- | --- | --- |
-| El catálogo (categorías y productos) y la playlist cuelgan del **local** (`store_id`), no solo del tenant | RF-010 pide nombre de categoría único por local y RF-014 devuelve el catálogo de un local. | Varios locales por tenant ya funcionan sin cambios. |
-| El catálogo (categorías y productos) cuelga del **local**, pero la biblioteca de medios y las playlists cuelgan del **tenant** | Un medio y una playlist se reutilizan entre locales y pantallas; la pantalla sigue siendo de un local. | Sin cambios. |
+| El catálogo (categorías y productos) cuelga del **tenant**; el **menú** del tenant elige qué productos se ofrecen en cada local y se asigna a uno o más locales (F4-D-1, F4-D-3) | D2 mueve el catálogo al tenant para compartir productos entre locales; lo único por local es "agotado" (`product_store_sold_out`). El nombre de categoría es único por tenant. | Sin cambios: los locales de un tenant comparten catálogo y cada local tiene a lo sumo un menú. |
+| La biblioteca de medios y las playlists cuelgan del **tenant**, igual que el catálogo desde F4; la pantalla sigue siendo de un local | Un medio, una playlist y un producto se reutilizan entre locales y pantallas. | Sin cambios. |
 | La duración de una **imagen** es del item de playlist (`playlist_items.duration_seconds`), no del medio; la del **video** es la real (`media_items.duration_seconds`) | El mismo medio puede aparecer varias veces con tiempos distintos. El player usa la duración efectiva (`COALESCE(item, medio)`). | Sin cambios. |
 | No hay columna `version` de la playlist: se calcula en cada consulta (hash del contenido) | Una columna almacenada se desincroniza al borrar o cambiar filas; la playlist tiene pocas filas. | Si hubiera cientos de ítems, se cachea el hash. |
 | Número público del pedido por tenant con `tenants.last_order_number` incrementado dentro de la transacción de alta | El `UPDATE ... RETURNING` toma un bloqueo de fila: dos pedidos simultáneos del mismo tenant nunca obtienen el mismo número, sin secuencias por tenant. | Sin cambios. |
@@ -285,8 +311,9 @@ erDiagram
 | Las pantallas no se borran, solo se desactivan (`is_active`) | `orders.source_screen_id` debe seguir apuntando al origen del pedido. | La regeneración del token (R2) cambia `token` sin tocar `screen_id`. |
 | Los estados se guardan como códigos `snake_case` sin acento (`en_preparacion`) | Evita acentos en claves y en CHECK; la etiqueta en español la pone el cliente. | Sin cambios. |
 | `tags` es una referencia global sin `tenant_id` (como `permissions`) y su clave es el `code` | La lista es cerrada y la siembra la plataforma; el código es el contrato público del catálogo y evita un join para resolver etiqueta, icono y color. | Si se abre el CRUD por tenant, `tags` gana `tenant_id` y `product_tags` mantiene su forma. |
-| Las franjas de disponibilidad cuelgan de `product_id`/`category_id` + `tenant_id`, nunca de `store_id` | D2: el catálogo pasa al tenant en F4; las tablas nuevas de F2 no deben migrarse después. `tenant_id` se repite en la franja para aislar sin join al dueño (RNF-012), igual que en `product_tags`. | Sin cambios: la migración de F4 mueve `products`/`categories`, no estas tablas. |
-| Los precios condicionados cuelgan de `product_id` + `tenant_id`, nunca de `store_id`, y el base sigue en `products.price` | F3-D-1: el base es único y obligatorio por estructura; la tabla nueva guarda solo los condicionados, sin backfill. D2: no se toca cuando el catálogo pase al tenant en F4. El `tenant_id` se repite para aislar sin join al dueño (RNF-012). | Sin cambios: F4 mueve `products`/`categories`, no `product_prices`. |
+| Las franjas de disponibilidad cuelgan de `product_id`/`category_id` + `tenant_id`, nunca de `store_id` | D2: el catálogo pasa al tenant en F4; las tablas nuevas de F2 no debían migrarse después. `tenant_id` se repite en la franja para aislar sin join al dueño (RNF-012), igual que en `product_tags`. | Sin cambios: F4 ya movió `products`/`categories` al tenant; estas tablas no se migraron. |
+| Los precios condicionados cuelgan de `product_id` + `tenant_id`, nunca de `store_id`, y el base sigue en `products.price` | F3-D-1: el base es único y obligatorio por estructura; la tabla nueva guarda solo los condicionados, sin backfill. D2: no se tocó cuando el catálogo pasó al tenant en F4. El `tenant_id` se repite para aislar sin join al dueño (RNF-012). | Sin cambios: F4 ya movió `products`/`categories` al tenant; `product_prices` no se migró. |
+| Los menús y sus items cuelgan del `tenant_id`; `menu_stores` enlaza un menú con locales y `product_store_sold_out` guarda el único estado por local | F4-D-3: un local tiene a lo sumo un menú, un menú puede servir a varios locales y las categorías del catálogo público se derivan de los productos incluidos. F4-D-1: ausencia de fila en `product_store_sold_out` = disponible. `tenant_id` se repite en cada tabla para aislar sin joins (RNF-012). | Sin cambios previstos; si aparecen más estados por local, se amplía `product_store_sold_out`. |
 
 ## 4. Regla de aislamiento multi-tenant (RNF-012)
 
@@ -344,12 +371,13 @@ Todas las columnas `created_at` y `updated_at` son `TIMESTAMPTZ NOT NULL DEFAULT
 
 ### 6.1 `categories`
 
+La categoría es del **tenant** desde F4: no cuelga de un local. El script `017` quita `store_id` y reemplaza el índice de nombre por tenant.
+
 | Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
 | --- | --- | --- | --- | --- | --- |
 | `category_id` | UUID | no | `gen_random_uuid()` | PK | |
 | `tenant_id` | UUID | no | | FK `tenants` | Aislamiento. |
-| `store_id` | UUID | no | | FK `stores` | El catálogo es por local. |
-| `name` | VARCHAR(80) | no | | CHECK `length(btrim(name)) >= 1` | Nombre visible; único por local sin distinguir mayúsculas (ver índice). |
+| `name` | VARCHAR(80) | no | | CHECK `length(btrim(name)) >= 1` | Nombre visible; único por tenant sin distinguir mayúsculas (ver índice). |
 | `sort_order` | INTEGER | no | `0` | | Orden de aparición en el catálogo público; empate se resuelve por `name`. |
 | `created_at`, `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
 
@@ -357,22 +385,21 @@ Todas las columnas `created_at` y `updated_at` son `TIMESTAMPTZ NOT NULL DEFAULT
 
 | Índice | Definición | Por qué existe |
 | --- | --- | --- |
-| `uq_categories_store_name` | UNIQUE (`store_id`, `lower(name)`) | Impone "nombre único por local" (RF-010) y sirve el listado de categorías de un local. |
+| `uq_categories_tenant_name` | UNIQUE (`tenant_id`, `lower(name)`) | Impone "nombre único por tenant" (F4-D-2) y sirve el listado de categorías del comercio. Reemplaza a `uq_categories_store_name`, que el script `017` elimina. |
 
 ### 6.2 `products`
+
+El producto es del **tenant** desde F4: no cuelga de un local ni tiene `is_available` ni `sort_order`. El script `017` quita esas columnas y migra los productos a un menú por local (sección 6.18 a 6.21).
 
 | Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
 | --- | --- | --- | --- | --- | --- |
 | `product_id` | UUID | no | `gen_random_uuid()` | PK | |
 | `tenant_id` | UUID | no | | FK `tenants` | Aislamiento. |
-| `store_id` | UUID | no | | FK `stores` | El catálogo es por local. |
-| `category_id` | UUID | no | | FK `categories` `ON DELETE RESTRICT` | `RESTRICT` implementa "no se elimina una categoría con productos" (RF-010); la API lo traduce a 409. La categoría debe ser del mismo local (lo valida la aplicación). |
+| `category_id` | UUID | no | | FK `categories` `ON DELETE RESTRICT` | `RESTRICT` implementa "no se elimina una categoría con productos" (RF-010); la API lo traduce a 409. La categoría debe ser del mismo tenant (lo valida la aplicación). |
 | `name` | VARCHAR(80) | no | | CHECK `length(btrim(name)) >= 1` | Máximo 80 caracteres (RF-011). |
 | `description` | VARCHAR(500) | sí | `NULL` | | Texto opcional del catálogo. |
 | `price` | NUMERIC(12,2) | no | | CHECK `price > 0` | Precio **base** del producto: es la referencia al crear un pedido cuando ningún precio condicionado aplica (RF-011, RF-030). Los condicionados viven en `product_prices` (sección 6.16); esta columna no se migra ni se duplica. |
 | `image_path` | VARCHAR(255) | sí | `NULL` | | Ruta relativa dentro de `UPLOADS_DIR` (`<tenant_id>/products/<uuid>.<ext>`); `NULL` usa la imagen por defecto (RF-012, RF-026). Se guarda ruta y no URL para poder cambiar el origen de archivos sin migrar datos. |
-| `is_available` | BOOLEAN | no | `TRUE` | | `FALSE` oculta el producto del catálogo público y bloquea su alta en pedidos (RF-013). |
-| `sort_order` | INTEGER | no | `0` | | Orden dentro de la categoría; empate por `name`. |
 | `sku` | VARCHAR(64) | no | | UNIQUE `ux_products_tenant_sku` (`tenant_id`, `lower(sku)`) WHERE `sku IS NOT NULL` (script `003`); `NOT NULL` desde el script `004` | Código interno del producto, único por comercio (no por local) sin distinguir mayúsculas. Obligatorio en la base desde el script `004`; la API lo exige al crear y al editar. |
 | `created_at`, `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
 
@@ -380,13 +407,14 @@ Todas las columnas `created_at` y `updated_at` son `TIMESTAMPTZ NOT NULL DEFAULT
 
 | Índice | Definición | Por qué existe |
 | --- | --- | --- |
-| `ix_products_store_available` | (`store_id`, `is_available`) | Consulta caliente del catálogo público: productos disponibles de un local (RF-014); también sirve el listado del backoffice por local. |
 | `ix_products_category` | (`category_id`) | Hace barata la comprobación `RESTRICT` al borrar una categoría y el filtro por categoría. |
 | `ux_products_tenant_sku` | UNIQUE (`tenant_id`, `lower(sku)`) WHERE `sku IS NOT NULL` (script `003`) | Garantiza un SKU único por comercio sin distinguir mayúsculas aun ante altas concurrentes; ignora los productos sin SKU. |
 
 La relación con las etiquetas va por `product_tags` (sección 6.13): `products` no guarda códigos de etiqueta, de modo que una etiqueta se comparte y se consulta sin duplicar datos. La columna `gluten_free` que agregó el script `003` ya no existe: el script `014` la migró a la etiqueta `sin_tacc` y la eliminó.
 
 `products.price` sigue siendo el **precio base** (F3-D-1). Los precios condicionados por fechas y horario no se guardan acá ni se migran: viven en `product_prices` (sección 6.16) con sus franjas en `product_price_slots` (6.17). "Sin condicionados = solo el base" se modela con ausencia de filas.
+
+**F4:** "publicado en un local" = el producto está en el menú asignado a ese local (`menu_items`, sección 6.20) y no tiene fila de agotado en él (`product_store_sold_out`, 6.21). El orden por local vive en `menu_items.sort_order`; el índice caliente `ix_products_store_available` ya no existe (lo elimina `017`).
 
 ### 6.3 `media_items`, `playlists` y `playlist_items`
 
@@ -805,19 +833,97 @@ Franjas horarias de un precio condicionado (catálogo avanzado F3, sin RF); sin 
 
 El tope de 10 franjas por precio y el solape dentro de un mismo precio los valida la aplicación (el DTO corta en 10 con 400 y `validateSlots` reutilizado de F2 responde 422). El `tenant_id` se repite por RNF-012, no para seleccionar filas (`price_id` es UUID único por fila), igual que en 6.14 y 6.15.
 
+### 6.18 `menus`
+
+Menú del tenant (catálogo avanzado F4, sin RF). Elige qué productos se ofrecen y se asigna a uno o más locales. Se crea con `database/scripts/017_menus.sql` (`menus`, `menu_stores`, `menu_items` y `product_store_sold_out`).
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `menu_id` | UUID | no | `gen_random_uuid()` | PK | Clave interna; viaja en la API como `menu_id`. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `menu_stores` (RNF-012). |
+| `name` | VARCHAR(80) | no | | CHECK `length(btrim(name)) >= 1` | Nombre visible en el backoffice; **no es único** (como `playlists.name`). |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+| `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | La aplicación lo renueva al renombrar o reemplazar items/locales. |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_menus_tenant` | (`tenant_id`) | Sirve el listado de menús del backoffice y el filtro por tenant. |
+
+El borrado del menú es `CASCADE` sobre `menu_stores` y `menu_items` (F4-N3): los locales quedan sin menú, es decir, con catálogo vacío. El nombre migrado por `017` es el del local truncado a 80.
+
+### 6.19 `menu_stores`
+
+Asignación de un menú a locales (catálogo avanzado F4, sin RF). Un local tiene **a lo sumo un menú**; un menú puede servir a varios locales.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `menu_id` | UUID | no | | PK (parte 1); FK `menus(menu_id)` `ON DELETE CASCADE` | Al borrar el menú se quitan sus asignaciones. |
+| `store_id` | UUID | no | | PK (parte 2); FK `stores(store_id)` `ON DELETE CASCADE`; UNIQUE `uq_menu_stores_store` (`store_id`) | Local al que aplica el menú; al borrar el local se quitan sus asignaciones. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `menus`/`stores` (RNF-012). |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `uq_menu_stores_store` | UNIQUE (`store_id`) | Impone "un local, un menú" y resuelve el menú de un local en el catálogo público y en el alta de pedido; es la garantía final ante dos menús que reclaman el mismo local. |
+
+La PK compuesta `(menu_id, store_id)` impide repetir un local dentro del mismo menú. `PUT /menus/:id/stores` libera antes de insertar las filas de esos `store_id` en otros menús; un choque residual se traduce en 409 `STORE_HAS_MENU`.
+
+### 6.20 `menu_items`
+
+Productos incluidos en un menú, en orden (catálogo avanzado F4, sin RF). Solo productos: las categorías del catálogo público se derivan de ellos (F4-D-3).
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `menu_id` | UUID | no | | PK (parte 1); FK `menus(menu_id)` `ON DELETE CASCADE` | Al borrar el menú se borran sus items. |
+| `product_id` | UUID | no | | PK (parte 2); FK `products(product_id)` `ON DELETE CASCADE` | Al borrar el producto se lo quita de todos sus menús. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `menus`/`products` (RNF-012). |
+| `sort_order` | INTEGER | no | `0` | | Orden del producto dentro del menú; la API reemplaza la lista y deja la posición 0-based del arreglo. |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_menu_items_product` | (`product_id`) | Hace barata la comprobación `CASCADE` al borrar un producto y la búsqueda de menús que lo incluyen. |
+
+La PK compuesta `(menu_id, product_id)` impide repetir un producto en un menú y sirve la lectura de los items en orden. El tope de 200 productos es por menú y lo valida el DTO (400); el reemplazo se hace bajo `FOR UPDATE` de la fila del menú, así que el conteo es determinista (F4-N4).
+
+### 6.21 `product_store_sold_out`
+
+Estado "agotado" por local (catálogo avanzado F4, sin RF). **Ausencia de fila = disponible** (F4-D-1). Es lo único que se conserva por local con el catálogo en el tenant.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `product_id` | UUID | no | | PK (parte 1); FK `products(product_id)` `ON DELETE CASCADE` | Producto agotado; al borrarlo se borran sus estados. |
+| `store_id` | UUID | no | | PK (parte 2); FK `stores(store_id)` `ON DELETE CASCADE` | Local donde está agotado; al borrarlo se borran sus estados. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `products`/`stores` (RNF-012). |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_product_store_sold_out_store` | (`store_id`) | Sirve el filtro "agotado en este local" del catálogo público y del pedido (lectura por lote `store_id` + `product_id = ANY(...)`). |
+
+Marcar agotado = `INSERT ... ON CONFLICT DO NOTHING`, desmarcar = `DELETE`; ambos idempotentes con la PK. El estado no cambia la pertenencia al menú: el backoffice sigue viendo el producto para desmarcarlo, pero el catálogo público y el alta de pedido lo excluyen.
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
 
-`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_store_name`, `ix_products_store_available`, `ix_products_category`, `ux_products_tenant_sku`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`, `uq_mercadopago_charges_mp_order`, `ix_mercadopago_charges_order`, `ix_mercadopago_charge_events_charge`, `ix_product_tags_tag`, `ix_product_availability_slots_product`, `ix_category_availability_slots_category`, `ix_product_prices_product`, `ix_product_price_slots_price`.
+`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_tenant_name`, `ix_products_category`, `ux_products_tenant_sku`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`, `uq_mercadopago_charges_mp_order`, `ix_mercadopago_charges_order`, `ix_mercadopago_charge_events_charge`, `ix_product_tags_tag`, `ix_product_availability_slots_product`, `ix_category_availability_slots_category`, `ix_product_prices_product`, `ix_product_price_slots_price`, `ix_menus_tenant`, `uq_menu_stores_store`, `ix_menu_items_product`, `ix_product_store_sold_out_store`.
 
-El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.17); el script debe copiar ese texto al comentario. `uq_mercadopago_charges_mp_order` resuelve el webhook por `data.id`; `ix_mercadopago_charges_order` lee el cobro de una orden (cancelación, GET público y detalle del backoffice); `ix_mercadopago_charge_events_charge` lista la cronología de eventos de un cobro; `ix_product_tags_tag` hace barata la comprobación `RESTRICT` de una etiqueta en uso; `ix_product_availability_slots_product` e `ix_category_availability_slots_category` sirven la lectura por lote del catálogo y del pedido y la comprobación `CASCADE`; `ix_product_prices_product` e `ix_product_price_slots_price` hacen lo mismo para los precios condicionados y sus franjas. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
+El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.21); el script debe copiar ese texto al comentario. Excepción: `017` creó `uq_categories_tenant_name` sin comentario y ya está aplicado, así que no se edita; el próximo script debe agregar `comment on index uq_categories_tenant_name is 'Impone nombre de categoria unico por tenant sin distinguir mayusculas; reemplaza al indice por local';`. `uq_mercadopago_charges_mp_order` resuelve el webhook por `data.id`; `ix_mercadopago_charges_order` lee el cobro de una orden (cancelación, GET público y detalle del backoffice); `ix_mercadopago_charge_events_charge` lista la cronología de eventos de un cobro; `ix_product_tags_tag` hace barata la comprobación `RESTRICT` de una etiqueta en uso; `ix_product_availability_slots_product` e `ix_category_availability_slots_category` sirven la lectura por lote del catálogo y del pedido y la comprobación `CASCADE`; `ix_product_prices_product` e `ix_product_price_slots_price` hacen lo mismo para los precios condicionados y sus franjas; `uq_menu_stores_store` resuelve el menú de un local y garantiza un menú por local; `ix_menu_items_product` e `ix_product_store_sold_out_store` sirven las lecturas por lote del catálogo y del pedido y sus `CASCADE`; `ix_menus_tenant` sirve el listado del backoffice. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
 
 ## 8. Cómo se aplican los cambios (solo scripts SQL idempotentes)
 
-- Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado.
+- Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado. La base de desarrollo de F4 se migra **a mano** (ver `017`), así que `schema_versions` no es la fuente de verdad de lo que está aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `016`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `017`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -828,6 +934,7 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 - `014_product_tags.sql` crea `tags` (referencia global sin `tenant_id`, con su semilla de seis etiquetas), crea `product_tags` (PK compuesta, FKs e `ix_product_tags_tag`), migra `products.gluten_free = true` a la etiqueta `sin_tacc` y elimina la columna `gluten_free`. Usa `CREATE TABLE IF NOT EXISTS`, `INSERT ... ON CONFLICT DO NOTHING`, `CREATE INDEX IF NOT EXISTS`, `COMMENT ON` repetible, un bloque `DO` condicionado por `information_schema` y `DROP COLUMN IF EXISTS`, así que es idempotente y no toca los scripts anteriores.
 - `015_availability_slots.sql` agrega `stores.timezone` (`VARCHAR(64) NOT NULL DEFAULT 'America/Argentina/Buenos_Aires'`) y crea `product_availability_slots` y `category_availability_slots` con sus CHECK nombrados, FK del dueño `ON DELETE CASCADE`, FK de tenant sin cascade, índices por dueño y `COMMENT ON` repetibles. El default completa las filas existentes sin migración de datos y la semilla de desarrollo no se rompe (usa listas de columnas explícitas). Usa `ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` y `COMMENT ON`, así que es idempotente y no toca los scripts anteriores.
 - `016_product_prices.sql` crea `product_prices` y `product_price_slots` con sus CHECK nombrados (`ck_product_prices_amount`, `ck_product_prices_dates` y `ck_product_price_slots_schedule`), FK del dueño `ON DELETE CASCADE`, FK de tenant sin cascade, índices por dueño y `COMMENT ON` repetibles. No toca `products` ni migra `products.price` (F3-D-1) y no siembra datos. Usa `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` y `COMMENT ON`, así que es idempotente y no toca los scripts anteriores.
+- `017_menus.sql` crea `menus`, `menu_stores`, `menu_items` y `product_store_sold_out` con sus CHECKs, FKs (`ON DELETE CASCADE` a los dueños, FK de tenant sin cascade), índices y `COMMENT ON` repetibles, salvo el de `uq_categories_tenant_name`, que queda para el próximo script (sección 7); valida colisiones de nombre de categoría por tenant (aborta con `RAISE EXCEPTION` si hay dos `lower(name)` iguales en un tenant); migra un menú por local con sus productos (mismo `product_id`/`sku`, `sort_order` preservado) y una fila de agotado por cada `is_available = false`; reemplaza `uq_categories_store_name` por `uq_categories_tenant_name`; quita `products.store_id`, `products.is_available`, `products.sort_order` y `categories.store_id`; siembra `menus:*` (root y owner) y `products:availability` (root, owner y employee). La migración está guardada por un chequeo de existencia de `products.store_id`, así que la segunda corrida no repite datos. **Se aplica a mano**, no con `db:apply`, porque la base de `backend/.env` es de desarrollo y `schema_versions` no es la fuente de verdad de lo aplicado. Orden: backup (`pg_dump -Fc`), `psql -h localhost -U postgres -d <db> -v ON_ERROR_STOP=1 --single-transaction -f database/scripts/017_menus.sql`, y **antes de desplegar el backend nuevo** (ya no lee `products.store_id` ni `is_available`); después se verifica un menú por local, `menu_items` igual a la cantidad de productos previos, `product_store_sold_out` igual a los `is_available = false` previos y que `products`/`categories` ya no tengan `store_id`. Correrlo dos veces no cambia nada. La semilla `database/seeds/dev_local1.sql` no se corrige: solo podría correrse antes de aplicar `017`, porque después falla al insertar `categories.store_id`, `products.store_id` y `products.sort_order`; sigue fuera de uso, como F3-N1.
 - Cada script nuevo se verifica ejecutándolo dos veces sobre una base limpia y una base con datos: la segunda corrida no cambia nada.
 
 ## 9. Fuera de R1
@@ -876,6 +983,10 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `category_availability_slots` (script 015) | Sin RF propio: franjas semanales de una categoría que restringen a todos sus productos (catálogo avanzado F2) |
 | `product_prices` (script 016) | Sin RF propio: precios condicionados por fechas y horario de un producto; el base sigue en `products.price` (catálogo avanzado F3) |
 | `product_price_slots` (script 016) | Sin RF propio: franjas horarias de un precio condicionado (catálogo avanzado F3) |
+| `menus` (script 017) | Sin RF propio: menú del tenant que elige qué productos se ofrecen (catálogo avanzado F4) |
+| `menu_stores` (script 017) | Sin RF propio: asignación de menús a locales; un local tiene a lo sumo un menú (catálogo avanzado F4) |
+| `menu_items` (script 017) | Sin RF propio: productos incluidos en un menú, con su orden (catálogo avanzado F4) |
+| `product_store_sold_out` (script 017) | Sin RF propio: estado agotado por local; ausencia de fila = disponible (catálogo avanzado F4) |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado

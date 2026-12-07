@@ -35,7 +35,7 @@ El tenant resuelto es el único `tenant_id` que usa cualquier consulta (ver aisl
 
 | Audiencia | Quién | Autenticación | Prefijo de rutas |
 | --- | --- | --- | --- |
-| Backoffice | Dueño y empleado, app Expo (Android y web) | `Authorization: Bearer <access_token>` (JWT del login existente) | `/me`, `/stores`, `/categories`, `/products`, `/content`, `/playlists`, `/screens`, `/orders`, `/payment-methods` |
+| Backoffice | Dueño y empleado, app Expo (Android y web) | `Authorization: Bearer <access_token>` (JWT del login existente) | `/me`, `/stores`, `/categories`, `/products`, `/menus`, `/content`, `/playlists`, `/screens`, `/orders`, `/payment-methods` |
 | Administrador de la plataforma | Usuario con rol `root`, en la raíz `/admin` (`X-Tenant-Slug: admin`) | `Authorization: Bearer <access_token>` | `/me`, `/tenants`, `/users`, `/audit`, `/metrics/platform` (y `/auth/*` para entrar) |
 | Pantalla | Televisor con el reproductor `/{tenant}/screen/:token` | El token de la pantalla en la ruta; sin login | `/player/:token/...` |
 | Cliente público | Persona que escanea el QR | Anónimo; tenant por `X-Tenant-Slug` | `/public/...` y archivos en `/media/...` |
@@ -69,7 +69,9 @@ Errores comunes a todas las rutas del backoffice (no se repiten en cada endpoint
 | 403 | El usuario no tiene el permiso requerido; o `code: "NOT_A_MEMBER"` si no es miembro del tenant resuelto (en el contexto admin, si no es `root`). |
 | 404 | `code: "TENANT_NOT_FOUND"` (ver 1.2). Un identificador que no existe **o es de otro tenant** también da 404 (RNF-012). |
 
-Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, `SCREEN_NOT_FOUND`, `CONTENT_NOT_FOUND`, `CONTENT_LIST_MISMATCH`, `DURATION_NOT_ALLOWED`, `EMPTY_UPDATE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_HAS_PRODUCTS`, `PRODUCT_LIMIT_REACHED`, `PRODUCTS_UNAVAILABLE`, `INVALID_STATUS_TRANSITION`, `MEDIA_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `VIDEO_TOO_LONG`, `MEDIA_UNREADABLE`, `ADMIN_ALREADY_EXISTS`, `USER_NOT_FOUND`, `EMAIL_TAKEN`, `INVALID_SLUG`, `SLUG_TAKEN`, `TENANT_SUSPENDED` (503, R2).
+Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, `SCREEN_NOT_FOUND`, `CONTENT_NOT_FOUND`, `CONTENT_LIST_MISMATCH`, `DURATION_NOT_ALLOWED`, `EMPTY_UPDATE`, `CATEGORY_NAME_TAKEN`, `CATEGORY_HAS_PRODUCTS`, `PRODUCTS_UNAVAILABLE`, `INVALID_STATUS_TRANSITION`, `MEDIA_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `VIDEO_TOO_LONG`, `MEDIA_UNREADABLE`, `ADMIN_ALREADY_EXISTS`, `USER_NOT_FOUND`, `EMAIL_TAKEN`, `INVALID_SLUG`, `SLUG_TAKEN`, `TENANT_SUSPENDED` (503, R2).
+
+Nota histórica: `PRODUCT_LIMIT_REACHED` (422) se usó en R1 para el tope de 200 productos por local. F4 lo retiró: el tope es por menú y responde 400 de validación del DTO en `PUT /menus/:id/items` (sección 6.2).
 
 Códigos de error de R2 para el pedido por ubicación (RF-037): `OUT_OF_RANGE` (403), `LOCATION_REQUIRED` (422), `LOCATION_INACCURATE` (422).
 
@@ -87,11 +89,13 @@ Códigos de error de disponibilidad por días y horarios del catálogo avanzado 
 
 Códigos de error de precios condicionados del catálogo avanzado F3 (sin RF): los errores de **forma** del DTO (monto que no cumple la regex de dinero, fecha que no es `YYYY-MM-DD` o no es calendario real —`2026-02-30`—, franja malformada, más de 20 precios o más de 10 franjas por precio, `prices: null` en `PATCH`) y el monto menor o igual a 0 responden **400**, sin `code` propio (el monto ≤ 0 sale de `assertPositivePrice`, igual que `price`). `INVALID_PRICE` (**422**, `details: { "price_index": i }`) cuando un condicionado no tiene fechas ni franjas o su `from` es posterior a `to`. `PRICE_OVERLAP` (**422**, `details: { "prices": [i, j] }`) cuando dos condicionados se solapan por fechas y por horario. Los `INVALID_SLOT` y `SLOT_OVERLAP` de las franjas de un precio conservan su forma (`details.slots`) y suman `details.price_index` (F3-N4). Se usan en `POST`/`PATCH /products` (sección 1.8).
 
+Códigos de error de menús y agotado por local del catálogo avanzado F4 (sin RF): `MENU_NOT_FOUND` (**404**) cuando el menú no existe o es de otro comercio; `PRODUCT_NOT_FOUND` (**404**) cuando `PUT /menus/:id/items` incluye un producto que no es del tenant; `STORE_HAS_MENU` (**409**) cuando, al reasignar locales, un choque residual de `uq_menu_stores_store` dejaría un local en dos menús. Se reutilizan `STORE_NOT_FOUND`, `CATEGORY_NAME_TAKEN` (ahora por tenant), `CATEGORY_HAS_PRODUCTS`, `SKU_ALREADY_EXISTS` y los de F1–F3. El tope de 200 productos deja de ser por local: más de 200 en `PUT /menus/:id/items` responde 400 de validación del DTO y `PRODUCT_LIMIT_REACHED` ya no se usa.
+
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
 ### 1.5 Paginación, fechas y dinero
 
-- Solo `GET /orders` pagina: `?page=1&limit=20` (`page` ≥ 1; `limit` de 1 a 100, por defecto 20). Respuesta `{ "data": [...], "meta": { "page", "limit", "total" } }`. Las demás listas devuelven un arreglo JSON simple (catálogo hasta 200 productos por local, playlist y pantallas son pocas filas).
+- Solo `GET /orders` pagina: `?page=1&limit=20` (`page` ≥ 1; `limit` de 1 a 100, por defecto 20). Respuesta `{ "data": [...], "meta": { "page", "limit", "total" } }`. Las demás listas devuelven un arreglo JSON simple (catálogo hasta 200 productos por menú, playlist y pantallas son pocas filas).
 - Fechas y horas: ISO 8601 en UTC con milisegundos y `Z` (`2026-11-02T15:30:00.000Z`), igual que `toISOString()` del código actual. Los filtros `from` y `to` de `GET /orders` son instantes ISO 8601; `from` es inclusive y `to` exclusivo. `GET /metrics/orders` exige un instante completo con offset explícito, que puede ser `Z` o `±hh:mm` (sección 9.5).
 - Dinero: **cadena decimal con exactamente dos decimales y punto**, tanto en pedidos como en respuestas (`"1500.00"`). En requests se acepta `^[0-9]{1,7}(\.[0-9]{1,2})?$`. No hay campo de moneda (pesos). Nunca `number` en JSON, para no perder precisión.
 - Booleanos y nulos: un campo opcional sin valor se devuelve como `null`, no se omite.
@@ -119,9 +123,9 @@ Un producto y una categoría pueden tener cero o más franjas semanales; el camp
 - El intervalo es `[start, end)` con fin exclusivo: a las `08:00` exactas con franja 08:00–12:00 se está dentro; a las `12:00` exactas, fuera.
 - Una franja **no cruza la medianoche**. `20:00`–`02:00` se guarda como dos franjas: `{ "days": 96, "start": "20:00", "end": "24:00" }` y `{ "days": 65, "start": "00:00", "end": "02:00" }` (la madrugada cae en el día siguiente: sábado+domingo pasan a domingo+lunes). El atajo "Termina al día siguiente" del editor genera el par y rota la máscara.
 - `"24:00"` se admite **solo como `end`** y solo en franjas de disponibilidad. La agenda de pantallas conserva su validación (máximo `23:59`, sin `24:00`) y su evaluación con el reloj del dispositivo, sin zona horaria del local.
-- `slots: []` significa "sin restricción horaria" (siempre disponible si `is_available = true`). En `POST /products`, `null` equivale a ausente; en `PATCH`, `slots` ausente significa "sin cambios", `slots: []` quita todas y `slots: null` responde 400. Los errores de forma (campo faltante, `days` fuera de 1 a 127, hora con formato inválido —el fin admite además `24:00`—, más de 50 franjas) responden 400 de validación; con forma válida, `end` igual o anterior a `start` (incluida una nocturna en un solo tramo) responde 422 `INVALID_SLOT` y el solape 422 `SLOT_OVERLAP`.
+- `slots: []` significa "sin restricción horaria" (siempre disponible si el producto está en el menú del local y no está agotado; sección 1.9). En `POST /products`, `null` equivale a ausente; en `PATCH`, `slots` ausente significa "sin cambios", `slots: []` quita todas y `slots: null` responde 400. Los errores de forma (campo faltante, `days` fuera de 1 a 127, hora con formato inválido —el fin admite además `24:00`—, más de 50 franjas) responden 400 de validación; con forma válida, `end` igual o anterior a `start` (incluida una nocturna en un solo tramo) responde 422 `INVALID_SLOT` y el solape 422 `SLOT_OVERLAP`.
 - Máximo 50 franjas por producto o categoría; la franja 51 responde 400 de validación (no hay `code` propio).
-- La disponibilidad efectiva es `is_available` AND (la categoría no tiene franjas o ahora cae en una) AND (el producto no tiene franjas o ahora cae en una), evaluada en la zona horaria del local. Se guarda aunque la ventana del producto no intersecte la de su categoría: el producto simplemente no se puede pedir en ningún tramo.
+- La disponibilidad efectiva es (el producto está en el menú del local y no agotado) AND (la categoría no tiene franjas o ahora cae en una) AND (el producto no tiene franjas o ahora cae en una), evaluada en la zona horaria del local. Se guarda aunque la ventana del producto no intersecte la de su categoría: el producto simplemente no se puede pedir en ningún tramo.
 - Las franjas se devuelven ordenadas por `days`, `start` y `end`.
 
 ### 1.8 Precios condicionados (`prices`)
@@ -146,6 +150,18 @@ Un producto tiene un precio base obligatorio en `price` (sección 1.5) y cero o 
 - **Topes**: máximo 20 precios por producto y 10 franjas por precio; el valor que excede responde 400 de validación.
 - La respuesta normaliza cada precio con las cuatro claves siempre presentes (`from`/`to` a `null` y `slots` a `[]`) y los devuelve en orden canónico: `from` ascendente con `null` primero, `to` ascendente con `null` último, `amount` ascendente y, por último, las franjas. El orden es determinista para que el `ETag` del catálogo público sea estable.
 - El precio base **no** se mueve a una tabla aparte: no se duplica en `prices`, que solo guarda los condicionados (tablas `product_prices` y `product_price_slots`, `docs/modelo-datos.md` 6.16 y 6.17).
+
+### 1.9 Menús y agotado por local
+
+Un **menú** es del tenant y elige qué productos se ofrecen; se asigna a uno o más locales. Un local tiene **a lo sumo un menú** y un menú puede servir a varios locales. El catálogo (categorías y productos) es del tenant y no cuelga de un local. Lo único que se conserva por local es el estado **agotado**, modelado con la presencia de una fila (producto, local): ausencia de fila = disponible.
+
+- Para que un producto se venda en un local tiene que estar en el menú asignado a ese local y no estar agotado en él. "Publicado" = pertenecer al menú; no hay un interruptor de publicación independiente (se eliminó `is_available`).
+- Un local sin menú tiene **catálogo vacío** (`"categories": []` en el catálogo público); no es un error.
+- Las categorías del catálogo público se derivan de los productos incluidos en el menú que no están agotados en el local. Una categoría sin productos ofrecidos no aparece.
+- `sold_out` es un estado por local, no una propiedad del producto: viaja en `Product` **solo** en los listados consultados con `store_id` (`GET /products?store_id`) y no en `GET /products/:productId`, en el alta ni en la edición. `GET /categories?store_id` sí incluye las categorías que tienen todos sus productos agotados, para poder desmarcarlos.
+- El orden de los productos en un local es `menu_items.sort_order`, con empates por `name` y `product_id`; el orden de las categorías sigue siendo `categories.sort_order`, con empates por `name` y `category_id`.
+- El tope de 200 productos es **por menú** (sección 6.2) y el reemplazo de la lista completa de items se hace bajo `FOR UPDATE` de la fila del menú.
+- En el alta de pedido, un producto fuera del menú del local responde `not_found` y uno agotado responde `unavailable` (sección 11). El horario (1.7) y el precio vigente (1.8) se evalúan después y solo para los productos que pasaron esas validaciones.
 
 ## 2. Autenticación existente (no se renombra)
 
@@ -572,66 +588,68 @@ RF-008, HU-05. Solo el dueño (y `root`, incluso en modo soporte) gestiona el eq
 Esquema `Category`:
 
 ```json
-{ "category_id": "3f1a…", "store_id": "9d3e…", "name": "Bebidas", "sort_order": 1,
+{ "category_id": "3f1a…", "name": "Bebidas", "sort_order": 1,
   "slots": [ { "days": 127, "start": "08:00", "end": "12:00" } ],
   "created_at": "…", "updated_at": "…" }
 ```
 
-`slots` son las franjas de disponibilidad de la categoría (forma y semántica en 1.7); `[]` significa que la categoría no restringe el horario de sus productos.
+`slots` son las franjas de disponibilidad de la categoría (forma y semántica en 1.7); `[]` significa que la categoría no restringe el horario de sus productos. La categoría es del **tenant**: no tiene `store_id` (sección 1.9).
 
 ### `GET /categories?store_id=<uuid>`
-- Permiso: `categories:read`. RF-010. `store_id` obligatorio. Respuesta 200: arreglo de `Category` ordenado por `sort_order`, `name`, con `slots`. Errores: 404 `STORE_NOT_FOUND`.
+- Permiso: `categories:read`. RF-010. `store_id` es **opcional**: sin él (dueño o root) devuelve todas las categorías del tenant; con él, las que tienen al menos un producto en el menú de ese local, **incluidas las que tienen todos sus productos agotados** (para poder desmarcarlos). Para el empleado es obligatorio: sin `store_id` responde 404 `STORE_NOT_FOUND`. Respuesta 200: arreglo de `Category` ordenado por `sort_order` y `name`; con `store_id`, empate final por `category_id`; cada categoría con `slots`. Errores: 404 `STORE_NOT_FOUND` (local de otro tenant o no asignado al empleado).
 
 ### `POST /categories`
 - Permiso: `categories:create`. RF-010, HU-06.
 - Request:
 
 ```json
-{ "store_id": "9d3e…", "name": "Bebidas", "sort_order": 1 }
+{ "name": "Bebidas", "sort_order": 1 }
 ```
 
 | Campo | Regla |
 | --- | --- |
-| `store_id` | UUID de un local del tenant, obligatorio |
-| `name` | texto 1 a 80 caracteres (se recortan espacios), obligatorio |
+| `name` | texto 1 a 80 caracteres (se recortan espacios), obligatorio; único **por tenant** sin distinguir mayúsculas |
 | `sort_order` | entero, opcional, por defecto 0 |
 
-- Respuesta **201**: `Category` con `slots: []`. El alta no acepta `slots`: si se envía, se descarta sin error (whitelist del DTO) y las franjas de la categoría se cargan después con `PATCH /categories/:categoryId`. Errores: 404 `STORE_NOT_FOUND`; 409 `CATEGORY_NAME_TAKEN` (mismo nombre en el local sin distinguir mayúsculas).
+- Respuesta **201**: `Category` con `slots: []`. El alta no acepta `slots`: si se envía, se descarta sin error (whitelist del DTO) y las franjas de la categoría se cargan después con `PATCH /categories/:categoryId`. Errores: 400 de validación; 409 `CATEGORY_NAME_TAKEN` (otra categoría del comercio ya usa ese nombre sin distinguir mayúsculas).
 
 ### `PATCH /categories/:categoryId`
-- Permiso: `categories:update`. RF-010. Body: `name`, `sort_order` y/o `slots` (mismas reglas; `slots` ausente deja las franjas como están, `[]` las quita). Respuesta 200: `Category` con sus franjas ordenadas. Errores: 400 validación; 404; 409 `CATEGORY_NAME_TAKEN`; 422 `INVALID_SLOT` y 422 `SLOT_OVERLAP` (ver 1.7).
+- Permiso: `categories:update`. RF-010. Body: `name`, `sort_order` y/o `slots` (mismas reglas; `slots` ausente deja las franjas como están, `[]` las quita). La transacción bloquea la fila de la categoría (`SELECT ... FOR UPDATE`) antes de reemplazar las franjas, así que dos `PATCH` concurrentes no pueden mezclar conjuntos (F4-N2). Respuesta 200: `Category` con sus franjas ordenadas. Errores: 400 validación; 404; 409 `CATEGORY_NAME_TAKEN` (por tenant); 422 `INVALID_SLOT` y 422 `SLOT_OVERLAP` (ver 1.7).
 
 ### `DELETE /categories/:categoryId`
-- Permiso: `categories:delete`. RF-010, HU-06. Respuesta **204** sin cuerpo. Errores: 404; 409 `CATEGORY_HAS_PRODUCTS` (tiene productos asociados).
+- Permiso: `categories:delete`. RF-010, HU-06. Respuesta **204** sin cuerpo. Errores: 404; 409 `CATEGORY_HAS_PRODUCTS` (tiene productos del tenant asociados).
 
 ## 6. Backoffice: productos (`/products`)
 
 Esquema `Product`:
 
 ```json
-{ "product_id": "7c2b…", "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml",
+{ "product_id": "7c2b…", "category_id": "3f1a…", "name": "Agua 500 ml",
   "description": "Sin gas", "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
-  "is_available": true, "sort_order": 0, "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
+  "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
   "slots": [ { "days": 31, "start": "12:00", "end": "15:00" }, { "days": 31, "start": "20:00", "end": "23:00" } ],
   "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31", "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ],
+  "sold_out": false,
   "created_at": "…", "updated_at": "…" }
 ```
 
 `image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo. `slots` son las franjas de disponibilidad del producto (forma y semántica en 1.7), ordenadas por `days`, `start`, `end`; `[]` significa sin restricción horaria. `price` sigue siendo el precio base; `prices` son los condicionados (forma y semántica en 1.8), ordenados con el criterio canónico y normalizados con las cuatro claves; `[]` significa solo el base.
 
-### `GET /products?store_id=<uuid>&category_id=<uuid>&is_available=<true|false>`
-- Permiso: `products:read`. RF-011, RF-013. `store_id` obligatorio; los otros dos filtros son opcionales. Respuesta 200: arreglo de `Product` ordenado por `sort_order`, `name`, con `slots` y `prices`. Errores: 404 `STORE_NOT_FOUND`.
+El producto es del **tenant**: no tiene `store_id`, `is_available` ni `sort_order` (sección 1.9). `sold_out` es un estado por local y **solo** viaja cuando el listado se consulta con `store_id`; `GET /products/:productId`, el alta y la edición no lo incluyen.
+
+### `GET /products?store_id=<uuid>&category_id=<uuid>`
+- Permiso: `products:read`. RF-011, RF-013. `store_id` es **opcional**: sin él (dueño o root) devuelve todos los productos del tenant, ordenados por `name` y sin `sold_out`; con él, los productos del menú de ese local en el orden de `menu_items.sort_order`, con empates por `name` y `product_id`, con `sold_out`. Para el empleado es obligatorio: sin `store_id` responde 404 `STORE_NOT_FOUND`. `category_id` es opcional en ambos casos. Errores: 400 `store_id` o `category_id` no UUID; 404 `STORE_NOT_FOUND` (local de otro tenant o no asignado al empleado).
 
 ### `GET /products/:productId`
-- Permiso: `products:read`. RF-011. Respuesta 200: `Product`. Errores: 404.
+- Permiso: `products:read`. RF-011. Respuesta 200: `Product` **sin** `sold_out` (es la entidad del tenant, no la vista por local). Errores: 404.
 
 ### `POST /products`
 - Permiso: `products:create`. RF-011, RF-013, HU-07.
 - Request:
 
 ```json
-{ "store_id": "9d3e…", "category_id": "3f1a…", "name": "Agua 500 ml", "description": "Sin gas",
-  "price": "1500.00", "is_available": true, "sort_order": 0, "sku": "AGUA-500",
+{ "category_id": "3f1a…", "name": "Agua 500 ml", "description": "Sin gas",
+  "price": "1500.00", "sku": "AGUA-500",
   "tags": ["sin_tacc", "nuevo"],
   "slots": [ { "days": 127, "start": "08:00", "end": "22:00" } ],
   "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31", "slots": [] } ] }
@@ -639,25 +657,30 @@ Esquema `Product`:
 
 | Campo | Regla |
 | --- | --- |
-| `store_id` | local del tenant, obligatorio |
-| `category_id` | categoría de **ese mismo local**, obligatorio |
+| `category_id` | categoría del **tenant**, obligatorio |
 | `name` | texto 1 a 80, obligatorio |
 | `description` | texto hasta 500, opcional |
 | `price` | dinero (ver 1.5), mayor que 0, hasta `9999999.99`, obligatorio; es el precio base |
-| `is_available` | booleano, opcional, por defecto `true` |
-| `sort_order` | entero, opcional, por defecto 0 |
+| `sku` | texto 1 a 64, obligatorio; único por comercio sin distinguir mayúsculas |
 | `tags` | arreglo de códigos de etiqueta, opcional (ausente = producto sin etiquetas); máximo 5, sin repetidos y solo códigos activos |
 | `slots` | arreglo de franjas, opcional (ausente o `null` = producto sin franjas; máximo 50) |
 | `prices` | arreglo de precios condicionados, opcional (ausente o `null` = solo el base; máximo 20, con hasta 10 franjas cada uno; ver 1.8) |
 
-- Respuesta **201**: `Product` con `image_url: null`, las franjas y los precios enviados. La imagen se sube aparte (`PUT /products/:id/image`).
-- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 404 `STORE_NOT_FOUND` o categoría inexistente / de otro local; 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8); 422 `PRODUCT_LIMIT_REACHED` (el local ya tiene 200 productos, límite de RF-014).
+- Respuesta **201**: `Product` con `image_url: null`, las franjas y los precios enviados, y sin `sold_out`. La imagen se sube aparte (`PUT /products/:id/image`). El alta no exige `store_id` ni aplica el tope de 200: el producto nace fuera de todo menú y se publica agregándolo con `PUT /menus/:id/items`.
+- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 404 `CATEGORY_NOT_FOUND` (categoría inexistente o de otro comercio); 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8).
 
 ### `PATCH /products/:productId`
-- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `is_available`, `sort_order`, `sku`, `tags`, `slots`, `prices` (mismas reglas, al menos uno). Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas ni etiquetas. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. Cambiar `is_available` a `false` oculta el producto del catálogo público y de nuevos pedidos. Respuesta 200: `Product`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos); 404 (producto o categoría); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP`.
+- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `sku`, `tags`, `slots`, `prices` (mismas reglas, al menos uno); no acepta `store_id`, `is_available` ni `sort_order`. La categoría se valida contra el tenant. Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas ni etiquetas. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. La disponibilidad por local **no** se edita acá: se marca con `PUT /products/:productId/stores/:storeId/availability`. Respuesta 200: `Product` sin `sold_out`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos); 404 (`PRODUCT_NOT_FOUND` o `CATEGORY_NOT_FOUND`); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP`.
 
 ### `DELETE /products/:productId`
-- Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen. Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
+- Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen, sus etiquetas, franjas y precios (`CASCADE`) y lo quita de todos los menús y de sus filas de agotado (nuevos `ON DELETE CASCADE`). Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
+
+### `PUT /products/:productId/stores/:storeId/availability`
+- Permiso: `products:availability` (nuevo; `root`, `owner` y `employee`). Marca o desmarca el producto como **agotado** en un local (sección 1.9). Es la única operación del catálogo que el empleado puede escribir, y solo en sus locales asignados (F4-N1).
+- Request: `{ "sold_out": true }` (`sold_out` obligatorio, booleano).
+- Idempotente: `true` inserta la fila si falta (`INSERT ... ON CONFLICT DO NOTHING`), `false` la borra si existe. Marcar agotado no saca el producto del menú: el backoffice lo sigue viendo para desmarcarlo, pero el catálogo público y el alta de pedido lo excluyen.
+- Respuesta 200: `{ "product_id": "7c2b…", "store_id": "9d3e…", "sold_out": true }`.
+- Errores: 400 `sold_out` faltante o no booleano; 404 `STORE_NOT_FOUND` (local de otro tenant o no asignado al empleado) o `PRODUCT_NOT_FOUND`; 403 sin `products:availability`.
 
 ### `PUT /products/:productId/image`
 - Permiso: `products:update`. RF-012, HU-07.
@@ -756,6 +779,50 @@ Medidas por lugar:
 - Permiso: `catalog_theme:update`. Deja borrador y publicado en `NULL`: el comercio vuelve al tema por defecto. Respuesta 200.
 
 **Archivos del tema.** Después de cada mutación se borran (best-effort: si falla, queda un aviso en el log y la petición responde bien) los archivos que estaban referenciados por el borrador o el publicado anteriores y ya no lo están por ninguno de los dos nuevos. El conjunto anterior se toma del JSON guardado, así que también incluye lugares que ya no pertenecen al contrato (por ejemplo una `cover` vieja): su archivo se borra en la primera mutación. Un archivo que el publicado sigue usando nunca se borra. Orden: guardar el archivo nuevo, actualizar la fila y recién después borrar los sobrantes; si falla la escritura en la base, se borra el archivo nuevo. Por eso un reemplazo en el borrador no afecta la imagen que ven los clientes hasta publicar.
+
+## 6.2 Backoffice: menús (`/menus`)
+
+Catálogo avanzado F4 (sin RF). Un menú es del tenant y elige qué productos se ofrecen; se asigna a uno o más locales (sección 1.9). Todo se filtra por el `tenant_id` del contexto; un id de otro tenant responde 404 `MENU_NOT_FOUND`.
+
+Esquema `Menu` (listado):
+
+```json
+{ "menu_id": "a1b2…", "name": "Menú Palermo", "store_count": 1, "item_count": 27,
+  "created_at": "…", "updated_at": "…" }
+```
+
+`MenuDetail` es `Menu` más `items` y `stores`:
+
+```json
+{ "menu_id": "a1b2…", "name": "Menú Palermo", "store_count": 1, "item_count": 27,
+  "created_at": "…", "updated_at": "…",
+  "items": [ { "product_id": "7c2b…", "name": "Agua 500 ml", "sort_order": 0 } ],
+  "stores": [ { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo" } ] }
+```
+
+### `GET /menus`
+- Permiso: `menus:read`. Respuesta 200: arreglo de `Menu` ordenado por nombre sin distinguir mayúsculas, con empate por `menu_id`; `store_count` e `item_count` se calculan sin duplicar filas.
+
+### `POST /menus`
+- Permiso: `menus:create`. Request: `{ "name": "Menú Palermo" }`, texto 1 a 80 (se recortan espacios). El nombre **no es único** (como `playlists.name`).
+- Respuesta **201**: `Menu` con `store_count: 0` e `item_count: 0`. Errores: 400 de validación (nombre faltante, vacío o de más de 80).
+
+### `GET /menus/:menuId`
+- Permiso: `menus:read`. Respuesta 200: `MenuDetail` con `items` ordenados por `sort_order`, `name` y `product_id`, y `stores` ordenados por `name` y `store_id`. Errores: 400 `menuId` no UUID; 404 `MENU_NOT_FOUND`.
+
+### `PATCH /menus/:menuId`
+- Permiso: `menus:update`. Request: `{ "name": "Menú Centro" }` (mismas reglas que el alta). Respuesta 200: `Menu` con `updated_at` renovado. Errores: 400; 404 `MENU_NOT_FOUND`.
+
+### `DELETE /menus/:menuId`
+- Permiso: `menus:delete`. Respuesta **204**. Borra sus `menu_stores` y `menu_items` por `CASCADE`; los locales asignados quedan sin menú (catálogo vacío, F4-N3). Errores: 400 `menuId` no UUID; 404 `MENU_NOT_FOUND`.
+
+### `PUT /menus/:menuId/items`
+- Permiso: `menus:update`. Reemplaza la lista completa de productos del menú en una transacción que bloquea la fila del menú (`SELECT ... FOR UPDATE`) antes de borrar e insertar, así que dos reemplazos concurrentes no se mezclan. Request: `{ "product_ids": ["7c2b…", "9a8b…"] }`; el orden del arreglo es el `sort_order` (0-based) y los ids repetidos se colapsan a la primera aparición.
+- Respuesta 200: `MenuDetail` actualizado. Errores: 400 de validación (uuid inválido, `product_ids` faltante o con **más de 200** elementos; D-1, ya no existe `PRODUCT_LIMIT_REACHED`); 404 `MENU_NOT_FOUND` o `PRODUCT_NOT_FOUND` (algún producto no es del tenant; no se guarda nada).
+
+### `PUT /menus/:menuId/stores`
+- Permiso: `menus:update`. Reemplaza los locales asignados en una transacción que bloquea la fila del menú y, antes de insertar, libera de otros menús los `store_id` recibidos. Request: `{ "store_ids": ["9d3e…"] }`; se colapsan los repetidos y un arreglo vacío desasigna todos los locales.
+- Respuesta 200: `MenuDetail` actualizado. Errores: 400 de validación (uuid inválido, `store_ids` faltante); 404 `MENU_NOT_FOUND` o `STORE_NOT_FOUND` (algún local no es del tenant); 409 `STORE_HAS_MENU` (choque residual de `uq_menu_stores_store` entre dos menús que reclaman el mismo local).
 
 ## 7. Backoffice: biblioteca de medios y playlists (`/content`, `/playlists`)
 
@@ -1101,11 +1168,11 @@ Query:
 | `items`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders` (1 a 50 líneas sin repetir producto, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres) |
 
 - Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
-- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto exista en el local y esté disponible, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
 - La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
 - No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
-- Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto no disponible, que no es del local o fuera de horario, `reason: "out_of_schedule"`; misma regla que el autopedido).
+- Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, o fuera de horario → `"out_of_schedule"`; misma regla que el autopedido).
 
 ### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`, credenciales de Mercado Pago)
 
@@ -1222,7 +1289,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 ### `GET /public/stores/:storeSlug/catalog`
 - Auth: `@Public()`. RF-014, RF-025, RF-026, HU-09, HU-16, HU-17.
-- Respuesta 200: solo productos con `is_available = true` del local y tenant resueltos, agrupados por categoría (ordenadas por `sort_order`, `name`); las categorías sin productos disponibles no aparecen; hasta 200 productos.
+- Respuesta 200: solo los productos del **menú** del local y tenant resueltos que no están **agotados** en ese local, agrupados por categoría derivada de esos productos (ordenadas por `sort_order`, `name`); las categorías sin productos ofrecidos no aparecen; hasta 200 productos por menú. Un local sin menú devuelve catálogo vacío.
 
 ```json
 {
@@ -1253,14 +1320,14 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 }
 ```
 
-`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `store.timezone` es la zona IANA del local (sección 1.7); el cliente evalúa con ella y su reloj. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`.
+`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `store.timezone` es la zona IANA del local (sección 1.7); el cliente evalúa con ella y su reloj. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`; también es el resultado de un local sin menú asignado (sección 1.9).
 
-`categories[].slots` y `products[].slots` son las franjas de disponibilidad (forma y semántica en 1.7), ordenadas; `[]` significa siempre disponible. El servidor **no filtra ni evalúa el horario** en el catálogo: sigue enviando solo productos con `is_available = true` y el payload **no depende del tiempo**. La categoría con productos disponibles pero fuera de horario **sí aparece** (con sus `slots` y los de sus productos) para que el cliente la muestre atenuada pero navegable; sus productos se muestran deshabilitados con la ventana efectiva. La ventana que se muestra al cliente es la intersección producto ∩ categoría; si la intersección es vacía, el texto es "No disponible por ahora".
+`categories[].slots` y `products[].slots` son las franjas de disponibilidad (forma y semántica en 1.7), ordenadas; `[]` significa siempre disponible. El servidor **no filtra ni evalúa el horario** en el catálogo: sigue enviando solo los productos del menú no agotados y el payload **no depende del tiempo**. La categoría con productos ofrecidos pero fuera de horario **sí aparece** (con sus `slots` y los de sus productos) para que el cliente la muestre atenuada pero navegable; sus productos se muestran deshabilitados con la ventana efectiva. La ventana que se muestra al cliente es la intersección producto ∩ categoría; si la intersección es vacía, el texto es "No disponible por ahora".
 
 `products[].prices` son los precios condicionados (forma y semántica en 1.8), normalizados y en orden canónico; `[]` significa solo el base `price`. El servidor **tampoco filtra** precios vencidos ni futuros: el cliente evalúa el vigente con la zona del local y su reloj, y un vencido nunca aplica. El payload no incluye campos de tiempo del servidor.
 
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el catálogo, las franjas, los precios condicionados, las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, los precios viajan siempre en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el agotado por local, el catálogo, las franjas, los precios condicionados, las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, los productos del menú viajan ordenados por `menu_items.sort_order`, `name`, `product_id` y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `GET /public/payment-methods`
@@ -1337,7 +1404,7 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
   - 403 `OUT_OF_RANGE` (RF-037): el cliente está a más de 100 m del local. No se guarda nada; `details: { "distance_m": 340, "max_distance_m": 100 }`. La web muestra "Para hacer el pedido tenés que estar en el local" y conserva el carrito.
   - 422 `LOCATION_REQUIRED` (RF-037): el local tiene ubicación y el body no trae `location` (o está incompleto). La web pide permitir la ubicación.
   - 422 `LOCATION_INACCURATE` (RF-037): `location.accuracy` mayor que 100 m. La web pide reintentar (acercarse a una ventana, activar ubicación precisa).
-  - 409 `PRODUCTS_UNAVAILABLE`: algún producto no existe en el local o está no disponible; si todos pasaron esas validaciones, algún producto está fuera de su horario. Las fases son excluyentes: primero se valida existencia y `is_available` y, solo si ningún ítem falla ahí, se evalúa el horario, así que un mismo `details` no mezcla `unavailable`/`not_found` con `out_of_schedule`. No se guarda nada, no se consume número de orden y el carrito queda intacto. El `details` lista cada ítem para que la web pida revisar el carrito:
+  - 409 `PRODUCTS_UNAVAILABLE`: algún producto no está en el menú del local o está agotado en él; si todos pasaron esas validaciones, algún producto está fuera de su horario. Las fases son excluyentes: primero se valida pertenencia al menú y agotado y, solo si ningún ítem falla ahí, se evalúa el horario, así que un mismo `details` no mezcla `unavailable`/`not_found` con `out_of_schedule`. No se guarda nada, no se consume número de orden y el carrito queda intacto. El `details` lista cada ítem para que la web pida revisar el carrito:
 
 ```json
 { "statusCode": 409, "message": "Hay productos que ya no están disponibles", "error": "Conflict",
@@ -1345,7 +1412,7 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
   "details": [ { "product_id": "7c2b…", "name": "Milanesa", "reason": "out_of_schedule" } ] }
 ```
 
-  `reason` es `unavailable` (existe pero `is_available = false`), `not_found` (no existe en el local; en ese caso no hay `name`) u `out_of_schedule` (existe y está habilitado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría); un mismo `details` solo trae razones de la fase que falló. `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
+  `reason` es `unavailable` (está en el menú del local pero agotado en él), `not_found` (no está en el menú del local; en ese caso no hay `name`) u `out_of_schedule` (está en el menú y no agotado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría); un mismo `details` solo trae razones de la fase que falló. `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
 - Limitación conocida: no hay clave de idempotencia; un doble envío crea dos pedidos. La web deshabilita el botón mientras espera. El control de abuso (límite de solicitudes por IP) es R2.
 
 #### 11.1 Armado del mensaje de WhatsApp (RF-034)
@@ -1400,7 +1467,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`).
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`). El catálogo avanzado F4 (sin RF) siembra `menus:read`, `menus:create`, `menus:update` y `menus:delete` (solo `root` y `owner`) y `products:availability` (`root`, `owner` y `employee`) en `database/scripts/017_menus.sql`.
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -1414,6 +1481,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `products:create` | `POST /products` | sí | no |
 | `products:update` | `PATCH /products/:id`, `PUT` y `DELETE /products/:id/image` | sí | no |
 | `products:delete` | `DELETE /products/:id` | sí | no |
+| `products:availability` | `PUT /products/:id/stores/:storeId/availability` | sí | sí (solo en sus locales asignados) |
+| `menus:read` | `GET /menus`, `GET /menus/:id` | sí | no |
+| `menus:create` | `POST /menus` | sí | no |
+| `menus:update` | `PATCH /menus/:id`, `PUT /menus/:id/items`, `PUT /menus/:id/stores` | sí | no |
+| `menus:delete` | `DELETE /menus/:id` | sí | no |
 | `catalog_theme:update` | `GET /catalog-theme`, `PUT /catalog-theme/draft`, `PUT` y `DELETE /catalog-theme/draft/images/:place`, `POST /catalog-theme/publish`, `POST /catalog-theme/discard`, `POST /catalog-theme/reset` | sí | no |
 | `content:read` | `GET /content`, `GET /playlists`, `GET /playlists/:id`, `GET /playlists/:id/screens` | sí | no |
 | `content:create` | `POST /content`, `POST /playlists` | sí | no |
@@ -1441,6 +1513,8 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 - `metrics:read` es el primer permiso que puede ser de rol **y** individual: `root` y `owner` lo reciben por `roles_permissions` (script 007) y `employee` no lo tiene por rol; el dueño lo habilita persona por persona con `PUT /employees/:id/metrics`, que inserta o borra la fila en `users_permissions`. Al desactivar al empleado la fila se conserva y no tiene efecto hasta reactivarlo.
 - `catalog_theme:update` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 009) y `employee` no lo tiene (la apariencia cambia la imagen de la marca). No está en los permisos directos que admite hoy `PUT /employees/:id/metrics`, que sigue limitado a `metrics:read`.
 - `payments:manage` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 011) y `employee` no lo tiene. Cobrar en efectivo y marcar un reembolso no usan este permiso: usan `orders:update`, porque son parte de la operación del local. También protege la carga de credenciales de Mercado Pago.
+- `menus:*` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 017) y `employee` no lo tiene; editar menús cambia qué se vende en cada local.
+- `products:availability` es el primer permiso de escritura de producto del empleado: `root`, `owner` y `employee` lo reciben por `roles_permissions` (script 017). No reemplaza a `products:update` (el empleado sigue sin poder editar el catálogo) y en el endpoint se combina con `canAccessStore`: el empleado solo marca agotado en sus locales asignados; uno no asignado responde 404 `STORE_NOT_FOUND`.
 - `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
 - `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
 - Un empleado que intenta editar el catálogo o el contenido recibe 403 (RF-008, HU-05).
@@ -1452,11 +1526,13 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 56 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 7, `/tags` 1; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 64 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 8, `/tags` 1; `/menus` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
-| Cliente público (anónimo) | 4 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /media/*` |
-| **Total** | **76** | |
+| Cliente público (anónimo) | 6 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /public/orders/:orderId/payment` (11.2), `POST /webhooks/mercadopago` (11.3), `GET /media/*` |
+| **Total** | **86** | |
+
+Criterio de conteo: se cuenta cada operación documentada con método y ruta. La fila de cliente público incluye los seis endpoints de la sección 11; cinco corresponden a controladores (`PublicCatalogController`, `PublicPaymentMethodsController`, `PublicOrdersController`, `PublicOrderPaymentController` y `WebhooksController`) y `GET /media/*` es una ruta estática servida por el backend, sin controlador.
 
 El total incluye los 2 endpoints de `/auth` y los endpoints de R2 ya implementados (empleados, tenants suspendidos, métricas de ventas y panel root); el resto de R2 está en la sección 14.
 
@@ -1481,7 +1557,7 @@ Trazabilidad RF a endpoint o tabla (los RF de R2 están en la sección 14):
 | RF-033 | `PATCH /stores/:id` |
 | RF-034 | 11.1 |
 
-HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11). HU-33 (medios de pago y estado del pago) tampoco tiene RF: se documenta en las secciones 9 y 11 y en `docs/pendientes/metodos-de-pago.md`.
+HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11). HU-33 (medios de pago y estado del pago) tampoco tiene RF: se documenta en las secciones 9 y 11 y en `docs/pendientes/metodos-de-pago.md`. El catálogo avanzado F4 (menús por tenant asociados a locales y agotado por local) tampoco tiene RF: se documenta en 1.9, 6.2 y 11.
 
 ## 14. Fuera de R1
 
@@ -1518,3 +1594,4 @@ Para que las tres pistas las resuelvan de forma explícita:
 | 11 | El backoffice decide qué pestañas y botones mostrar con los permisos que recibió de `GET /me`, que se leen al iniciar la sesión. | **Limitación conocida:** tras habilitar o revocar `metrics:read` en Equipo, el cambio se refleja en el cliente de esa persona recién cuando vuelve a iniciar sesión (o recarga `/me`); el backend lo aplica **de inmediato**, así que hasta entonces una pestaña visible puede responder 403 y una habilitación nueva no muestra la pestaña. El dueño que hace el cambio no necesita re-login. Recargar los permisos en segundo plano queda para R2. |
 | 12 | La auditoría de las acciones `root` tiene dos mecanismos con garantías distintas. Los casos de uso de plataforma (alta, edición, suspensión, reactivación, reset de contraseña y modo soporte) escriben `root_audit_log` en la **misma transacción** que la mutación: si la auditoría falla no se aplica nada. Las escrituras del `root` **dentro** de un comercio las registra `AuditInterceptor` después de que el controlador respondió bien; si el insert falla, la respuesta es 500 y el cambio queda aplicado (con el error en el log). | **Limitación conocida**, documentada en la sección 3.5. Cerrar la ventana exigiría envolver cada mutación de tenant en la transacción de la auditoría. |
 | 13 | `GET /users` expone el email de todas las personas de la plataforma y `POST /users/:id/reset-password` permite fijarles una contraseña temporal. | **Decisión de producto:** solo `root` (permisos `users:read` y `users:update`, script 008) y el panel los usa para soporte. No hay listado de usuarios por comercio, reset por email ni cambio forzado de contraseña (fuera de alcance). |
+| 14 | La base de desarrollo no se migra con `db:apply`: los scripts se aplican a mano y la semilla `database/seeds/dev_local1.sql` inserta `categories.store_id`, `products.store_id` y `products.sort_order`, columnas que `017_menus.sql` elimina. `001_schema.sql` y `schema_versions` siguen describiendo el catálogo por local y no siembran `menus:*` ni `products:availability` hasta que se aplique `017`. | **Decisión de F4:** `017` se aplica a mano **antes de desplegar el backend nuevo** (el backend ya no lee `products.store_id` ni `is_available`), con backup previo y `psql -v ON_ERROR_STOP=1 --single-transaction -f database/scripts/017_menus.sql`; después se verifican los conteos de menús, items y agotados y la ausencia de `store_id` en `products`/`categories`. La semilla no se corrige: solo podría correrse antes de aplicar `017`, porque después falla al insertar `categories.store_id`, `products.store_id` y `products.sort_order`; sigue fuera de uso, como F3-N1. |
