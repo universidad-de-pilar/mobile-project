@@ -81,6 +81,7 @@ describe('DTOs de PATCH con null explícito', () => {
     expect(errorsOf(UpdateProductDto, { option_groups: many })).toEqual(['option_groups']);
     expect(errorsOf(UpdateProductDto, { option_groups: [] })).toEqual([]);
     expect(errorsOf(UpdateProductDto, { option_groups: [id] })).toEqual([]);
+    expect(errorsOf(UpdateProductDto, { option_groups: many.slice(0, 10) })).toEqual([]);
   });
 
   it('en el alta option_groups null equivale a ausente', () => {

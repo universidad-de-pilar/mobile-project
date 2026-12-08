@@ -196,6 +196,31 @@ describe('Option groups use cases', () => {
       expect(repository.create).not.toHaveBeenCalled();
     });
 
+    it('debe aceptar el nombre de 80 caracteres y min/max en el tope de 20', async () => {
+      const longName = 'x'.repeat(80);
+
+      await useCase().execute(
+        't1',
+        body({
+          name: longName,
+          kind: 'modifier',
+          selection_type: 'multiple',
+          min_select: 20,
+          max_select: 20,
+          options: [],
+        }),
+      );
+
+      expect(repository.create).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({
+          name: longName,
+          min_select: 20,
+          max_select: 20,
+        }),
+      );
+    });
+
     it('debe fallar con 422 si hay mas de una opcion por defecto', async () => {
       await expectError(
         useCase().execute(
@@ -408,6 +433,22 @@ describe('Option groups use cases', () => {
         errorsOf(
           OptionGroupBodyDto,
           body({ options: [{ option_id: uuid(1), name: 'A' }] }),
+        ),
+      ).toEqual([]);
+    });
+
+    it('debe aceptar el nombre de 80 caracteres y min/max en el tope de 20', () => {
+      expect(
+        errorsOf(
+          OptionGroupBodyDto,
+          body({
+            name: 'x'.repeat(80),
+            kind: 'modifier',
+            selection_type: 'multiple',
+            min_select: 20,
+            max_select: 20,
+            options: [],
+          }),
         ),
       ).toEqual([]);
     });

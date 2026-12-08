@@ -130,6 +130,20 @@ describe('Product.option_groups', () => {
       expect(productRepository.create).not.toHaveBeenCalled();
     });
 
+    it('debe aceptar exactamente 10 grupos', async () => {
+      const ten = Array.from({ length: 10 }, (_, i) => uuid(i + 2));
+      productRepository.findOwnedOptionGroups.mockResolvedValue(
+        ten.map((group_id) => ({ group_id, kind: 'modifier' })),
+      );
+
+      await useCase().execute('t1', { ...input, option_groups: ten });
+
+      expect(productRepository.create).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({ option_group_ids: ten }),
+      );
+    });
+
     it('debe fallar con 400 con mas de 10 grupos o un grupo repetido', async () => {
       const eleven = Array.from({ length: 11 }, (_, i) => uuid(i + 2));
       await expectError(

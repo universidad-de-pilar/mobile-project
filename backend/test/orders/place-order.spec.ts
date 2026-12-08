@@ -321,6 +321,28 @@ describe('placeOrder con reloj fijo', () => {
       ])).toContainEqual({ line_index: 1, reason: 'line_duplicated' });
     });
 
+    it('debe aceptar exactamente 500 lineas totales', async () => {
+      const nineOptions = Array.from({ length: 9 }, (_, i) => option({ option_id: `o${i}`, group_id: 'g2' }));
+      const products = Array.from({ length: 50 }, (_, i) => product({ product_id: `p${i}` }));
+      tx.findProducts.mockResolvedValue(products);
+      tx.findProductOptionGroups.mockResolvedValue(
+        products.flatMap((p: { product_id: string }) => [
+          { ...variant, product_id: p.product_id, min_select: 0 },
+          { ...extras, product_id: p.product_id, max_select: 9 },
+        ]),
+      );
+      tx.findOptions.mockResolvedValue(nineOptions);
+
+      const items = products.map((p: { product_id: string }) => ({
+        product_id: p.product_id, quantity: 1, options: nineOptions.map((o) => ({ option_id: o.option_id })),
+      }));
+
+      const result: any = await runWith(items);
+
+      expect(result.items).toHaveLength(500);
+      expect(tx.insertItems).toHaveBeenCalledTimes(1);
+    });
+
     it('debe rechazar mas de 500 lineas totales', async () => {
       const tenOptions = Array.from({ length: 10 }, (_, i) => option({ option_id: `o${i}`, group_id: 'g2' }));
       tx.findProductOptionGroups.mockResolvedValue([{ ...variant, min_select: 0 }, { ...extras, max_select: 10 }]);
