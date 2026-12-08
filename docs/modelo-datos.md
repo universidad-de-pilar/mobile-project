@@ -23,6 +23,8 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Cambia en el catálogo avanzado F4 (sin RF) | `categories` y `products` dejan de colgar del local: se quitan `categories.store_id`, `products.store_id`, `products.is_available` y `products.sort_order`; el nombre de categoría pasa a ser único por tenant (secciones 6.1 y 6.2) |
 | Nuevas en el catálogo avanzado F4 (sin RF) | `menus` (6.18), `menu_stores` (6.19), `menu_items` (6.20) y `product_store_sold_out` (6.21) |
 | Nueva en el catálogo avanzado F4.1 (sin RF) | `menu_categories` (6.22): orden y nombre propio de categoría por menú; `018` además comenta `uq_categories_tenant_name` |
+| Cambia en el catálogo avanzado F5 (sin RF) | `order_items` pasa a jerárquico: columnas `line_type`, `parent_line_number`, `group_id`, `group_name` y `option_id`, FK self-referencial, `unit_price >= 0` y `quantity >= 1` (sección 6.6) |
+| Nuevas en el catálogo avanzado F5 (sin RF) | `option_groups` (6.23), `options` (6.24) y `product_option_groups` (6.25) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -54,6 +56,14 @@ erDiagram
     categories ||--o{ menu_categories : "personalizada"
     tenants ||--o{ menu_categories : "aisla"
     menu_categories }o--o{ menu_items : "misma categoria (invariante, sin FK)"
+    tenants ||--o{ option_groups : "grupos"
+    option_groups ||--o{ options : "contiene"
+    products ||--o{ product_option_groups : "asignado a"
+    option_groups ||--o{ product_option_groups : "reutilizado en"
+    tenants ||--o{ product_option_groups : "aisla"
+    order_items ||--o{ order_items : "hija de (parent_line_number)"
+    option_groups ||--o{ order_items : "trazable (SET NULL)"
+    options ||--o{ order_items : "trazable (SET NULL)"
     tenants ||--o{ media_items : "biblioteca"
     tenants ||--o{ playlists : "playlists"
     playlists ||--o{ playlist_items : "items"
@@ -198,6 +208,32 @@ erDiagram
         int sort_order "orden por menu"
         varchar display_name "NULL = nombre del tenant"
     }
+    option_groups {
+        uuid group_id PK
+        uuid tenant_id FK
+        varchar name
+        varchar kind "variant o modifier"
+        varchar selection_type "single o multiple"
+        smallint min_select "obligatorio si es mayor que 0"
+        smallint max_select
+    }
+    options {
+        uuid option_id PK
+        uuid group_id FK "ON DELETE CASCADE"
+        uuid tenant_id FK
+        varchar name
+        numeric price_delta "mayor o igual a 0"
+        boolean is_default
+        smallint max_quantity "1..10"
+        boolean is_active
+        int sort_order
+    }
+    product_option_groups {
+        uuid product_id PK "ON DELETE CASCADE"
+        uuid group_id PK "ON DELETE RESTRICT"
+        uuid tenant_id FK
+        int sort_order
+    }
     media_items {
         uuid media_id PK
         uuid tenant_id FK
@@ -250,7 +286,12 @@ erDiagram
         uuid order_id PK
         smallint line_number PK
         uuid tenant_id FK
-        uuid product_id FK
+        varchar line_type "product, option o combo_child"
+        smallint parent_line_number "FK self, menor que line_number"
+        uuid group_id "SET NULL"
+        varchar group_name "snapshot del grupo"
+        uuid option_id "SET NULL"
+        uuid product_id FK "SET NULL"
         varchar product_name "snapshot"
         numeric unit_price "snapshot"
         smallint quantity
@@ -327,6 +368,8 @@ erDiagram
 | Las franjas de disponibilidad cuelgan de `product_id`/`category_id` + `tenant_id`, nunca de `store_id` | D2: el catálogo pasa al tenant en F4; las tablas nuevas de F2 no debían migrarse después. `tenant_id` se repite en la franja para aislar sin join al dueño (RNF-012), igual que en `product_tags`. | Sin cambios: F4 ya movió `products`/`categories` al tenant; estas tablas no se migraron. |
 | Los precios condicionados cuelgan de `product_id` + `tenant_id`, nunca de `store_id`, y el base sigue en `products.price` | F3-D-1: el base es único y obligatorio por estructura; la tabla nueva guarda solo los condicionados, sin backfill. D2: no se tocó cuando el catálogo pasó al tenant en F4. El `tenant_id` se repite para aislar sin join al dueño (RNF-012). | Sin cambios: F4 ya movió `products`/`categories` al tenant; `product_prices` no se migró. |
 | Los menús y sus items cuelgan del `tenant_id`; `menu_stores` enlaza un menú con locales y `product_store_sold_out` guarda el único estado por local | F4-D-3: un local tiene a lo sumo un menú, un menú puede servir a varios locales y las categorías del catálogo público se derivan de los productos incluidos. F4-D-1: ausencia de fila en `product_store_sold_out` = disponible. `tenant_id` se repite en cada tabla para aislar sin joins (RNF-012). | Sin cambios previstos; si aparecen más estados por local, se amplía `product_store_sold_out`. |
+| Los grupos de opciones y sus opciones cuelgan del **tenant**; la asignación por producto vive en `product_option_groups`, con orden por producto y sin overrides de reglas (F5-D-1) | Un grupo (por ejemplo, "Extras") se reutiliza en varios productos; las reglas mín/máx y la obligatoriedad (`min_select >= 1`) viven en el grupo y no se duplican por producto. Una variante es un grupo `kind = 'variant'`, no una entidad propia (F5-D-2). | Sin cambios previstos; F6 prepara combos en `order_items`, no en estas tablas. |
+| `order_items` guarda líneas padre (`product`) e hijas (`option`; `combo_child` reservado para F6) con snapshot de grupo y opción (F5-D-5, D8) | El total sigue siendo la suma de una sola tabla y F6 no necesita otra migración de `order_items`. `parent_line_number` con FK compuesta y `CHECK parent < line` garantiza que el padre se numera antes que sus hijas e impide ciclos. `group_id`/`option_id` son solo trazabilidad (`ON DELETE SET NULL`): el pedido histórico se lee por los snapshots de nombre y precio. | Sin cambios previstos: combos e hijos usan las mismas columnas. |
 
 ## 4. Regla de aislamiento multi-tenant (RNF-012)
 
@@ -585,19 +628,28 @@ Clave primaria compuesta (`order_id`, `line_number`).
 | Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
 | --- | --- | --- | --- | --- | --- |
 | `order_id` | UUID | no | | PK (parte 1), FK `orders` `ON DELETE CASCADE` | Pedido al que pertenece la línea. |
-| `line_number` | SMALLINT | no | | PK (parte 2), CHECK `line_number >= 1` | Posición de la línea (1, 2, 3...). Junto con `order_id` identifica la fila y fija el orden en que se muestra y se arma el mensaje. Evita una clave sustituta que nadie consulta. |
+| `line_number` | SMALLINT | no | | PK (parte 2), CHECK `line_number >= 1` | Posición de la línea (1, 2, 3...). Junto con `order_id` identifica la fila y fija el orden en que se muestra y se arma el mensaje. Evita una clave sustituta que nadie consulta. Es la referencia de `parent_line_number`. |
 | `tenant_id` | UUID | no | | FK `tenants` | Aislamiento sin join a `orders`. |
-| `product_id` | UUID | sí | | FK `products` `ON DELETE SET NULL` | Referencia al producto de origen; pasa a `NULL` si se borra el producto. El pedido se lee con los campos de snapshot. |
-| `product_name` | VARCHAR(80) | no | | | Snapshot del nombre al momento del pedido. |
-| `unit_price` | NUMERIC(12,2) | no | | CHECK `unit_price > 0` | Snapshot del precio vigente que usó el servidor; el precio enviado por el cliente se ignora (RF-030). |
-| `quantity` | SMALLINT | no | | CHECK `quantity BETWEEN 1 AND 50` | Límite por producto del carrito (RF-027). |
-| `line_total` | NUMERIC(12,2) | no | | `GENERATED ALWAYS AS (unit_price * quantity) STORED` | Subtotal que nunca puede desfasarse de precio y cantidad. |
+| `line_type` | VARCHAR(15) | no | `'product'` | CHECK `ck_order_items_line_type`: `IN ('product','option','combo_child')` | Discrimina la línea (catálogo avanzado F5): `product` es el padre, `option` una opción elegida y `combo_child` queda **reservado para F6**. El default deja como `product` todas las filas anteriores, sin backfill. Se agrega con el script `019`. |
+| `parent_line_number` | SMALLINT | sí | `NULL` | FK compuesta `(order_id, parent_line_number)` → `order_items(order_id, line_number)` `ON DELETE CASCADE`; CHECK `ck_order_items_parent`: `parent_line_number IS NULL OR parent_line_number < line_number` | Línea padre de una hija; `NULL` en las líneas de producto. El CHECK impide ciclos y garantiza que el padre se numera antes (numeración depth-first). |
+| `group_id` | UUID | sí | `NULL` | FK `option_groups(group_id)` `ON DELETE SET NULL` | Grupo de opciones de origen, solo trazabilidad: pasa a `NULL` si se borra el grupo. El nombre que ve el local viaja en `group_name`. |
+| `group_name` | VARCHAR(80) | sí | `NULL` | CHECK `ck_order_items_group_name`: `line_type <> 'option' OR group_name IS NOT NULL` | Snapshot del nombre del grupo al momento del pedido; obligatorio en las líneas `option`. |
+| `option_id` | UUID | sí | `NULL` | FK `options(option_id)` `ON DELETE SET NULL` | Opción de origen, solo trazabilidad: pasa a `NULL` si se borra la opción (también al quitarla de un grupo desde el `PATCH`). El nombre se snapshotiza en `product_name`. |
+| `product_id` | UUID | sí | | FK `products` `ON DELETE SET NULL` | Referencia al producto de origen en las líneas `product` y `combo_child`; pasa a `NULL` si se borra el producto. En las líneas `option` es siempre `NULL`. |
+| `product_name` | VARCHAR(80) | no | | | Snapshot genérico del nombre: del producto en `product`/`combo_child` y de la opción en `option`. Conserva el nombre de columna por compatibilidad con los consumidores (F5-D-5). |
+| `unit_price` | NUMERIC(12,2) | no | | CHECK `ck_order_items_unit_price` (reemplaza a `order_items_unit_price_check`): `unit_price >= 0` | Snapshot del precio que usó el servidor: el vigente F3 en el padre y el `price_delta` en la hija; el precio enviado por el cliente se ignora (RF-030). Admite 0 para "quitar ingrediente" u opción incluida. |
+| `quantity` | SMALLINT | no | | CHECK `ck_order_items_quantity` (reemplaza a `order_items_quantity_check`): `quantity >= 1` | Cantidad: de 1 a 50 en la línea padre (tope del DTO) y `cantidad_opción × cantidad_padre` en la hija (hasta 50 × 10 = 500, acotado por la aplicación). El tope de 50 por producto ya no vive en la base. |
+| `line_total` | NUMERIC(12,2) | no | | `GENERATED ALWAYS AS (unit_price * quantity) STORED` | Subtotal que nunca puede desfasarse de precio y cantidad; sirve para los tres tipos de línea. El total del pedido es la suma de todas las líneas. |
 
 Índices:
 
 | Índice | Definición | Por qué existe |
 | --- | --- | --- |
-| `order_items_pkey` | PK (`order_id`, `line_number`) | Garantiza líneas únicas por pedido y sirve la lectura de las líneas de un pedido en orden (también es el índice de la FK a `orders`). |
+| `order_items_pkey` | PK (`order_id`, `line_number`) | Garantiza líneas únicas por pedido y sirve la lectura de las líneas de un pedido en orden (también es el índice de la FK a `orders` y de la FK self-referencial del lado referenciado). |
+
+**Semántica de la jerarquía (F5-D-5):** el padre se numera `n`, sus hijas `n+1..n+k` y el padre siguiente `n+k+1`, así que `ORDER BY line_number` agrupa cada producto con sus opciones sin joins recursivos. `insertItems` inserta todas las líneas en un solo `INSERT ... SELECT unnest(...)` ordenado por `line_number`, de modo que el padre existe cuando se valida la FK self. `items_count` (listado y detalle) cuenta solo `line_type = 'product'`. Mercado Pago sigue enviando un único item con el total (C4) y las métricas de top productos filtran `line_type = 'product'`, así que un recargo no aparece como producto vendido ni infla el revenue del producto. Los pedidos anteriores a `019` se leen como hoy: líneas `product`, `parent_line_number`, `group_id`, `group_name` y `option_id` en `NULL`. Borrar una opción o un grupo no altera el historial: `option_id`/`group_id` pasan a `NULL` y los snapshots quedan.
+
+**Deuda conocida:** la FK self-referencial no tiene índice propio del lado que referencia (`order_id`, `parent_line_number`); el único índice implícito es la PK `(order_id, line_number)` del lado referenciado. Borrar un pedido recorre `order_items` por el `CASCADE` de `orders` y no necesita este índice, pero un borrado puntual de una línea padre lo agravaría con muchas líneas por pedido. Se deja anotado para una migración futura; F5 no agrega el índice.
 
 ### 6.7 `users_permissions`
 
@@ -947,19 +999,85 @@ Orden y nombre de una categoría dentro de un menú (catálogo avanzado F4.1, si
 
 El nombre efectivo `lower(trim(COALESCE(display_name, categories.name)))` es único dentro del menú, pero **no** tiene índice único: depende de `categories.name`, que puede cambiar por fuera del menú. Lo valida la aplicación antes del reemplazo y el `FOR UPDATE` de la fila del menú serializa para que el último guardado gane (409 `MENU_CATEGORY_NAME_TAKEN`). El `tenant_id` se repite por RNF-012, no para seleccionar filas (`category_id`/`menu_id` ya identifican la fila).
 
+### 6.23 `option_groups`
+
+Grupo de opciones reutilizable entre productos (catálogo avanzado F5, sin RF). Se crea con `database/scripts/019_option_groups.sql`. Una variante no es una entidad propia: es un grupo `kind = 'variant'`, único y obligatorio por producto, cuyo delta se suma al precio vigente (F5-D-2). "Obligatorio" se deriva de `min_select >= 1`; no hay columna `is_required` que pueda contradecirlo (F5-D-1).
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `group_id` | UUID | no | `gen_random_uuid()` | PK | Identifica el grupo en la asignación y en el editor. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `product_option_groups` (RNF-012). |
+| `name` | VARCHAR(80) | no | | CHECK `ck_option_groups_name`: `length(btrim(name)) >= 1` | Nombre visible; no es único (como `playlists.name`). |
+| `kind` | VARCHAR(10) | no | `'modifier'` | CHECK `ck_option_groups_kind`: `IN ('variant','modifier')` | Distingue la variante (grupo de tamaños) de los modificadores. |
+| `selection_type` | VARCHAR(10) | no | `'multiple'` | CHECK `ck_option_groups_selection_type`: `IN ('single','multiple')` | `single` = a lo sumo una opción por unidad del producto; `multiple` = hasta `max_select` opciones distintas. |
+| `min_select` | SMALLINT | no | `0` | CHECK `ck_option_groups_min_select`: `min_select >= 0`; CHECK `ck_option_groups_min_le_max`: `min_select <= max_select` | Mínimo de opciones **distintas** (no cantidades). `>= 1` implica obligatorio. El tope de 20 lo valida la aplicación. |
+| `max_select` | SMALLINT | no | `1` | CHECK `ck_option_groups_max_select`: `max_select >= 1`; CHECK `ck_option_groups_single_max`: `selection_type <> 'single' OR max_select = 1` | Máximo de opciones distintas; con `single` debe ser 1. El tope de 20 lo valida la aplicación. |
+| `created_at`, `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Además, `ck_option_groups_variant`: `kind <> 'variant' OR (selection_type = 'single' AND min_select = 1 AND max_select = 1)`, que fuerza la variante única y obligatoria. La regla "a lo sumo un grupo `variant` por producto" **no** tiene índice ni trigger: la valida el caso de uso bajo el `FOR UPDATE` de la fila del producto (F5-N4), y el `PATCH` del grupo bajo su propio bloqueo cuando cambia a `variant` (F5-N7, 422 `VARIANT_GROUP_ALREADY_ASSIGNED`).
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_option_groups_tenant` | (`tenant_id`) | Sirve el listado de grupos del backoffice y el filtro por tenant. |
+
+### 6.24 `options`
+
+Opción de un grupo (catálogo avanzado F5, sin RF): texto más recargo, sin `product_id` (F5-D-4); F6 prepara los combos en `order_items`, no acá. Se crea con `019`.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `option_id` | UUID | no | `gen_random_uuid()` | PK | Identidad estable: el `PATCH` del grupo la conserva (F5-N6) y los pedidos la referencian como trazabilidad. |
+| `group_id` | UUID | no | | FK `option_groups(group_id)` `ON DELETE CASCADE` | Grupo al que pertenece; borrar el grupo borra sus opciones. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `option_groups` (RNF-012); la aplicación garantiza que coincide con el tenant del grupo. |
+| `name` | VARCHAR(80) | no | | CHECK `ck_options_name`: `length(btrim(name)) >= 1` | Nombre visible; viaja como `product_name` en la línea hija del pedido (snapshot). |
+| `price_delta` | NUMERIC(12,2) | no | `0` | CHECK `ck_options_price_delta`: `>= 0` | Recargo sobre el precio vigente; `0` = quitar ingrediente u opción incluida. Viaja como string de 2 decimales. |
+| `is_default` | BOOLEAN | no | `FALSE` | | Pre-selección de la interfaz; el servidor **no** completa selecciones faltantes. A lo sumo una por grupo, validado en la aplicación. |
+| `max_quantity` | SMALLINT | no | `1` | CHECK `ck_options_max_quantity`: `BETWEEN 1 AND 10` | Cantidad máxima de la opción **por unidad del producto** (1 = no cuantificable); la cantidad de la línea hija es opción × padre (F5-D-3). |
+| `is_active` | BOOLEAN | no | `TRUE` | | `FALSE` la oculta del catálogo público y el servidor la rechaza al pedir (409 `option_unavailable`); se conserva para no romper la edición ni el historial (F5-D-7). |
+| `sort_order` | INTEGER | no | `0` | | Orden dentro del grupo; al guardar es la posición del arreglo. |
+| `created_at`, `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_options_group` | (`group_id`) | Sirve la lectura por lote `group_id = ANY(...)` del catálogo, del pedido y del detalle del grupo, y la comprobación `CASCADE`. |
+
+### 6.25 `product_option_groups`
+
+Asignación de un grupo a un producto, con orden por producto (catálogo avanzado F5, sin RF; F5-D-1). No tiene overrides de reglas: mín/máx y obligatoriedad viven en el grupo. Se crea con `019`.
+
+| Columna | Tipo | Nulo | Default | Restricción | Por qué existe |
+| --- | --- | --- | --- | --- | --- |
+| `product_id` | UUID | no | | PK (parte 1); FK `products(product_id)` `ON DELETE CASCADE` | Producto al que se asigna; borrar el producto borra sus asignaciones. |
+| `group_id` | UUID | no | | PK (parte 2); FK `option_groups(group_id)` `ON DELETE RESTRICT` | Grupo asignado. La `RESTRICT` implementa que un grupo en uso no se borra: el 409 `OPTION_GROUP_IN_USE` (F5-N1); hay que desasignarlo primero. |
+| `tenant_id` | UUID | no | | FK `tenants(tenant_id)` sin cascade | Aislamiento sin join a `products`/`option_groups` (RNF-012). |
+| `sort_order` | INTEGER | no | `0` | | Orden del grupo dentro del producto; el orden del arreglo al guardar es el `sort_order` (patrón `menu_items`). |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | | |
+
+Índices:
+
+| Índice | Definición | Por qué existe |
+| --- | --- | --- |
+| `ix_product_option_groups_group` | (`group_id`) | Hace barata la comprobación `RESTRICT` al borrar un grupo y la lectura por lote producto → grupos. |
+
+La PK compuesta `(product_id, group_id)` impide repetir un grupo en un producto y sirve la lectura de los grupos de un producto en orden (también cubre el lado `product_id` de la FK). El reemplazo del conjunto en `POST`/`PATCH /products` es atómico dentro de la transacción del producto.
+
 ## 7. Índices: resumen y comentarios en base
 
 Todo índice nuevo lleva `COMMENT ON INDEX ... IS '<motivo>'` en el script SQL, con el texto de la columna "Por qué existe" de arriba (la base ya sigue esta práctica con `uq_permissions_code`). Lista completa de índices que agrega R1:
 
-`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_tenant_name`, `ix_products_category`, `ux_products_tenant_sku`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`, `uq_mercadopago_charges_mp_order`, `ix_mercadopago_charges_order`, `ix_mercadopago_charge_events_charge`, `ix_product_tags_tag`, `ix_product_availability_slots_product`, `ix_category_availability_slots_category`, `ix_product_prices_product`, `ix_product_price_slots_price`, `ix_menus_tenant`, `uq_menu_stores_store`, `ix_menu_items_product`, `ix_product_store_sold_out_store`, `ix_menu_categories_category`.
+`uq_tenants_slug`, `uq_stores_tenant_slug`, `uq_categories_tenant_name`, `ix_products_category`, `ux_products_tenant_sku`, `ix_media_items_tenant_created`, `ix_playlists_tenant_name`, `uq_playlist_items_position`, `ix_playlist_items_media`, `uq_screens_token`, `uq_screen_playlists_default`, `ix_screen_playlists_screen`, `ix_screen_playlists_playlist`, `uq_orders_tenant_number`, `ix_orders_store_created`, `ix_orders_store_status_created`, `ix_orders_store_payment_status`, `order_items_pkey`, `uq_mercadopago_mp_user_id`, `uq_mercadopago_charges_mp_order`, `ix_mercadopago_charges_order`, `ix_mercadopago_charge_events_charge`, `ix_product_tags_tag`, `ix_product_availability_slots_product`, `ix_category_availability_slots_category`, `ix_product_prices_product`, `ix_product_price_slots_price`, `ix_menus_tenant`, `uq_menu_stores_store`, `ix_menu_items_product`, `ix_product_store_sold_out_store`, `ix_menu_categories_category`, `ix_option_groups_tenant`, `ix_options_group`, `ix_product_option_groups_group`.
 
-El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.22); el script debe copiar ese texto al comentario. El script `018` aplica el comentario pendiente de `uq_categories_tenant_name`: `Impone nombre de categoria unico por tenant sin distinguir mayusculas; reemplaza al indice por local`. `uq_mercadopago_charges_mp_order` resuelve el webhook por `data.id`; `ix_mercadopago_charges_order` lee el cobro de una orden (cancelación, GET público y detalle del backoffice); `ix_mercadopago_charge_events_charge` lista la cronología de eventos de un cobro; `ix_product_tags_tag` hace barata la comprobación `RESTRICT` de una etiqueta en uso; `ix_product_availability_slots_product` e `ix_category_availability_slots_category` sirven la lectura por lote del catálogo y del pedido y la comprobación `CASCADE`; `ix_product_prices_product` e `ix_product_price_slots_price` hacen lo mismo para los precios condicionados y sus franjas; `uq_menu_stores_store` resuelve el menú de un local y garantiza un menú por local; `ix_menu_items_product` e `ix_product_store_sold_out_store` sirven las lecturas por lote del catálogo y del pedido y sus `CASCADE`; `ix_menus_tenant` sirve el listado del backoffice; `ix_menu_categories_category` hace barata la comprobación `CASCADE` al borrar una categoría. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
+El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1, 5.2 y 6.1 a 6.25); el script debe copiar ese texto al comentario. El script `018` aplica el comentario pendiente de `uq_categories_tenant_name`: `Impone nombre de categoria unico por tenant sin distinguir mayusculas; reemplaza al indice por local`. `uq_mercadopago_charges_mp_order` resuelve el webhook por `data.id`; `ix_mercadopago_charges_order` lee el cobro de una orden (cancelación, GET público y detalle del backoffice); `ix_mercadopago_charge_events_charge` lista la cronología de eventos de un cobro; `ix_product_tags_tag` hace barata la comprobación `RESTRICT` de una etiqueta en uso; `ix_product_availability_slots_product` e `ix_category_availability_slots_category` sirven la lectura por lote del catálogo y del pedido y la comprobación `CASCADE`; `ix_product_prices_product` e `ix_product_price_slots_price` hacen lo mismo para los precios condicionados y sus franjas; `uq_menu_stores_store` resuelve el menú de un local y garantiza un menú por local; `ix_menu_items_product` e `ix_product_store_sold_out_store` sirven las lecturas por lote del catálogo y del pedido y sus `CASCADE`; `ix_menus_tenant` sirve el listado del backoffice; `ix_menu_categories_category` hace barata la comprobación `CASCADE` al borrar una categoría; `ix_option_groups_tenant` sirve el listado de grupos; `ix_options_group` sirve la lectura por lote de las opciones y su `CASCADE`; `ix_product_option_groups_group` hace barata la `RESTRICT` al borrar un grupo y la lectura producto → grupos. Las claves primarias de una sola columna y las FK simples no llevan comentario ni índice propio salvo los listados arriba; las tablas existentes conservan sus comentarios.
 
 ## 8. Cómo se aplican los cambios (solo scripts SQL idempotentes)
 
-- Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado. La base de desarrollo de F4 y F4.1 se migra **a mano** (ver `017` y `018`), así que `schema_versions` no es la fuente de verdad de lo que está aplicado.
+- Los cambios de esquema se aplican **únicamente** con scripts SQL idempotentes en `database/scripts/`, ejecutados en orden por el runner `npm run db:apply` de `backend/scripts/db/`, que registra cada script en la tabla `schema_versions` (`version` = nombre del archivo sin `.sql`, `checksum` sha256, `applied_at`), lo corre dentro de una transacción y falla si cambió el checksum de un script ya aplicado. La base de desarrollo de F4, F4.1 y F5 se migra **a mano** (ver `017`, `018` y `019`), así que `schema_versions` no es la fuente de verdad de lo que está aplicado.
 - **Están prohibidas las migraciones** de TypeORM, EF o cualquier otra herramienta. `synchronize` queda en `false` (como hoy en `app.module.ts`). Los ORM entities solo mapean las tablas.
-- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `018`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
+- **Estado actual del repositorio:** el runner `npm run db:apply` y el esquema completo (identidad, tenants y locales, catálogo, biblioteca y playlists, pantallas, pedidos, roles y permisos) viven en `database/scripts/001_schema.sql`, que se reescribe en estado final mientras el proyecto está en desarrollo (la base se recrea desde cero), más los scripts incrementales `002` a `019`. `006_reserved_slugs_path_routing.sql` reemplaza los CHECK `ck_tenants_slug_reserved` y `ck_stores_slug_reserved` con las listas del ruteo por ruta. `007_metrics_permissions.sql` siembra el permiso `metrics:read` (para `root` y `owner`), crea `users_permissions` con su índice y comentarios, y es idempotente como los anteriores. `008_root_audit.sql` siembra los permisos de plataforma (`users:read`, `users:update`, `platform:read`, solo para `root`) y crea `root_audit_log` con sus índices y comentarios; también es idempotente y no toca los scripts anteriores. `009_catalog_theme.sql` siembra `catalog_theme:update` (para `root` y `owner`) y crea `catalog_themes` con sus comentarios; es idempotente (`ON CONFLICT DO NOTHING`, `CREATE TABLE IF NOT EXISTS`, `COMMENT ON` que se puede repetir) y no toca los scripts anteriores. `010_orders_created_by.sql` siembra `orders:create` (para `root`, `owner` y `employee`) y agrega la columna `orders.created_by` (HU-32); es idempotente (`ON CONFLICT DO NOTHING`, `ADD COLUMN IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `011_payments_base.sql` siembra `payments:manage` (para `root` y `owner`), agrega los medios activos en `tenants` (`cash_enabled`, `mercadopago_enabled` con el CHECK `ck_tenants_payment_method` de al menos uno), agrega los datos de pago en `orders` (`payment_method`, `payment_status`, `payment_confirmed_at`, `payment_confirmed_by`, `refunded_at`, `refunded_by` con sus CHECK), crea `ix_orders_store_payment_status` y comenta cada columna nueva; usa `ADD COLUMN IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` + `ADD CONSTRAINT` (patrón del script 006), `CREATE INDEX IF NOT EXISTS` y `ON CONFLICT DO NOTHING`, y no toca los scripts anteriores. `012_mercadopago_connection.sql` crea `mercadopago_connections` con la unique `uq_mercadopago_mp_user_id` y el CHECK de `status`, y comenta tabla, columnas y constraint; es idempotente (`CREATE TABLE IF NOT EXISTS`, `COMMENT ON` repetible) y no toca los scripts anteriores. `001_schema.sql` debe ser idempotente por sí mismo (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`, bloques `DO $$` que consultan `pg_constraint` antes de agregar un CHECK) y contiene, en este orden:
   1. Tablas de identidad y acceso (`users`, `roles`, `users_roles`, `permissions`, `roles_permissions`).
   2. `tenants` y `stores` con `slug`, `last_order_number`, `whatsapp_number`, `created_at` y los CHECK de formato, reservadas y E.164 ya dentro del `CREATE TABLE`; `users_tenants` y `users_stores`.
   3. `CREATE TABLE IF NOT EXISTS` de `categories`, `products`, `media_items`, `playlists`, `playlist_items`, `screens`, `screen_playlists`, `orders`, `order_items`, con todas sus restricciones.
@@ -972,6 +1090,12 @@ El motivo de cada uno está en la tabla "Índices" de su entidad (secciones 5.1,
 - `016_product_prices.sql` crea `product_prices` y `product_price_slots` con sus CHECK nombrados (`ck_product_prices_amount`, `ck_product_prices_dates` y `ck_product_price_slots_schedule`), FK del dueño `ON DELETE CASCADE`, FK de tenant sin cascade, índices por dueño y `COMMENT ON` repetibles. No toca `products` ni migra `products.price` (F3-D-1) y no siembra datos. Usa `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS` y `COMMENT ON`, así que es idempotente y no toca los scripts anteriores.
 - `017_menus.sql` crea `menus`, `menu_stores`, `menu_items` y `product_store_sold_out` con sus CHECKs, FKs (`ON DELETE CASCADE` a los dueños, FK de tenant sin cascade), índices y `COMMENT ON` repetibles, salvo el de `uq_categories_tenant_name`, que agrega `018` (sección 7); valida colisiones de nombre de categoría por tenant (aborta con `RAISE EXCEPTION` si hay dos `lower(name)` iguales en un tenant); migra un menú por local con sus productos (mismo `product_id`/`sku`, `sort_order` preservado) y una fila de agotado por cada `is_available = false`; reemplaza `uq_categories_store_name` por `uq_categories_tenant_name`; quita `products.store_id`, `products.is_available`, `products.sort_order` y `categories.store_id`; siembra `menus:*` (root y owner) y `products:availability` (root, owner y employee). La migración está guardada por un chequeo de existencia de `products.store_id`, así que la segunda corrida no repite datos. **Se aplica a mano**, no con `db:apply`, porque la base de `backend/.env` es de desarrollo y `schema_versions` no es la fuente de verdad de lo aplicado. Orden: backup (`pg_dump -Fc`), `psql -h localhost -U postgres -d <db> -v ON_ERROR_STOP=1 --single-transaction -f database/scripts/017_menus.sql`, y **antes de desplegar el backend nuevo** (ya no lee `products.store_id` ni `is_available`); después se verifica un menú por local, `menu_items` igual a la cantidad de productos previos, `product_store_sold_out` igual a los `is_available = false` previos y que `products`/`categories` ya no tengan `store_id`. Correrlo dos veces no cambia nada. La semilla `database/seeds/dev_local1.sql` no se corrige: solo podría correrse antes de aplicar `017`, porque después falla al insertar `categories.store_id`, `products.store_id` y `products.sort_order`; sigue fuera de uso, como F3-N1.
 - `018_menu_categories.sql` crea `menu_categories` con su CHECK nombrado (`ck_menu_categories_display_name`), FKs (`ON DELETE CASCADE` a `menus` y `categories`, FK de tenant sin cascade), índice `ix_menu_categories_category` y `COMMENT ON` repetibles; hace el backfill desde `menu_items` (una fila por categoría distinta, `sort_order = categories.sort_order` y `display_name = NULL`) con `ON CONFLICT (menu_id, category_id) DO NOTHING`; poda las filas huérfanas; y agrega el `comment on index uq_categories_tenant_name` pendiente. Tras el backfill, el cuerpo y el `ETag` del catálogo público no cambian (`COALESCE` degenera al nombre y orden del tenant). **Se aplica a mano antes de desplegar el backend nuevo**: backup (`pg_dump -Fc`) y `psql -h localhost -U postgres -d <db> -v ON_ERROR_STOP=1 --single-transaction -f database/scripts/018_menu_categories.sql`; verificaciones: `menu_categories` igual a la cantidad de pares distintos `(menu_id, category_id)` de `menu_items`, cero huérfanos y el mismo cuerpo/`ETag` del catálogo de cada local antes y después. Correrlo dos veces no cambia nada. E1 (`018` + backend) y E2 (backoffice mobile) se despliegan **juntas**, porque `PUT /menus/:id/items` no conserva la forma vieja.
+- `019_option_groups.sql` crea `option_groups`, `options` y `product_option_groups` con sus CHECKs nombrados, FKs (`ON DELETE CASCADE` de `options` a su grupo; `CASCADE` a `products` y `RESTRICT` a `option_groups` en la asignación; FK de tenant sin cascade en las tres), índices y `COMMENT ON` repetibles; agrega a `order_items` las columnas `line_type` (default `'product'`), `parent_line_number`, `group_id`, `group_name` y `option_id` con sus CHECKs (`ck_order_items_line_type`, `ck_order_items_parent`, `ck_order_items_group_name`) y FKs (`fk_order_items_parent` compuesta y self-referencial `ON DELETE CASCADE` sobre `(order_id, parent_line_number)` → `(order_id, line_number)`; `fk_order_items_group` y `fk_order_items_option` con `ON DELETE SET NULL`); reemplaza los CHECKs `order_items_unit_price_check` → `ck_order_items_unit_price (unit_price >= 0)` y `order_items_quantity_check` → `ck_order_items_quantity (quantity >= 1)`; comenta las columnas nuevas (`product_name` pasa a ser el snapshot genérico y `unit_price`/`quantity` cambian de semántica); y siembra `option_groups:read/create/update/delete` para `root` y `owner`. Es aditivo en datos: no borra filas ni columnas, así que un pedido existente queda con `line_type = 'product'` y los campos nuevos en `NULL`.
+  - **Prerrequisito:** `017` y `018` aplicados (F4/F4.1). `019` asume `menus`, `menu_categories` y el resto de las tablas.
+  - **Nombres de constraint:** antes de correrlo, verificar en la base real que los CHECKs por defecto de `001` se llaman `order_items_unit_price_check` y `order_items_quantity_check` (`select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = 'order_items'::regclass;`). Si la base difiere, ajustar el `DROP CONSTRAINT IF EXISTS` del script antes de ejecutarlo. El script también elimina por si acaso los nombres nuevos (`ck_order_items_unit_price`, `ck_order_items_quantity`) para que la segunda corrida no falle al agregarlos.
+  - **Se aplica a mano**, no con `db:apply`, con backup (`pg_dump -Fc`) y en una sola transacción: `psql -h localhost -U postgres -d <db> -v ON_ERROR_STOP=1 --single-transaction -f database/scripts/019_option_groups.sql`, **antes de desplegar el backend nuevo** (el backend ya escribe y lee las columnas nuevas).
+  - **Verificaciones posteriores:** `select count(*) from option_groups;` da 0 (no siembra datos); `select count(*) from order_items where line_type <> 'product';` da 0 (los pedidos existentes quedan `product`); `pg_constraint` de `order_items` incluye `ck_order_items_unit_price`, `ck_order_items_quantity`, `ck_order_items_parent`, `ck_order_items_line_type`, `ck_order_items_group_name`, `fk_order_items_parent`, `fk_order_items_group` y `fk_order_items_option`, y ya no los dos nombres viejos; `select code from permissions where code like 'option_groups:%';` devuelve cuatro códigos; el cuerpo y el `ETag` del catálogo público de un local sin grupos asignados son idénticos antes y después (los grupos viajan como `[]`); correrlo una segunda vez no cambia nada.
+  - **Deuda conocida:** la FK self-referencial `fk_order_items_parent` no tiene índice del lado que referencia (`order_id`, `parent_line_number`); ver 6.6.
 
 - Cada script nuevo se verifica ejecutándolo dos veces sobre una base limpia y una base con datos: la segunda corrida no cambia nada.
 
@@ -1026,6 +1150,10 @@ Requerimientos de R1: RF-001 a RF-007, RF-009 a RF-014, RF-018 a RF-034. En R2: 
 | `menu_items` (script 017) | Sin RF propio: productos incluidos en un menú, con su orden (catálogo avanzado F4) |
 | `product_store_sold_out` (script 017) | Sin RF propio: estado agotado por local; ausencia de fila = disponible (catálogo avanzado F4) |
 | `menu_categories` (script 018) | Sin RF propio: orden y nombre propio de una categoría dentro de un menú (catálogo avanzado F4.1) |
+| `option_groups` (script 019) | Sin RF propio: grupo reutilizable de variantes o modificadores con sus reglas mín/máx (catálogo avanzado F5) |
+| `options` (script 019) | Sin RF propio: opción de un grupo, con recargo, predeterminada, cantidad máxima y activa (catálogo avanzado F5) |
+| `product_option_groups` (script 019) | Sin RF propio: asignación de un grupo a un producto con su orden (catálogo avanzado F5) |
+| `order_items` jerárquico (script 019) | RF-027, RF-030, RF-034: líneas hijas de opción con snapshot, sin cambiar el total como suma de líneas (catálogo avanzado F5) |
 | Sin tabla propia | RF-027 (el carrito vive en el cliente; se valida al crear el pedido, ver `docs/api.md`), RF-034 (el mensaje se arma al crear el pedido y no se guarda) |
 
 ## 11. Modelo anterior (EduKit) reemplazado

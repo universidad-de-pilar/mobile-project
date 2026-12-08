@@ -93,6 +93,8 @@ Códigos de error de menús y agotado por local del catálogo avanzado F4 (sin R
 
 Códigos de error de orden, nombre y composición de categorías por menú del catálogo avanzado F4.1 (sin RF): `MENU_CATEGORY_NAME_TAKEN` (**409**) cuando el nombre efectivo de dos categorías del mismo menú coincide sin distinguir mayúsculas (se compara `lower(trim(COALESCE(display_name, categories.name)))`). Se reutiliza `CATEGORY_NOT_FOUND` (**404**) para una categoría que no es del tenant y `PRODUCT_NOT_FOUND` (**404**) para un producto que no es del tenant. Los errores de **forma** de `PUT /menus/:id/items` —categoría repetida, producto repetido dentro o entre grupos, grupo sin `product_ids`, producto cuya categoría no coincide con el `category_id` del grupo, más de 200 productos en total y errores del DTO (uuid inválido, `display_name` de más de 80)— responden **400 sin `code`**, igual que el resto de las validaciones de forma del proyecto. Se usan en `PUT /menus/:id/items` (sección 6.2).
 
+Códigos de error de variantes y modificadores del catálogo avanzado F5 (sin RF): `OPTION_GROUP_NOT_FOUND` (**404**) cuando el grupo no existe o es de otro comercio; `OPTION_GROUP_IN_USE` (**409**) cuando se borra un grupo asignado a algún producto; `INVALID_OPTION_GROUP` (**422**, `details: { "rule" }` con `min_select_gt_max_select`, `single_max_select`, `variant_rules` o `multiple_defaults`) cuando la forma es válida pero una regla semántica del grupo no se cumple; `VARIANT_GROUP_ALREADY_ASSIGNED` (**422**) cuando un producto recibiría un segundo grupo `variant` (al asignarlo o al pasar otro grupo asignado a `variant`). Los errores de **forma** del grupo y de su asignación —nombre vacío o de más de 80, `kind`/`selection_type` fuera de la lista, `min_select`/`max_select` fuera de 0..20 y 1..20, más de 20 opciones, `price_delta` que no cumple la regex de dinero, `max_quantity` fuera de 1..10, `option_id` no UUID o repetido, un `option_id` que no pertenece al grupo en el `PATCH`, `option_groups` con más de 10 ids o repetido— responden **400 sin `code`**. En los pedidos, `INVALID_OPTIONS` (**400**, con `details` por línea) y `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"` se detallan en las secciones 6.3 y 11.
+
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
 ### 1.5 Paginación, fechas y dinero
@@ -632,11 +634,17 @@ Esquema `Product`:
   "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
   "slots": [ { "days": 31, "start": "12:00", "end": "15:00" }, { "days": 31, "start": "20:00", "end": "23:00" } ],
   "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31", "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ],
+  "option_groups": [ { "group_id": "4e9b…", "name": "Tamaño", "kind": "variant", "selection_type": "single",
+                       "min_select": 1, "max_select": 1,
+                       "options": [ { "option_id": "8f1a…", "name": "Grande", "price_delta": "500.00",
+                                      "is_default": true, "max_quantity": 1, "is_active": true, "sort_order": 0 } ] } ],
   "sold_out": false,
   "created_at": "…", "updated_at": "…" }
 ```
 
 `image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo. `slots` son las franjas de disponibilidad del producto (forma y semántica en 1.7), ordenadas por `days`, `start`, `end`; `[]` significa sin restricción horaria. `price` sigue siendo el precio base; `prices` son los condicionados (forma y semántica en 1.8), ordenados con el criterio canónico y normalizados con las cuatro claves; `[]` significa solo el base.
+
+`option_groups` son los grupos asignados al producto (catálogo avanzado F5, sección 6.3), completos y con sus opciones **incluidas las inactivas** para poder editarlas; `[]` = producto sin grupos. El orden es el del producto (`product_option_groups.sort_order`) y las opciones van por `sort_order` y `option_id`. El campo viaja en el listado y en el detalle (el alta de órdenes del backoffice lee los grupos de `GET /products?store_id`). El único grupo `variant` que admite un producto es una convención de la asignación, no una columna: lo valida el servidor al guardar.
 
 El producto es del **tenant**: no tiene `store_id`, `is_available` ni `sort_order` (sección 1.9). `sold_out` es un estado por local y **solo** viaja cuando el listado se consulta con `store_id`; `GET /products/:productId`, el alta y la edición no lo incluyen.
 
@@ -668,15 +676,16 @@ El producto es del **tenant**: no tiene `store_id`, `is_available` ni `sort_orde
 | `tags` | arreglo de códigos de etiqueta, opcional (ausente = producto sin etiquetas); máximo 5, sin repetidos y solo códigos activos |
 | `slots` | arreglo de franjas, opcional (ausente o `null` = producto sin franjas; máximo 50) |
 | `prices` | arreglo de precios condicionados, opcional (ausente o `null` = solo el base; máximo 20, con hasta 10 franjas cada uno; ver 1.8) |
+| `option_groups` | arreglo de ids de grupo del tenant, opcional (ausente = producto sin grupos); máximo 10, sin repetidos y a lo sumo un grupo `variant`; el orden del arreglo es el `sort_order` del producto |
 
-- Respuesta **201**: `Product` con `image_url: null`, las franjas y los precios enviados, y sin `sold_out`. La imagen se sube aparte (`PUT /products/:id/image`). El alta no exige `store_id` ni aplica el tope de 200: el producto nace fuera de todo menú y se publica agregándolo con `PUT /menus/:id/items`.
-- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 404 `CATEGORY_NOT_FOUND` (categoría inexistente o de otro comercio); 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8).
+- Respuesta **201**: `Product` con `image_url: null`, las franjas, los precios y los grupos enviados, y sin `sold_out`. La imagen se sube aparte (`PUT /products/:id/image`). El alta no exige `store_id` ni aplica el tope de 200: el producto nace fuera de todo menú y se publica agregándolo con `PUT /menus/:id/items`.
+- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 400 por más de 10 grupos o el mismo grupo repetido; 404 `CATEGORY_NOT_FOUND` (categoría inexistente o de otro comercio) o `OPTION_GROUP_NOT_FOUND` (algún grupo no existe o es de otro comercio); 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8) o `VARIANT_GROUP_ALREADY_ASSIGNED` (dos grupos `variant`).
 
 ### `PATCH /products/:productId`
-- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `sku`, `tags`, `slots`, `prices` (mismas reglas, al menos uno); no acepta `store_id`, `is_available` ni `sort_order`. La categoría se valida contra el tenant. Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas ni etiquetas. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. La disponibilidad por local **no** se edita acá: se marca con `PUT /products/:productId/stores/:storeId/availability`. Respuesta 200: `Product` sin `sold_out`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos); 404 (`PRODUCT_NOT_FOUND` o `CATEGORY_NOT_FOUND`); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP`.
+- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `sku`, `tags`, `slots`, `prices`, `option_groups` (mismas reglas, al menos uno); no acepta `store_id`, `is_available` ni `sort_order`. La categoría se valida contra el tenant. Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. `option_groups` también: ausente deja los grupos actuales, `[]` los quita todos, `null` responde 400 y el orden del arreglo pasa a ser el `sort_order` del producto. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas, etiquetas ni grupos. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. La disponibilidad por local **no** se edita acá: se marca con `PUT /products/:productId/stores/:storeId/availability`. Respuesta 200: `Product` sin `sold_out`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos, más de 10 grupos o un grupo repetido); 404 (`PRODUCT_NOT_FOUND`, `CATEGORY_NOT_FOUND` u `OPTION_GROUP_NOT_FOUND`); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT`, `SLOT_OVERLAP` o `VARIANT_GROUP_ALREADY_ASSIGNED`.
 
 ### `DELETE /products/:productId`
-- Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen, sus etiquetas, franjas y precios (`CASCADE`) y lo quita de todos los menús y de sus filas de agotado (nuevos `ON DELETE CASCADE`). Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
+- Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen, sus etiquetas, franjas, precios y asignaciones de grupos de opciones (`CASCADE`) y lo quita de todos los menús y de sus filas de agotado (nuevos `ON DELETE CASCADE`). Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
 
 ### `PUT /products/:productId/stores/:storeId/availability`
 - Permiso: `products:availability` (nuevo; `root`, `owner` y `employee`). Marca o desmarca el producto como **agotado** en un local (sección 1.9). Es la única operación del catálogo que el empleado puede escribir, y solo en sus locales asignados (F4-N1).
@@ -847,6 +856,75 @@ Esquema `Menu` (listado):
 ### `PUT /menus/:menuId/stores`
 - Permiso: `menus:update`. Reemplaza los locales asignados en una transacción que bloquea la fila del menú y, antes de insertar, libera de otros menús los `store_id` recibidos. Request: `{ "store_ids": ["9d3e…"] }`; se colapsan los repetidos y un arreglo vacío desasigna todos los locales.
 - Respuesta 200: `MenuDetail` actualizado. Errores: 400 de validación (uuid inválido, `store_ids` faltante); 404 `MENU_NOT_FOUND` o `STORE_NOT_FOUND` (algún local no es del tenant); 409 `STORE_HAS_MENU` (choque residual de `uq_menu_stores_store` entre dos menús que reclaman el mismo local).
+
+## 6.3 Backoffice: grupos de opciones (`/option-groups`)
+
+Catálogo avanzado F5 (sin RF). Un **grupo de opciones** es del tenant y agrupa opciones reutilizables entre productos. Hay dos clases: **variante** (`kind: "variant"`: única por producto, obligatoria y de a una opción) y **modificador** (`kind: "modifier"`). La asignación a productos y su orden se guardan con `option_groups: string[]` en `POST`/`PATCH /products` (sección 6). "Obligatorio" se deriva de `min_select >= 1`: no hay un campo `is_required` que pueda contradecirlo.
+
+Esquema `OptionGroup`:
+
+```json
+{ "group_id": "4e9b…", "name": "Tamaño", "kind": "variant", "selection_type": "single",
+  "min_select": 1, "max_select": 1,
+  "options": [ { "option_id": "8f1a…", "name": "Grande", "price_delta": "500.00",
+                 "is_default": true, "max_quantity": 1, "is_active": true, "sort_order": 0 } ],
+  "created_at": "…", "updated_at": "…" }
+```
+
+| Campo | Regla |
+| --- | --- |
+| `name` | texto 1 a 80, se recorta; no es único |
+| `kind` | `variant` o `modifier` |
+| `selection_type` | `single` (a lo sumo una opción por unidad del producto) o `multiple` |
+| `min_select` | entero 0 a 20; `>= 1` implica obligatorio; cuenta opciones distintas, no cantidades |
+| `max_select` | entero 1 a 20; con `single` debe ser 1 |
+| `options[]` | hasta 20, en el orden del arreglo (`sort_order` 0-based); ver la tabla siguiente |
+
+Cada opción:
+
+| Campo | Regla |
+| --- | --- |
+| `option_id` | UUID; identifica la opción existente en el `PATCH` (en el alta se ignora) |
+| `name` | texto 1 a 80, se recorta |
+| `price_delta` | dinero (ver 1.5) mayor o igual a 0; ausente = `"0.00"`. `0` = quitar ingrediente u opción incluida |
+| `is_default` | booleano; ausente = `false`; a lo sumo una opción por grupo |
+| `max_quantity` | entero 1 a 10; ausente = 1. `1` = opción no cuantificable; `> 1` = hasta esa cantidad **por unidad del producto** |
+| `is_active` | booleano; ausente = `true`. `false` la oculta del catálogo público y el servidor la rechaza al pedir |
+| `sort_order` | lo asigna el servidor con la posición en el arreglo |
+
+Una variante debe ser `selection_type: "single"` con `min_select: 1` y `max_select: 1`, y un producto admite a lo sumo un grupo `variant`. El precio base del producto es el de referencia y el delta de la variante se suma en la línea hija del pedido; el servidor no exige que el base sea el de la opción más chica (convención de carga, F5-D-2).
+
+### `GET /option-groups`
+- Permiso: `option_groups:read`. Respuesta 200: arreglo de `OptionGroup` con sus opciones, ordenado por `name` y `group_id`; las opciones por `sort_order` y `option_id`. No incluye la cantidad de productos que usa cada grupo: el backoffice la deriva de `GET /products`. Errores: solo los comunes de la sección 1.4.
+
+### `POST /option-groups`
+- Permiso: `option_groups:create`. Request: los cinco campos del grupo son obligatorios y `options` es opcional.
+
+```json
+{ "name": "Tamaño", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
+  "options": [ { "name": "Grande", "price_delta": "500.00", "is_default": true, "max_quantity": 1 } ] }
+```
+
+- Respuesta **201**: `OptionGroup`. `options` ausente = `[]` y el orden del arreglo es el `sort_order`. Un `option_id` enviado se ignora: el alta siempre crea opciones nuevas.
+- Errores: 400 sin `code` (nombre vacío o de más de 80, `kind` o `selection_type` fuera de la lista, `min_select` o `max_select` fuera de rango, más de 20 opciones, `price_delta` inválido, `max_quantity` fuera de 1..10, `option_id` no UUID o repetido); 422 `INVALID_OPTION_GROUP` con `details.rule` (ver 1.4).
+
+### `PATCH /option-groups/:groupId`
+- Permiso: `option_groups:update`. Body completo: reemplaza nombre, `kind`, reglas y opciones en una transacción que bloquea la fila del grupo (`SELECT ... FOR UPDATE`), así que dos ediciones concurrentes no se mezclan y gana la última. Cada opción puede traer `option_id`:
+
+```json
+{ "name": "Tamaño", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
+  "options": [ { "option_id": "8f1a…", "name": "Chica", "price_delta": "0.00", "is_default": true, "max_quantity": 1, "is_active": true },
+               { "name": "Enorme", "price_delta": "900.00", "is_default": false, "max_quantity": 1 } ] }
+```
+
+- **Identidad de las opciones:** con el `option_id` de una opción **de este grupo** se actualiza (conserva el id, la trazabilidad de los pedidos y los carritos abiertos); sin `option_id` se crea una nueva; la opción del grupo que no viene en el arreglo se borra y su `option_id` en pedidos viejos pasa a `NULL` (el snapshot de nombre y precio no cambia). El orden del arreglo es el `sort_order`.
+- `is_active` ausente vuelve la opción a activa: el cliente debe reenviarlo para conservar una opción desactivada.
+- Pasar el grupo a `kind: "variant"` cuando algún producto que lo tiene asignado ya tiene otro grupo `variant` responde 422 `VARIANT_GROUP_ALREADY_ASSIGNED`, validado bajo el mismo bloqueo (F5-N7).
+- Respuesta 200: `OptionGroup`. Errores: los mismos 400/422 del alta; 400 sin `code` si un `option_id` no pertenece al grupo o es de otro tenant; 404 `OPTION_GROUP_NOT_FOUND`; 422 `VARIANT_GROUP_ALREADY_ASSIGNED`.
+- Editar un grupo compartido afecta a todos sus productos; el backoffice advierte cuántos lo usan.
+
+### `DELETE /option-groups/:groupId`
+- Permiso: `option_groups:delete`. Respuesta **204**. Un grupo asignado a algún producto no se borra: 409 `OPTION_GROUP_IN_USE` (FK `ON DELETE RESTRICT` en `product_option_groups.group_id`) y las asignaciones quedan intactas; hay que desasignarlo de todos sus productos primero. Un grupo sin asignaciones se borra con sus opciones (`CASCADE`). Errores: 404 `OPTION_GROUP_NOT_FOUND`; 409 `OPTION_GROUP_IN_USE`.
 
 ## 7. Backoffice: biblioteca de medios y playlists (`/content`, `/playlists`)
 
@@ -1043,11 +1121,17 @@ Esquema `OrderSummary` (lista):
 `source_screen` es `null` si no hay origen. `payment` es el estado del pago, separado del estado de preparación: `method` es `cash`, `mercadopago` o `null` (orden del backoffice todavía sin cobrar); `status` es `pendiente`, `confirmado`, `a_reembolsar`, `reembolsado` o `null` (orden anterior a la funcionalidad, sin acciones de pago). Esquema `Order` (detalle) = `OrderSummary` + `items`:
 
 ```json
-"items": [ { "line_number": 1, "product_id": "7c2b…", "product_name": "Agua 500 ml",
-             "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" } ]
+"items": [ { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
+             "option_id": null, "product_id": "7c2b…", "product_name": "Agua 500 ml",
+             "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" },
+           { "line_number": 2, "line_type": "option", "parent_line_number": 1, "group_name": "Tamaño",
+             "option_id": "8f1a…", "product_id": null, "product_name": "Grande",
+             "unit_price": "500.00", "quantity": 2, "line_total": "1000.00" } ]
 ```
 
-`status_changed_by` es el `user_id` de quien hizo el último cambio, `null` si aún no hubo cambios. `product_id` puede ser `null` si el producto se borró.
+`status_changed_by` es el `user_id` de quien hizo el último cambio, `null` si aún no hubo cambios. `product_id` puede ser `null` si el producto se borró o si la línea es una opción (`line_type: "option"`).
+
+Las líneas llegan en orden `line_number`, que es **depth-first**: cada producto y, a continuación, sus opciones; el cliente indenta la hija bajo su `parent_line_number` y antepone `group_name` (por ejemplo "Tamaño: Grande"). `line_type` es `product`, `option` o `combo_child` (este último queda reservado sin uso). `group_name` es el snapshot del nombre del grupo, `option_id` la opción de origen —pasa a `null` si se borra la opción— y el nombre y el precio de la opción viajan en `product_name` y `unit_price`. Un pedido anterior a F5 se lee como hoy: líneas `product` con `parent_line_number`, `group_name` y `option_id` en `null`. `items_count` del listado y del detalle cuenta solo líneas `product` (las opciones no son ítems del pedido).
 
 ### 9.1 `GET /orders`
 - Permiso: `orders:read`. RF-031, HU-21.
@@ -1158,7 +1242,7 @@ Query:
 - `previous` tiene la misma forma que `summary` y mide la **misma porción transcurrida** del período anterior: `len = to - from`, extremo superior `min(to, ahora)` y nunca anterior a `from`, ventana `[from - len, extremo - len)`. Así "hoy hasta las 11:00" se compara con "ayer hasta las 11:00" y no con el día completo; un rango enteramente futuro deja `previous` vacío en vez de invertido.
 - Dinero y proporciones viajan como **cadena** (`"123450.00"`, `"0.0667"` con 4 decimales); conteos y segundos son números. `avg_ticket` es `null` sin ventas; `cancellation_rate` es `null` si no hay pedidos; `delivery_seconds_avg` es `null` si no hay pedidos entregados. `revenue` siempre lleva dos decimales (`"0.00"` en un período sin ventas).
 - Los arreglos de detalle son **dispersos**: solo traen los días, horas, orígenes y productos con datos (no rellenan ceros). `origin` es `backoffice` si la orden tiene `created_by` (la cargó un usuario desde `POST /orders`, sección 9.6), si no `qr` si el pedido se originó en una pantalla y `no_qr` si `source_screen_id` es `null`. `created_by` tiene prioridad sobre `source_screen_id`.
-- `top_products` devuelve hasta **10** productos, ordenados por cantidad descendente; a igual cantidad por ingresos descendentes y, si persiste el empate, por nombre. El nombre es el snapshot de `order_items.product_name`.
+- `top_products` devuelve hasta **10** productos, ordenados por cantidad descendente; a igual cantidad por ingresos descendentes y, si persiste el empate, por nombre. El nombre es el snapshot de `order_items.product_name`. Desde F5 solo cuenta líneas `line_type = 'product'`: las opciones no aparecen como productos ni inflan cantidades, y el revenue por producto es el de las líneas padre (los recargos de opciones no se atribuyen al producto).
 - Período sin ventas:
 
 ```json
@@ -1180,7 +1264,10 @@ Query:
 ```json
 {
   "store_id": "9d3e…",
-  "items": [ { "product_id": "7c2b…", "quantity": 2 }, { "product_id": "9a8b…", "quantity": 1 } ],
+  "items": [ { "product_id": "7c2b…", "quantity": 2,
+               "options": [ { "option_id": "8f1a…", "quantity": 1 } ] },
+             { "product_id": "7c2b…", "quantity": 1,
+               "options": [ { "option_id": "8f1a…", "quantity": 1 }, { "option_id": "1b2c…", "quantity": 2 } ] } ],
   "customer_name": "Ana",
   "note": "Sin hielo"
 }
@@ -1189,14 +1276,14 @@ Query:
 | Campo | Regla |
 | --- | --- |
 | `store_id` | UUID de un local activo del tenant, obligatorio. El empleado solo puede usar sus locales asignados |
-| `items`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders` (1 a 50 líneas sin repetir producto, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres) |
+| `items`, `options`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders`: 1 a 50 líneas de producto —el mismo `product_id` puede repetirse con opciones distintas—, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres |
 
 - Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
-- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001), toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, valida las opciones elegidas, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001) más los recargos de las opciones, toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
 - La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
 - No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
-- Errores: 400 de validación; 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, o fuera de horario → `"out_of_schedule"`; misma regla que el autopedido).
+- Errores: 400 de validación; 400 `INVALID_OPTIONS` (selección de opciones inválida, con `details` por línea; sección 11); 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, fuera de horario → `"out_of_schedule"`, u opción desactivada → `"option_unavailable"` con `option_id`; misma regla que el autopedido).
 
 ### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`, credenciales de Mercado Pago)
 
@@ -1329,7 +1416,18 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
           "tags": ["sin_tacc", "vegano"],
           "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ],
           "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31",
-                        "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ] }
+                        "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ],
+          "option_groups": [
+            { "group_id": "4e9b…", "name": "Tamaño", "kind": "variant", "selection_type": "single",
+              "min_select": 1, "max_select": 1,
+              "options": [ { "option_id": "8f1a…", "name": "Grande", "price_delta": "500.00",
+                             "is_default": true, "max_quantity": 1, "sort_order": 0 },
+                           { "option_id": "7c3d…", "name": "Mediana", "price_delta": "0.00",
+                             "is_default": false, "max_quantity": 1, "sort_order": 1 } ] },
+            { "group_id": "5a0c…", "name": "Quitar ingredientes", "kind": "modifier", "selection_type": "multiple",
+              "min_select": 0, "max_select": 3,
+              "options": [ { "option_id": "1b2c…", "name": "Sin cebolla", "price_delta": "0.00",
+                             "is_default": false, "max_quantity": 1, "sort_order": 0 } ] } ] }
       ] }
   ],
   "tags": {
@@ -1350,8 +1448,10 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 `products[].prices` son los precios condicionados (forma y semántica en 1.8), normalizados y en orden canónico; `[]` significa solo el base `price`. El servidor **tampoco filtra** precios vencidos ni futuros: el cliente evalúa el vigente con la zona del local y su reloj, y un vencido nunca aplica. El payload no incluye campos de tiempo del servidor.
 
+`products[].option_groups` son los grupos de opciones asignados al producto (catálogo avanzado F5, sección 6.3), con la forma `ProductOptionGroup` (sin `created_at`/`updated_at` y sin `is_active` en cada opción): `[]` = producto sin grupos. Se envía **solo lo asignado al producto** y **solo las opciones activas**; un grupo cuyas opciones están todas inactivas viaja con `"options": []` y el cliente avisa que el producto no se puede pedir si el grupo es obligatorio. El orden es determinista: grupos por `product_option_groups.sort_order` y `group_id`, opciones por `sort_order` y `option_id`. El cliente deriva "desde" cuando algún grupo tiene `kind: "variant"`; el precio base sigue siendo el de referencia y el delta se suma al elegir la opción.
+
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el orden o el nombre propio de sus categorías, el agotado por local, el catálogo, las franjas, los precios condicionados, las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, las categorías viajan por `COALESCE(menu_categories.sort_order, categories.sort_order)`, `categories.name`, `category_id`; los productos por `menu_items.sort_order`, `name`, `product_id`; y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el orden o el nombre propio de sus categorías, el agotado por local, el catálogo, las franjas, los precios condicionados, los grupos de opciones (nombre, reglas, opciones o asignación), las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, las categorías viajan por `COALESCE(menu_categories.sort_order, categories.sort_order)`, `categories.name`, `category_id`; los productos por `menu_items.sort_order`, `name`, `product_id`; los grupos por `sort_order` de la asignación y `group_id`, sus opciones por `sort_order` y `option_id`; y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `GET /public/payment-methods`
@@ -1365,7 +1465,10 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 ```json
 {
-  "items": [ { "product_id": "7c2b…", "quantity": 2 }, { "product_id": "9a8b…", "quantity": 1 } ],
+  "items": [ { "product_id": "7c2b…", "quantity": 2,
+               "options": [ { "option_id": "8f1a…", "quantity": 1 } ] },
+             { "product_id": "7c2b…", "quantity": 1,
+               "options": [ { "option_id": "7c3d…", "quantity": 1 }, { "option_id": "1b2c…", "quantity": 2 } ] } ],
   "customer_name": "Ana",
   "note": "Sin hielo",
   "source_screen_id": "d4e5…",
@@ -1376,9 +1479,12 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 | Campo | Regla |
 | --- | --- |
-| `items` | arreglo de 1 a 50 líneas, obligatorio (carrito vacío: 400). Un mismo `product_id` no puede repetirse |
+| `items` | arreglo de 1 a 50 líneas de producto, obligatorio (carrito vacío: 400). El mismo `product_id` puede repetirse si las opciones configuradas difieren (catálogo avanzado F5) |
 | `items[].product_id` | UUID de un producto del local |
 | `items[].quantity` | entero de **1 a 50** (RF-027) |
+| `items[].options` | arreglo opcional de opciones elegidas (ausente = `[]`); el grupo se infiere de la opción y no se envían precios |
+| `items[].options[].option_id` | UUID de una opción del tenant que pertenezca a un grupo asignado a ese producto |
+| `items[].options[].quantity` | entero de 1 a 10 (ausente = 1); el tope real lo impone `max_quantity` de la opción, validado por el servidor |
 | `customer_name` | texto hasta **50** caracteres, opcional |
 | `note` | texto hasta **200** caracteres, opcional |
 | `source_screen_id` | UUID, opcional; el valor de `?src=` de la URL del QR. Si no existe, es de otro local/tenant o está desactivada, el pedido se guarda igual con origen `null` (no se bloquea al cliente) |
@@ -1388,6 +1494,8 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 | `location.accuracy` | número en metros, mayor o igual a 0 |
 
 - **Los precios no se envían ni se confían (integridad del pedido, RNF-001).** Cualquier `price`, `unit_price` o `total` que llegue en el body se descarta. El servidor, en una sola transacción: verifica que cada producto exista en el local y esté disponible; lee el precio **vigente** de cada producto (el condicionado que aplica en la fecha y hora local del local o, si ninguno, el base) y lo guarda como `unit_price`; calcula `line_total` y `total`; incrementa `tenants.last_order_number` para obtener `order_number`; guarda `orders` y `order_items` con estado `generada`; y arma el mensaje de WhatsApp. Un cambio de precio entre la confirmación del cliente y el alta no bloquea el pedido: se cobra el vigente al registrarlo.
+- **Opciones (catálogo avanzado F5).** Antes de calcular el precio, el servidor valida por línea que cada `option_id` exista, sea del tenant y pertenezca a un grupo asignado a ese producto; las reglas de cada grupo asignado (obligatorio cuando `min_select >= 1`, mínimo y máximo de opciones distintas); la cantidad por opción (1 a `max_quantity`, que también se lee de la base); que no haya una opción repetida en la línea; y que no haya dos líneas con la **misma configuración** (mismo `product_id` y mismo conjunto de opciones y cantidades, sin mirar el orden; la cantidad del padre no forma parte de la configuración). Los deltas que envíe el cliente se descartan: cada opción elegida se cobra como una línea hija de cantidad `cantidad_opción × cantidad_padre`, con el delta vigente. Las violaciones estructurales responden 400 `INVALID_OPTIONS` y no guardan nada (detalle abajo); una opción desactivada entre abrir el catálogo y confirmar responde 409 `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"`.
+- **Topes de líneas.** El body admite hasta 50 líneas de producto y el pedido hasta 500 líneas totales (padres más hijas de opción); más de 500 responde 400 `INVALID_OPTIONS` con `reason: "lines_limit"`. El servidor no limita la cantidad de líneas por producto: el tope de 50 lo aplica el cliente por configuración y el de 500 acota el total (deuda conocida de F5).
 - Se registra el pedido **aunque el local no tenga `whatsapp_number`** (RF-029, RF-030).
 - **Verificación de ubicación (RF-037, R2).** Si el local tiene ubicación guardada (RF-036), antes de guardar el servidor valida `location`: la precisión debe ser de `LOCATION_MAX_ACCURACY_M` (100 m) o mejor y la distancia (Haversine) entre `location` y la ubicación del local debe ser de `ORDER_MAX_DISTANCE_M` (100 m) o menos; a exactamente 100 m se acepta. Son constantes del servidor (valor propuesto), sin configuración por local. Si el local no tiene ubicación guardada, la verificación no se aplica y `location` se ignora. Las coordenadas se usan solo para la verificación: no se guardan en la orden ni se registran en logs. Limitación conocida: el GPS del cliente puede falsearse; el control disuade pedidos remotos, no garantiza presencia.
 - Respuesta **201**:
@@ -1404,8 +1512,15 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "payment": { "method": "cash", "status": "pendiente" },
   "checkout_url": null,
   "created_at": "2026-11-02T15:30:00.000Z",
-  "items": [ { "line_number": 1, "product_id": "7c2b…", "product_name": "Agua 500 ml",
-               "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" } ],
+  "items": [ { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
+               "group_id": null, "option_id": null, "product_id": "7c2b…", "product_name": "Agua 500 ml",
+               "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" },
+             { "line_number": 2, "line_type": "option", "parent_line_number": 1, "group_name": "Tamaño",
+               "group_id": "4e9b…", "option_id": "8f1a…", "product_id": null, "product_name": "Grande",
+               "unit_price": "500.00", "quantity": 2, "line_total": "1000.00" },
+             { "line_number": 3, "line_type": "product", "parent_line_number": null, "group_name": null,
+               "group_id": null, "option_id": null, "product_id": "7c2b…", "product_name": "Agua 500 ml",
+               "unit_price": "1500.00", "quantity": 1, "line_total": "1500.00" } ],
   "whatsapp_parts": [
     { "part": 1, "total": 1,
       "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n\nTotal: $3.000,00",
@@ -1414,13 +1529,25 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 }
 ```
 
+`items` trae las líneas jerárquicas en orden depth-first: cada línea `product` con su precio vigente y, a continuación, una línea `option` por opción elegida, con `parent_line_number`, `group_id`, `group_name`, `option_id`, `product_id: null`, el nombre de la opción en `product_name` y el delta en `unit_price`; la `quantity` de la hija es la cantidad por unidad del padre multiplicada por la del padre. `total` es la suma de `line_total` de todas las líneas (padre más hijas) calculada en centavos enteros, así que el delta de la variante se cobra una sola vez y en la hija. La respuesta del alta es la única que incluye `group_id`; el detalle del backoffice (9.2) solo trae `group_name` y `option_id`.
+
 `payment` refleja lo guardado: `method` es el medio elegido (o `null` si el comercio no ofrece ninguno) y `status` arranca en `pendiente`. Cuando hay un medio, el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`; sin medio, la línea se omite y el pedido se cobra en el local.
 
 `checkout_url` (HU-33, entrega 3) es la URL del checkout de Mercado Pago cuando el medio es `mercadopago` y Mercado Pago creó la orden; en cualquier otro caso es `null` (efectivo, sin medio, Mercado Pago no conectado/sin secreto o Mercado Pago caído al crear). La orden queda **siempre** en `generada` con el pago `pendiente`; el pago se confirma recién con el webhook o el estado público (11.2/11.3). Si `checkout_url` es `null`, el cliente paga en el local.
 
 En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y `total` es la **cantidad de partes**; no es el total en dinero. Si el local no tiene número, `"whatsapp_parts": []` y la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" sin abrir WhatsApp.
 - Errores:
-  - 400 validación: carrito vacío, más de 50 líneas, cantidad fuera de 1 a 50, `note` de más de 200 o `customer_name` de más de 50 caracteres, `product_id` repetido o no UUID.
+  - 400 validación: carrito vacío, más de 50 líneas de producto, cantidad del producto fuera de 1 a 50, `note` de más de 200 o `customer_name` de más de 50 caracteres, `product_id` no UUID, `options[].option_id` no UUID o `options[].quantity` fuera de 1 a 10 (tope del DTO; el real lo valida el servidor).
+  - 400 `INVALID_OPTIONS` (catálogo avanzado F5): la selección de opciones es inválida o el pedido supera las 500 líneas totales. No se guarda nada, no se consume número de orden y el carrito queda intacto. `details` trae un objeto por problema:
+
+```json
+{ "statusCode": 400, "message": "Hay opciones invalidas en el pedido", "error": "Bad Request",
+  "code": "INVALID_OPTIONS",
+  "details": [ { "line_index": 1, "option_id": "8f1a…", "reason": "option_not_assigned" },
+               { "line_index": 1, "group_id": "4e9b…", "reason": "group_missing" } ] }
+```
+
+  `line_index` es el índice de la línea del body (**0-based**) y falta en los errores de todo el pedido. `reason` es `option_not_found` (la opción no existe o es de otro tenant), `option_not_assigned` (existe, pero su grupo no está asignado a ese producto; si el grupo no está asignado a ningún producto del pedido, la opción tampoco se carga y se informa `option_not_found`), `group_missing` (un grupo obligatorio no tiene ninguna opción elegida, incluida la variante), `selection_min` o `selection_max` (se eligieron menos o más opciones distintas que `min_select` o `max_select`), `quantity_range` (la cantidad de la opción no es un entero entre 1 y `max_quantity`), `option_duplicated` (la misma opción dos veces en la línea), `line_duplicated` (dos líneas con el mismo producto y la misma configuración exacta) o `lines_limit` (más de 500 líneas totales, sin `line_index`). Los detalles de opción traen `option_id` y los de grupo, `group_id`.
   - 404 `TENANT_NOT_FOUND` / `STORE_NOT_FOUND`.
   - 400 `PAYMENT_METHOD_REQUIRED` (HU-33): el comercio ofrece varios medios y el body no trae `payment_method`. No se guarda nada.
   - 400 `PAYMENT_METHOD_NOT_OFFERED` (HU-33): `payment_method` no es un medio ofrecido por el comercio; `details: { "payment_method": "mercadopago" }`. No se guarda nada.
@@ -1436,7 +1563,7 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
   "details": [ { "product_id": "7c2b…", "name": "Milanesa", "reason": "out_of_schedule" } ] }
 ```
 
-  `reason` es `unavailable` (está en el menú del local pero agotado en él), `not_found` (no está en el menú del local; en ese caso no hay `name`) u `out_of_schedule` (está en el menú y no agotado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría); un mismo `details` solo trae razones de la fase que falló. `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
+  `reason` es `unavailable` (está en el menú del local pero agotado en él), `not_found` (no está en el menú del local; en ese caso no hay `name`), `out_of_schedule` (está en el menú y no agotado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría) u `option_unavailable` (una opción elegida se desactivó entre abrir el catálogo y confirmar; trae además `option_id`). Un mismo `details` solo trae razones de la fase que falló: primero menú y agotado, después la estructura de las opciones (400) y al final la opción inactiva y el horario. `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
 - Limitación conocida: no hay clave de idempotencia; un doble envío crea dos pedidos. La web deshabilita el botón mientras espera. El control de abuso (límite de solicitudes por IP) es R2.
 
 #### 11.1 Armado del mensaje de WhatsApp (RF-034)
@@ -1451,6 +1578,8 @@ Nota: Sin hielo                  <- solo en la parte 1 y solo si hay nota
 Pago: Efectivo                   <- solo en la parte 1; "Pago: Mercado Pago" según el medio guardado
                                  <- línea en blanco
 2 x Agua 500 ml — $3.000,00      <- una línea por ítem: "{cantidad} x {nombre} — {line_total}"
+  + Grande ×2 — $1.000,00        <- hija con recargo: "  + {nombre} ×{cantidad} — {line_total}" (F5-N2)
+  · Sin cebolla — $0,00          <- hija sin recargo: "  · {nombre} — {line_total}"
 1 x Sándwich — $8.500,00
                                  <- línea en blanco
 Total: $11.500,00                <- solo en la última parte
@@ -1462,8 +1591,9 @@ Reglas de división:
 2. Si el texto completo cabe en 1500 caracteres sale una sola parte con encabezado `Pedido #123`.
 3. Si no cabe, se prueba con M = 2, 3, ... partes y se toma el primer M para el que el reparto resulta en M partes como máximo. Cada parte lleva el encabezado `Pedido #123 — parte i/M`, que cuenta dentro de su límite.
 4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, local, cliente, nota y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem.** La línea `Total` va al final de la última parte; si no entra en ella, abre una parte nueva.
-5. `url` = `https://wa.me/<numero sin "+">?text=<encodeURIComponent(text)>`, por ejemplo número `+5491112345678` da `https://wa.me/5491112345678?text=...`. Tildes, `&` y saltos de línea quedan codificados.
-6. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.
+5. Las líneas de opción van indentadas con dos espacios bajo su producto (`+` y la cantidad si el recargo es mayor que 0, `·` si es 0) y son líneas propias: si no entran, pasan completas a la parte siguiente como cualquier ítem. Un pedido con muchas opciones genera más partes.
+6. `url` = `https://wa.me/<numero sin "+">?text=<encodeURIComponent(text)>`, por ejemplo número `+5491112345678` da `https://wa.me/5491112345678?text=...`. Tildes, `&` y saltos de línea quedan codificados.
+7. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.
 
 ### 11.2 `GET /public/orders/:orderId/payment`
 
@@ -1491,7 +1621,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`). El catálogo avanzado F4 (sin RF) siembra `menus:read`, `menus:create`, `menus:update` y `menus:delete` (solo `root` y `owner`) y `products:availability` (`root`, `owner` y `employee`) en `database/scripts/017_menus.sql`.
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`). El catálogo avanzado F4 (sin RF) siembra `menus:read`, `menus:create`, `menus:update` y `menus:delete` (solo `root` y `owner`) y `products:availability` (`root`, `owner` y `employee`) en `database/scripts/017_menus.sql`. El catálogo avanzado F5 (sin RF) siembra `option_groups:read`, `option_groups:create`, `option_groups:update` y `option_groups:delete` (solo `root` y `owner`) en `database/scripts/019_option_groups.sql`.
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
@@ -1510,6 +1640,10 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `menus:create` | `POST /menus` | sí | no |
 | `menus:update` | `PATCH /menus/:id`, `PUT /menus/:id/items`, `PUT /menus/:id/stores` | sí | no |
 | `menus:delete` | `DELETE /menus/:id` | sí | no |
+| `option_groups:read` | `GET /option-groups`, `GET /option-groups/:groupId` | sí | no |
+| `option_groups:create` | `POST /option-groups` | sí | no |
+| `option_groups:update` | `PATCH /option-groups/:groupId` | sí | no |
+| `option_groups:delete` | `DELETE /option-groups/:groupId` | sí | no |
 | `catalog_theme:update` | `GET /catalog-theme`, `PUT /catalog-theme/draft`, `PUT` y `DELETE /catalog-theme/draft/images/:place`, `POST /catalog-theme/publish`, `POST /catalog-theme/discard`, `POST /catalog-theme/reset` | sí | no |
 | `content:read` | `GET /content`, `GET /playlists`, `GET /playlists/:id`, `GET /playlists/:id/screens` | sí | no |
 | `content:create` | `POST /content`, `POST /playlists` | sí | no |
@@ -1538,6 +1672,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 - `catalog_theme:update` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 009) y `employee` no lo tiene (la apariencia cambia la imagen de la marca). No está en los permisos directos que admite hoy `PUT /employees/:id/metrics`, que sigue limitado a `metrics:read`.
 - `payments:manage` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 011) y `employee` no lo tiene. Cobrar en efectivo y marcar un reembolso no usan este permiso: usan `orders:update`, porque son parte de la operación del local. También protege la carga de credenciales de Mercado Pago.
 - `menus:*` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 017) y `employee` no lo tiene; editar menús cambia qué se vende en cada local.
+- `option_groups:*` es solo de rol: `root` y `owner` lo reciben por `roles_permissions` (script 019) y `employee` no lo tiene. El empleado no necesita un permiso de lectura propio: los grupos asignados a un producto viajan en `Product.option_groups` y se leen con `products:read`; editar un grupo compartido cambia las opciones de todos sus productos.
 - `products:availability` es el primer permiso de escritura de producto del empleado: `root`, `owner` y `employee` lo reciben por `roles_permissions` (script 017). No reemplaza a `products:update` (el empleado sigue sin poder editar el catálogo) y en el endpoint se combina con `canAccessStore`: el empleado solo marca agotado en sus locales asignados; uno no asignado responde 404 `STORE_NOT_FOUND`.
 - `users:read`, `users:update` y `platform:read` son exclusivos de `root`: el script 008 se los otorga solo a ese rol y ningún otro los recibe. El panel también usa `tenants:read` y `tenants:update`, que ya eran de `root` (sección 3.1).
 - `GET /me` y `/auth/*` no requieren permiso; tampoco `GET /me/tenants`, que se llama sin tenant.
@@ -1550,11 +1685,11 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Audiencia | Endpoints | Rutas |
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
-| Backoffice (JWT) | 64 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 8, `/tags` 1; `/menus` 7; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
+| Backoffice (JWT) | 69 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 8, `/tags` 1; `/menus` 7; `/option-groups` 5; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 6 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /public/orders/:orderId/payment` (11.2), `POST /webhooks/mercadopago` (11.3), `GET /media/*` |
-| **Total** | **86** | |
+| **Total** | **91** | |
 
 Criterio de conteo: se cuenta cada operación documentada con método y ruta. La fila de cliente público incluye los seis endpoints de la sección 11; cinco corresponden a controladores (`PublicCatalogController`, `PublicPaymentMethodsController`, `PublicOrdersController`, `PublicOrderPaymentController` y `WebhooksController`) y `GET /media/*` es una ruta estática servida por el backend, sin controlador.
 
@@ -1581,7 +1716,7 @@ Trazabilidad RF a endpoint o tabla (los RF de R2 están en la sección 14):
 | RF-033 | `PATCH /stores/:id` |
 | RF-034 | 11.1 |
 
-HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11). HU-33 (medios de pago y estado del pago) tampoco tiene RF: se documenta en las secciones 9 y 11 y en `docs/pendientes/metodos-de-pago.md`. El catálogo avanzado F4 (menús por tenant asociados a locales y agotado por local) tampoco tiene RF: se documenta en 1.9, 6.2 y 11.
+HU-31 (personalización del catálogo público) no tiene RF asignado: se documenta en la sección 6.1 y su tema publicado viaja en el catálogo (sección 11). HU-33 (medios de pago y estado del pago) tampoco tiene RF: se documenta en las secciones 9 y 11 y en `docs/pendientes/metodos-de-pago.md`. El catálogo avanzado F4 (menús por tenant asociados a locales y agotado por local) tampoco tiene RF: se documenta en 1.9, 6.2 y 11. El catálogo avanzado F5 (variantes y modificadores con grupos de opciones) tampoco tiene RF: se documenta en 6.3, en `Product.option_groups` y en el catálogo y el alta de pedido de la sección 11.
 
 ## 14. Fuera de R1
 
@@ -1620,3 +1755,4 @@ Para que las tres pistas las resuelvan de forma explícita:
 | 13 | `GET /users` expone el email de todas las personas de la plataforma y `POST /users/:id/reset-password` permite fijarles una contraseña temporal. | **Decisión de producto:** solo `root` (permisos `users:read` y `users:update`, script 008) y el panel los usa para soporte. No hay listado de usuarios por comercio, reset por email ni cambio forzado de contraseña (fuera de alcance). |
 | 14 | La base de desarrollo no se migra con `db:apply`: los scripts se aplican a mano y la semilla `database/seeds/dev_local1.sql` inserta `categories.store_id`, `products.store_id` y `products.sort_order`, columnas que `017_menus.sql` elimina. `001_schema.sql` y `schema_versions` siguen describiendo el catálogo por local y no siembran `menus:*` ni `products:availability` hasta que se aplique `017`. | **Decisión de F4:** `017` se aplica a mano **antes de desplegar el backend nuevo** (el backend ya no lee `products.store_id` ni `is_available`), con backup previo y `psql -v ON_ERROR_STOP=1 --single-transaction -f database/scripts/017_menus.sql`; después se verifican los conteos de menús, items y agotados y la ausencia de `store_id` en `products`/`categories`. La semilla no se corrige: solo podría correrse antes de aplicar `017`, porque después falla al insertar `categories.store_id`, `products.store_id` y `products.sort_order`; sigue fuera de uso, como F3-N1. |
 | 15 | `PUT /menus/:id/items` cambia de forma sin compatibilidad con `{ product_ids }`; un cliente viejo recibe 400. | **Decisión de F4.1:** E1 (script `018` + backend) y E2 (backoffice mobile) se despliegan **juntas** y el `018` se aplica a mano **antes de desplegar el backend nuevo**. No hay período de convivencia entre la forma vieja y la nueva; el editor del backoffice se actualiza en la misma entrega. |
+| 16 | `order_items` pasa a tener líneas hijas y el body de pedido admite el mismo producto repetido con opciones distintas. | **Decisión de F5:** el cambio es aditivo (`options` ausente = `[]`; las líneas sin opciones viajan con `line_type: "product"` y `parent_line_number`, `group_name` y `option_id` en `null`), así que un cliente viejo sigue pidiendo productos sin grupos; un producto con un grupo obligatorio exige un cliente que envíe la selección. E1–E3 se despliegan juntas (F5-D-11) y el script `019` se aplica a mano antes del backend nuevo. |
