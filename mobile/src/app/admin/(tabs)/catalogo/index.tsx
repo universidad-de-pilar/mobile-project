@@ -301,6 +301,9 @@ export default function CatalogTab() {
             {tenantView ? (
               <Button title="Menús" variant="secondary" size="compact" onPress={() => router.push(adminHref('/catalogo/menus'))} />
             ) : null}
+            {can('option_groups:read') ? (
+              <Button title="Grupos de opciones" variant="secondary" size="compact" onPress={() => router.push(adminHref('/catalogo/grupos'))} />
+            ) : null}
             {can('categories:create') ? (
               <Button title="Nueva categoría" variant="secondary" size="compact" onPress={() => setAdding((v) => !v)} />
             ) : null}

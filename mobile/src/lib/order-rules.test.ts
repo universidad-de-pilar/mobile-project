@@ -1,6 +1,6 @@
 import { buildOrderInput, whatsappCopy } from './order-rules';
 
-const lines = [{ productId: 'p1', name: 'A', priceCents: 100, imageUrl: null, quantity: 2 }];
+const lines = [{ productId: 'p1', name: 'A', priceCents: 100, imageUrl: null, quantity: 2, options: [] }];
 const part = (part: number, total: number) => ({ part, total, text: '', url: `u${part}` });
 
 describe('buildOrderInput', () => {

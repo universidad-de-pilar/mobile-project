@@ -6,6 +6,7 @@ import { AdminState } from '@/components/admin/admin-state';
 import { NewOrderCatalog } from '@/components/admin/new-order-catalog';
 import { NewOrderSheet } from '@/components/admin/new-order-sheet';
 import { NewOrderSummary } from '@/components/admin/new-order-summary';
+import { OptionPickerSheet } from '@/components/admin/option-picker-sheet';
 import { Button } from '@/components/ui/mostrador/button';
 import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
@@ -24,8 +25,9 @@ import {
 } from '@/lib/admin-api';
 import { buildOrderableCatalog, createOrderErrorMessage, createPriceCheck, orderBarLabel } from '@/lib/admin-order-rules';
 import { paymentErrorMessage } from '@/lib/payment-rules';
-import { quantityByProduct, toOrderItems, totalCents } from '@/lib/cart-rules';
+import { quantityByProduct, toOrderItems, totalCents, type CartLine } from '@/lib/cart-rules';
 import { formatPrice } from '@/lib/format-price';
+import { lineUnitPrice, selectionLabel, type OptionSelection } from '@/lib/option-rules';
 import { initialNewOrder, newOrderReducer } from '@/lib/new-order-reducer';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
@@ -50,6 +52,8 @@ export function NewOrderForm() {
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Producto con grupos elegido en el catálogo: abre la hoja de opciones.
+  const [configuring, setConfiguring] = useState<Product | null>(null);
   const [created, setCreated] = useState<CreatedOrder | null>(null);
   // Cobro del alta: la orden nace pendiente y se puede confirmar en efectivo desde acá.
   const [cashConfirmed, setCashConfirmed] = useState(false);
@@ -99,6 +103,8 @@ export function NewOrderForm() {
     [data],
   );
   const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
+  // Grupos por producto para la etiqueta de la configuración y la hoja de opciones.
+  const productsById = useMemo(() => new Map((data?.products ?? []).map((product) => [product.product_id, product])), [data]);
 
   const setQuantity = useCallback(
     (product: Product, quantity: number) =>
@@ -106,12 +112,24 @@ export function NewOrderForm() {
     [priceOf],
   );
   const changeQuantity = useCallback(
-    (productId: string, quantity: number) => dispatch({ type: 'changeQuantity', productId, quantity }),
+    (key: string, quantity: number) => dispatch({ type: 'changeQuantity', key, quantity }),
     [],
   );
-  const remove = useCallback((productId: string) => dispatch({ type: 'remove', productId }), []);
+  const remove = useCallback((key: string) => dispatch({ type: 'remove', key }), []);
+  const configure = useCallback((product: Product) => setConfiguring(product), []);
+  // La línea congela base vigente + recargos; el servidor recalcula igual (RNF-001).
+  const addConfigured = useCallback((product: Product, basePrice: string, quantity: number, options: OptionSelection[]) => {
+    const price = lineUnitPrice(basePrice, product.option_groups, options);
+    dispatch({ type: 'addConfigured', product, price, quantity, options });
+    setConfiguring(null);
+  }, []);
+  const lineLabel = useCallback(
+    (line: CartLine) => selectionLabel(productsById.get(line.productId)?.option_groups ?? [], line.options),
+    [productsById],
+  );
 
-  // Tras un 409 se relee el catálogo y se quitan de la orden los productos que ya no se pueden pedir.
+  // Tras un 409 se relee el catálogo, se quitan los productos que ya no se pueden pedir y
+  // las configuraciones con una opción desactivada o un grupo desasignado (F5).
   async function dropUnavailable() {
     if (!store) return;
     try {
@@ -124,6 +142,7 @@ export function NewOrderForm() {
       const timeZone = row?.timezone ?? DEFAULT_TIME_ZONE;
       setLoaded({ key, data: { categories, products, timeZone, now } });
       dispatch({ type: 'keepOrderable', products, availability: { categories, timeZone, now } });
+      dispatch({ type: 'keepValid', products });
     } catch {
       // Sin red no se puede depurar el carrito: el mensaje de error ya quedó a la vista.
     }
@@ -156,6 +175,7 @@ export function NewOrderForm() {
   function reset() {
     setCreated(null);
     setSheetOpen(false);
+    setConfiguring(null);
     setCashConfirmed(false);
     setCashError(null);
     dispatch({ type: 'reset' });
@@ -224,6 +244,7 @@ export function NewOrderForm() {
     onNote: setNote,
     onChangeQuantity: changeQuantity,
     onRemove: remove,
+    lineLabel,
     onConfirm: () => void confirm(),
   };
 
@@ -255,6 +276,7 @@ export function NewOrderForm() {
         disabled={sending}
         priceOf={priceOf}
         onChange={setQuantity}
+        onConfigure={configure}
       />
     );
     body = wide ? (
@@ -285,6 +307,14 @@ export function NewOrderForm() {
     <View style={styles.screen}>
       <TopBar title="Nueva orden" store={store?.name} onBack={goToOrders} />
       {body}
+      <OptionPickerSheet
+        key={configuring?.product_id ?? 'closed'}
+        product={configuring}
+        basePrice={configuring ? priceOf(configuring) : ''}
+        disabled={sending}
+        onClose={() => setConfiguring(null)}
+        onAdd={addConfigured}
+      />
     </View>
   );
 }

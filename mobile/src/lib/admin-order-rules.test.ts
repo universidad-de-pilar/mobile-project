@@ -218,6 +218,26 @@ describe('createOrderErrorMessage', () => {
     );
   });
 
+  it('explica una opción desactivada al confirmar (F5)', () => {
+    expect(
+      createOrderErrorMessage(
+        new ApiError(409, 'PRODUCTS_UNAVAILABLE', 'x', ['Pizza'], ['option_unavailable'],
+          [{ name: 'Pizza', reason: 'option_unavailable', option_id: 'o1' }]),
+      ),
+    ).toBe('Una opción elegida ya no está disponible (Pizza). Quitamos esa configuración de la orden.');
+  });
+
+  it('señala la línea del 400 INVALID_OPTIONS', () => {
+    expect(
+      createOrderErrorMessage(
+        new ApiError(400, 'INVALID_OPTIONS', 'x', [], [], [{ line_index: 0, reason: 'group_missing', group_id: 'g1' }]),
+      ),
+    ).toBe('Línea 1: falta elegir una opción obligatoria.');
+    expect(createOrderErrorMessage(new ApiError(400, 'INVALID_OPTIONS', 'x'))).toBe(
+      'Revisá las opciones elegidas en la orden.',
+    );
+  });
+
   it('explains store, permission, network and unknown errors', () => {
     expect(createOrderErrorMessage(new ApiError(404, 'STORE_NOT_FOUND', 'x'))).toBe('No encontramos el local. Volvé a iniciar sesión.');
     expect(createOrderErrorMessage(new ApiError(403, null, 'x'))).toBe('No tenés permiso para crear órdenes.');

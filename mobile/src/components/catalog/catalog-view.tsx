@@ -20,9 +20,10 @@ import {
   productIndex,
   scheduleLabels,
 } from '@/lib/catalog-availability';
-import { cartButtonLabel, MAX_QUANTITY } from '@/lib/cart-rules';
+import { cartButtonLabel, MAX_LINES, MAX_QUANTITY } from '@/lib/cart-rules';
 import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from '@/lib/catalog-rules';
 import { formatPrice } from '@/lib/format-price';
+import { hasVariantGroup, type OptionSelection } from '@/lib/option-rules';
 import { cardTags, catalogHasCardChips, resolveProductTags } from '@/lib/product-tags';
 import { useAvailabilityNow } from '@/lib/use-availability-now';
 
@@ -34,7 +35,7 @@ export type CatalogViewProps = {
   totalCents: number;
   /** Unidades ya en el carrito por producto (para el máximo de la ficha). */
   inCartCount: (productId: string) => number;
-  /** Aviso de tope de productos distintos; solo lo manda el catálogo real. */
+  /** Aviso de tope de líneas del carrito; solo lo manda el catálogo real. */
   capReached?: boolean;
   /**
    * Vista de celular exacta (marco del backoffice): lista simple (1 columna; 2 en grilla).
@@ -42,7 +43,7 @@ export type CatalogViewProps = {
    */
   phoneLayout?: boolean;
   /** Devuelve false cuando el carrito rechazó el producto (tope alcanzado). */
-  onAdd: (product: PublicProduct, quantity?: number) => boolean;
+  onAdd: (product: PublicProduct, quantity?: number, options?: OptionSelection[]) => boolean;
   onOpenCart: () => void;
 };
 
@@ -95,6 +96,7 @@ export function CatalogView({
       price: availability.prices[selected.product_id] ?? selected.price,
       imageUrl: selected.image_url,
       tags: resolveProductTags(selected.tags, catalog.tags),
+      optionGroups: selected.option_groups,
       disabled,
       availabilityLabel: disabled ? state.label : null,
       schedules: disabled ? scheduleLabels(index.get(selected.product_id)?.category.slots ?? [], selected.slots) : [],
@@ -111,13 +113,16 @@ export function CatalogView({
       name: item.name,
       description: item.description ?? undefined,
       price: formatPrice(availability.prices[item.product_id] ?? item.price),
+      priceFrom: hasVariantGroup(item.option_groups),
+      chooseOptions: item.option_groups.length > 0,
       imageUrl: item.image_url,
       tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
       reserveTagRow,
       disabled: Boolean(state?.disabled),
       availabilityLabel: state?.disabled ? state.label : null,
       reserveAvailabilityRow: availability.hasSlots,
-      onAdd: () => onAdd(item),
+      // Con grupos no se agrega a ciegas: el "+" abre la hoja para configurar (F5).
+      onAdd: () => (item.option_groups.length > 0 ? setSelected(item) : onAdd(item)),
       onPress: () => setSelected(item),
     };
   };
@@ -172,7 +177,7 @@ export function CatalogView({
               accessibilityRole="alert"
               style={[styles.cap, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
             >
-              El pedido admite hasta {MAX_QUANTITY} productos distintos.
+              El pedido admite hasta {MAX_LINES} líneas.
             </Text>
           ) : null}
           {phoneLayout ? (
@@ -226,8 +231,9 @@ export function CatalogView({
         maxQuantity={MAX_QUANTITY - inCart}
         addDisabled={!interactive}
         onClose={() => setSelected(null)}
-        onAdd={(q) => {
-          if (selected) onAdd(selected, q);
+        onAdd={(q, options) => {
+          // La hoja ya muestra el precio vigente: se congela ese base + recargos.
+          if (selected) onAdd({ ...selected, price: detail?.price ?? selected.price }, q, options);
           setSelected(null);
         }}
       />

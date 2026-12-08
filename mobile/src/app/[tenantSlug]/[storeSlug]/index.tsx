@@ -13,7 +13,7 @@ import { Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useCatalogData } from '@/context/CatalogDataContext';
 import { useCatalogFontStatus, useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
-import { cartButtonLabel } from '@/lib/cart-rules';
+import { cartButtonLabel, quantityByProduct } from '@/lib/cart-rules';
 import { catalogGate } from '@/lib/catalog-load';
 
 export default function CatalogScreen() {
@@ -26,11 +26,17 @@ export default function CatalogScreen() {
   const fontStatus = useCatalogFontStatus();
   const [capReached, setCapReached] = useState(false);
 
-  const add = (product: Parameters<typeof addProduct>[0], quantity = 1) => {
-    const accepted = addProduct(product, quantity);
+  const add = (
+    product: Parameters<typeof addProduct>[0],
+    quantity = 1,
+    options?: Parameters<typeof addProduct>[2],
+  ) => {
+    const accepted = addProduct(product, quantity, options);
     setCapReached(!accepted);
     return accepted;
   };
+  // El tope es por unidades del producto sumando todas sus configuraciones.
+  const inCart = quantityByProduct(lines);
 
   // Espera neutra hasta tener catálogo, tema y fuente (o vencido el plazo de la fuente).
   if (catalogGate(status, fontStatus) === 'spinner') return <CatalogSpinner />;
@@ -74,7 +80,7 @@ export default function CatalogScreen() {
             interactive
             itemCount={itemCount}
             totalCents={totalCents}
-            inCartCount={(productId) => lines.find((l) => l.productId === productId)?.quantity ?? 0}
+            inCartCount={(productId) => inCart.get(productId) ?? 0}
             capReached={capReached}
             onAdd={add}
             onOpenCart={() => router.push(`/${tenantSlug}/${storeSlug}/cart`)}

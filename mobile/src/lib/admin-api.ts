@@ -4,6 +4,7 @@ import type { OrderStatus } from '@/components/ui/mostrador/badge';
 import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus, type TagMeta } from '@/lib/api';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
 import type { ConditionalPrice } from '@/lib/price-rules';
+import type { OptionGroupInput, OptionKind, OptionSelection, OptionSelectionType } from '@/lib/option-rules';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
@@ -15,6 +16,31 @@ export type Category = { category_id: string; name: string; sort_order: number; 
 
 /** Etiqueta de plataforma tal como la devuelve `GET /tags` (incluye inactivas). */
 export type Tag = TagMeta & { code: string; sort_order: number; is_active: boolean };
+
+/** Opción de un grupo tal como la devuelve el backoffice (incluye las inactivas y el orden). */
+export type Option = {
+  option_id: string;
+  name: string;
+  price_delta: string;
+  is_default: boolean;
+  max_quantity: number;
+  is_active: boolean;
+  sort_order: number;
+};
+
+/** Grupo de opciones asignado a un producto; mismos datos que el listado, sin timestamps. */
+export type ProductOptionGroup = {
+  group_id: string;
+  name: string;
+  kind: OptionKind;
+  selection_type: OptionSelectionType;
+  min_select: number;
+  max_select: number;
+  /** Orden del servidor: `sort_order` y `option_id`. */
+  options: Option[];
+};
+
+export type OptionGroup = ProductOptionGroup & { created_at: string; updated_at: string };
 
 export type Product = {
   product_id: string;
@@ -30,6 +56,8 @@ export type Product = {
   slots: AvailabilitySlot[];
   /** Precios condicionados en orden canónico; [] = solo el precio base. */
   prices: ConditionalPrice[];
+  /** Grupos asignados en el orden del producto; [] = sin grupos (F5). */
+  option_groups: ProductOptionGroup[];
   /** Solo en listados por local: agotado en ese local. */
   sold_out?: boolean;
 };
@@ -44,6 +72,8 @@ export type ProductInput = {
   slots: AvailabilitySlot[];
   /** Reemplazo de conjunto: [] quita todos los condicionados. */
   prices: ConditionalPrice[];
+  /** Ids de grupos en el orden del producto; undefined = sin cambios, [] = quitar todos. */
+  option_groups?: string[];
 };
 
 export type PickedImage = {
@@ -66,7 +96,15 @@ const withPrices = <T extends { prices?: ConditionalPrice[] }>(row: T): T & { pr
   ...row,
   prices: (row.prices ?? []).map((p) => ({ ...p, from: p.from ?? null, to: p.to ?? null, slots: p.slots ?? [] })),
 });
-const withImage = (p: Product): Product => ({ ...withSlots(withPrices(p)), image_url: resolveImageUrl(p.image_url) });
+// Y para grupos de opciones: un producto sin `option_groups` queda [] (F5).
+const withOptionGroups = <T extends { option_groups?: ProductOptionGroup[] }>(row: T): T & { option_groups: ProductOptionGroup[] } => ({
+  ...row,
+  option_groups: row.option_groups ?? [],
+});
+const withImage = (p: Product): Product => ({
+  ...withOptionGroups(withSlots(withPrices(p))),
+  image_url: resolveImageUrl(p.image_url),
+});
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 
 /** Sin `storeId` lista todas las del tenant (owner/root); con `storeId`, las del menú del local. */
@@ -107,6 +145,28 @@ export const setProductSoldOut = (storeId: string, productId: string, soldOut: b
     `/products/${productId}/stores/${storeId}/availability`,
     json('PUT', { sold_out: soldOut }),
   );
+
+// --- Grupos de opciones por tenant (F5) ---
+
+/** Listado con sus opciones en el orden del contrato (nombre y group_id). */
+export const listOptionGroups = () => authRequest<OptionGroup[]>('/option-groups');
+
+export const getOptionGroup = (id: string) => authRequest<OptionGroup>(`/option-groups/${id}`);
+
+/** El alta siempre crea opciones nuevas: un `option_id` enviado se ignora. */
+export const createOptionGroup = (input: OptionGroupInput) =>
+  authRequest<OptionGroup>('/option-groups', json('POST', input));
+
+/**
+ * Reemplazo completo: cada opción con `option_id` se actualiza, sin id se crea y la que no
+ * se envía se borra (F5-N6). `is_active` viaja siempre para no reactivar sin querer.
+ */
+export const updateOptionGroup = (id: string, input: OptionGroupInput) =>
+  authRequest<OptionGroup>(`/option-groups/${id}`, json('PATCH', input));
+
+/** 409 `OPTION_GROUP_IN_USE` si algún producto lo tiene asignado (F5-N1). */
+export const deleteOptionGroup = (id: string) =>
+  authRequest<unknown>(`/option-groups/${id}`, { method: 'DELETE' });
 
 // --- Menús por tenant ---
 
@@ -214,7 +274,19 @@ export type OrderSummary = {
   payment: OrderPayment;
 };
 
-export type OrderItem = { line_number: number; product_name: string; quantity: number; line_total: string };
+export type OrderLineType = 'product' | 'option' | 'combo_child';
+
+/** Línea del detalle: la opción es hija de su producto (`parent_line_number`). */
+export type OrderItem = {
+  line_number: number;
+  line_type: OrderLineType;
+  parent_line_number: number | null;
+  group_name: string | null;
+  option_id: string | null;
+  product_name: string;
+  quantity: number;
+  line_total: string;
+};
 
 export type Order = OrderSummary & { items: OrderItem[] };
 
@@ -232,7 +304,7 @@ export function listOrders(storeId: string, { status, payment_status, from, to, 
 }
 
 export type CreateOrderInput = {
-  items: { product_id: string; quantity: number }[];
+  items: { product_id: string; quantity: number; options?: OptionSelection[] }[];
   customer_name?: string;
   note?: string;
 };
@@ -249,7 +321,12 @@ export type CreatedOrder = {
   created_at: string;
   items: {
     line_number: number;
-    product_id: string;
+    line_type: OrderLineType;
+    parent_line_number: number | null;
+    group_name: string | null;
+    group_id?: string | null;
+    option_id: string | null;
+    product_id: string | null;
     product_name: string;
     unit_price: string;
     quantity: number;

@@ -22,10 +22,12 @@ import {
   getProduct,
   getStore,
   listCategories,
+  listOptionGroups,
   listTags,
   updateProduct,
   uploadProductImage,
   type Category,
+  type OptionGroup,
   type PickedImage,
   type Product,
   type Tag,
@@ -48,12 +50,13 @@ import {
   validatePrices,
   type PriceIssue,
 } from '@/lib/price-rules';
+import { activeOptions, productGroupsError, requiredGroupsWarning, type OptionGroupRef } from '@/lib/option-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { findOverlap, slotsIntersect, toLocalDate, type AvailabilitySlot } from '@/lib/availability-rules';
 import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 import { adminHref } from '@/lib/tenant';
 
-type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product; timeZone?: string };
+type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product; groups?: OptionGroup[]; timeZone?: string };
 
 /** Shared by `/{tenant}/admin/catalogo/nuevo` (no id) and `/{tenant}/admin/catalogo/[id]`. */
 export function ProductEditor({ id }: { id?: string }) {
@@ -77,10 +80,13 @@ export function ProductEditor({ id }: { id?: string }) {
       listTags(),
       // Zona del local para el badge "Vencido", como el resto del backoffice de F2.
       getStore(store.store_id).catch(() => null),
+      // El empleado no tiene option_groups:read: sin grupos del tenant el editor igual abre.
+      listOptionGroups().catch(() => [] as OptionGroup[]),
     ])
       .then(
-        ([categories, product, tags, row]) =>
-          active && setLoaded({ key, categories, product, tags, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE }),
+        ([categories, product, tags, row, groups]) =>
+          active &&
+          setLoaded({ key, categories, product, tags, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE, groups }),
       )
       .catch(() => active && setLoaded({ key }));
     return () => {
@@ -110,6 +116,7 @@ export function ProductEditor({ id }: { id?: string }) {
       <Form
         categories={ready.categories}
         tags={ready.tags ?? []}
+        groups={ready.groups ?? []}
         product={ready.product}
         timeZone={ready.timeZone ?? DEFAULT_TIME_ZONE}
         onCancel={back}
@@ -132,6 +139,8 @@ export function ProductEditor({ id }: { id?: string }) {
 type FormProps = {
   categories: Category[];
   tags: Tag[];
+  /** Grupos del tenant para asignar; el empleado sin permiso la recibe vacía. */
+  groups: OptionGroup[];
   product?: Product;
   /** Zona IANA del local: pinta el badge "Vencido" con la fecha local correcta. */
   timeZone: string;
@@ -170,9 +179,10 @@ function priceIssueMessage(issue: PriceIssue, prices: PriceForm[]): string {
   return `${prefix}cada precio necesita fechas u horarios.`;
 }
 
-function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
+function Form({ categories, tags, groups, product, timeZone, onCancel }: FormProps) {
   const router = useRouter();
   const wide = useWide();
+  const { me } = useSession();
   const [name, setName] = useState(product?.name ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
   const [price, setPrice] = useState(product ? priceToInput(product.price) : '');
@@ -190,6 +200,8 @@ function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
     })),
   );
   const [image, setImage] = useState<PickedImage | null>(null);
+  // Grupos asignados en el orden del producto; el arreglo es el sort_order (F5).
+  const [groupIds, setGroupIds] = useState<string[]>(() => (product?.option_groups ?? []).map((group) => group.group_id));
   const [errors, setErrors] = useState<ProductErrors>({});
   const [imageError, setImageError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -254,6 +266,42 @@ function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
     );
   }
 
+  // --- Grupos de opciones del producto ---
+
+  // Los grupos asignados que ya no están en el listado del tenant se muestran igual (no se pierden al guardar).
+  const groupById = new Map<string, OptionGroupRef>([
+    ...(product?.option_groups ?? []).map((group) => [group.group_id, group] as const),
+    ...groups.map((group) => [group.group_id, group] as const),
+  ]);
+  const availableGroups = groups.filter((group) => !groupIds.includes(group.group_id));
+  const groupsError = productGroupsError(groupIds, [...groupById.values()]);
+  // Aviso no bloqueante: un grupo obligatorio sin opciones activas deja el producto sin poder pedirse.
+  const assignedGroups = groupIds
+    .map((groupId) => groupById.get(groupId))
+    .filter((group): group is OptionGroupRef => Boolean(group));
+  const groupsWarning = requiredGroupsWarning(assignedGroups);
+  const canManageGroups = Boolean(me?.permissions.includes('option_groups:read'));
+
+  function addGroup(groupId: string | null) {
+    if (!groupId || groupIds.includes(groupId)) return;
+    setGroupIds((current) => [...current, groupId]);
+  }
+
+  function removeGroup(groupId: string) {
+    setGroupIds((current) => current.filter((id) => id !== groupId));
+  }
+
+  function moveGroup(index: number, direction: -1 | 1) {
+    setGroupIds((current) => {
+      if (direction < 0 && index === 0) return current;
+      if (direction > 0 && index === current.length - 1) return current;
+      const next = [...current];
+      const target = index + direction;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
   async function pickImage() {
     // On web the picker rejects non-image files by throwing.
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] }).catch(() => null);
@@ -287,6 +335,10 @@ function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
       setError(priceError);
       return;
     }
+    if (groupsError) {
+      setError(groupsError);
+      return;
+    }
     if (!lock.acquire()) return;
     setSending(true);
     try {
@@ -300,6 +352,8 @@ function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
         slots,
         // Reemplazo de conjunto: [] quita todos los condicionados.
         prices: prices.map((p) => ({ amount: parsePrice(p.amount)!, from: p.from, to: p.to, slots: p.slots })),
+        // Reemplazo de conjunto: el orden del arreglo es el sort_order del producto.
+        option_groups: groupIds,
       };
       if (savedId.current) {
         await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
@@ -445,6 +499,108 @@ function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
           ) : null}
         </FormSection>
 
+        <FormSection
+          wide={wide}
+          title="Opciones"
+          description="Grupos de variantes o modificadores que el cliente elige al pedir. El orden es el que ve en el catálogo."
+        >
+          {groupIds.length === 0 ? (
+            <Text style={styles.hint}>Este producto no ofrece opciones.</Text>
+          ) : (
+            <View style={styles.groupList}>
+              {groupIds.map((groupId, index) => {
+                const group = groupById.get(groupId);
+                const optionCount = group ? activeOptions(group).length : 0;
+                return (
+                  <View key={groupId} style={styles.groupRow}>
+                    <View style={styles.groupInfo}>
+                      <Text numberOfLines={1} style={styles.groupName}>{group?.name ?? 'Grupo no encontrado'}</Text>
+                      <Text style={styles.groupMeta}>
+                        {`${group?.kind === 'variant' ? 'Variante' : 'Modificador'} · ${optionCount} ${
+                          optionCount === 1 ? 'opción activa' : 'opciones activas'
+                        }`}
+                      </Text>
+                    </View>
+                    <View style={styles.groupActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Subir el grupo ${group?.name ?? ''}`}
+                        accessibilityState={{ disabled: index === 0 || sending }}
+                        disabled={index === 0 || sending}
+                        onPress={() => moveGroup(index, -1)}
+                        hitSlop={4}
+                        style={({ hovered }) => [styles.groupIcon, hovered && styles.groupIconHover, (index === 0 || sending) && styles.off]}
+                      >
+                        <Ionicons name="chevron-up" size={18} color={Colors.ink} />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Bajar el grupo ${group?.name ?? ''}`}
+                        accessibilityState={{ disabled: index === groupIds.length - 1 || sending }}
+                        disabled={index === groupIds.length - 1 || sending}
+                        onPress={() => moveGroup(index, 1)}
+                        hitSlop={4}
+                        style={({ hovered }) => [
+                          styles.groupIcon,
+                          hovered && styles.groupIconHover,
+                          (index === groupIds.length - 1 || sending) && styles.off,
+                        ]}
+                      >
+                        <Ionicons name="chevron-down" size={18} color={Colors.ink} />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Quitar el grupo ${group?.name ?? ''}`}
+                        accessibilityState={{ disabled: sending }}
+                        disabled={sending}
+                        onPress={() => removeGroup(groupId)}
+                        hitSlop={4}
+                        style={({ hovered }) => [styles.groupIcon, hovered && styles.groupIconHover, sending && styles.off]}
+                      >
+                        <Ionicons name="close" size={18} color={Colors.ink} />
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+          {availableGroups.length > 0 ? (
+            <SearchSelect
+              label="Agregar grupo"
+              value={null}
+              placeholder="Elegir grupo"
+              options={availableGroups.map((group) => ({ id: group.group_id, label: group.name }))}
+              onChange={addGroup}
+              disabled={sending || groupIds.length >= 10}
+            />
+          ) : (
+            <Text style={styles.hint}>
+              {groups.length === 0 ? 'No hay grupos disponibles para asignar.' : 'Ya asignaste todos los grupos.'}
+            </Text>
+          )}
+          {groupsWarning ? (
+            <Text accessibilityRole="alert" style={styles.warning}>{groupsWarning}</Text>
+          ) : null}
+          {groupIds.length >= 10 ? <Text style={styles.hint}>Un producto admite hasta 10 grupos.</Text> : null}
+          {canManageGroups ? (
+            <Button
+              title="Administrar grupos"
+              variant="secondary"
+              size="compact"
+              onPress={() => router.push(adminHref('/catalogo/grupos'))}
+              disabled={sending}
+              style={styles.addPrice}
+            />
+          ) : null}
+          {groupIds.length > 0 ? (
+            <Text style={styles.warning}>
+              Un grupo compartido afecta a todos sus productos: si cambiás sus opciones, cambian en todos.
+            </Text>
+          ) : null}
+          {groupsError ? <Text accessibilityRole="alert" style={styles.error}>{groupsError}</Text> : null}
+        </FormSection>
+
         <FormSection wide={wide} title="Imagen" description="JPG o PNG, hasta 5 MB.">
           <View style={styles.imageRow}>
             <View style={styles.imageFrame}>
@@ -529,7 +685,7 @@ function Form({ categories, tags, product, timeZone, onCancel }: FormProps) {
           size="compact"
           onPress={submit}
           loading={sending}
-          disabled={Boolean(overlap) || Boolean(priceError)}
+          disabled={Boolean(overlap) || Boolean(priceError) || Boolean(groupsError)}
         />
       </SaveBar>
     </>
@@ -582,6 +738,23 @@ const styles = StyleSheet.create({
   removePrice: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
   removePriceHover: { backgroundColor: Colors.dangerSoft },
   addPrice: { alignSelf: 'flex-start' },
+  groupList: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
+  groupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.md,
+    backgroundColor: Colors.bg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  groupInfo: { flex: 1, minWidth: 0, gap: 1 },
+  groupName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  groupMeta: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  groupActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  groupIcon: { width: Layout.minTouchTarget, height: Layout.minTouchTarget, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  groupIconHover: { backgroundColor: Colors.subtle },
+  off: { opacity: 0.3 },
   error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.small },
   warning: {
     color: Colors.ink,

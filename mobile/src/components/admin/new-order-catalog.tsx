@@ -20,6 +20,8 @@ type NewOrderCatalogProps = {
   priceOf: (product: Product) => string;
   /** Debe ser estable (dispatch del reducer): las filas están memoizadas. */
   onChange: (product: Product, quantity: number) => void;
+  /** Abre la hoja de opciones del producto; debe ser estable. */
+  onConfigure: (product: Product) => void;
 };
 
 const keyOf = (p: Product) => p.product_id;
@@ -37,11 +39,11 @@ export const NewOrderCatalog = memo(function NewOrderCatalog({
   disabled,
   priceOf,
   onChange,
+  onConfigure,
 }: NewOrderCatalogProps) {
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const listRef = useRef<FlatList<Product>>(null);
-
   const tabs = useMemo(
     () => [{ key: ALL, label: 'Todas' }, ...categories.map((c) => ({ key: c.category_id, label: c.name }))],
     [categories],
@@ -69,9 +71,10 @@ export const NewOrderCatalog = memo(function NewOrderCatalog({
         disabled={disabled}
         categoryName={categoryId ? undefined : categoryNames.get(item.category_id)}
         onChange={onChange}
+        onConfigure={onConfigure}
       />
     ),
-    [quantities, disabled, categoryId, categoryNames, priceOf, onChange],
+    [quantities, disabled, categoryId, categoryNames, priceOf, onChange, onConfigure],
   );
 
   const filtering = Boolean(query.trim()) || categoryId !== null;

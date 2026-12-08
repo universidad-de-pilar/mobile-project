@@ -1,9 +1,14 @@
-import type { PublicCatalog } from '@/lib/api';
+import type { PublicCatalog, PublicOptionGroup } from '@/lib/api';
 import {
   addLine,
   cartButtonLabel,
   changeQuantity,
+  configuredUnitCents,
+  lineKey,
   lineTotalCents,
+  MAX_ORDER_LINES,
+  orderLineCount,
+  orderLinesLimitMessage,
   parseCart,
   quantityByProduct,
   reevaluatePrices,
@@ -28,7 +33,7 @@ describe('cart rules', () => {
     r = addLine(r.lines, product(1));
     expect(r.rejected).toBe(false);
     expect(r.lines).toEqual([
-      { productId: 'p1', name: 'P1', priceCents: 1010, imageUrl: null, quantity: 2 },
+      { productId: 'p1', name: 'P1', priceCents: 1010, imageUrl: null, quantity: 2, options: [] },
     ]);
   });
 
@@ -113,7 +118,7 @@ describe('quantityByProduct and lineTotalCents', () => {
 
 describe('reevaluatePrices', () => {
   const MONDAY_NOON = new Date('2026-12-07T15:00:00Z'); // 12:00 BA
-  const catalogWith = (prices: ConditionalPrice[], price = '10.00'): PublicCatalog => ({
+  const catalogWith = (prices: ConditionalPrice[], price = '10.00', optionGroups: PublicOptionGroup[] = []): PublicCatalog => ({
     tenant: { name: 'UNPILAR', slug: 'unpilar' },
     store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
     categories: [
@@ -131,6 +136,7 @@ describe('reevaluatePrices', () => {
             tags: [],
             slots: [],
             prices,
+            option_groups: optionGroups,
           },
         ],
       },
@@ -144,6 +150,7 @@ describe('reevaluatePrices', () => {
     priceCents: 1000,
     imageUrl: null,
     quantity: 2,
+    options: [],
     ...over,
   });
   const promo: ConditionalPrice = { amount: '7.00', from: '2026-12-01', to: '2026-12-31', slots: [] };
@@ -179,6 +186,124 @@ describe('reevaluatePrices', () => {
 
     expect(updated.priceCents).toBe(1200);
   });
+
+  it('recalcula base vigente + deltas de una configuración válida', () => {
+    const groups: PublicOptionGroup[] = [
+      {
+        group_id: 'g1',
+        name: 'Tamaño',
+        kind: 'variant',
+        selection_type: 'single',
+        min_select: 1,
+        max_select: 1,
+        options: [
+          { option_id: 'o1', name: 'Chica', price_delta: '0.00', is_default: false, max_quantity: 1, sort_order: 0 },
+          { option_id: 'o2', name: 'Grande', price_delta: '5.00', is_default: false, max_quantity: 1, sort_order: 1 },
+        ],
+      },
+    ];
+    const lines = [line({ priceCents: 1000, options: [{ option_id: 'o2', quantity: 1 }] })];
+
+    const [updated] = reevaluatePrices(lines, catalogWith([promo], '12.00', groups), MONDAY_NOON);
+
+    // 7.00 del condicionado vigente + 5.00 del recargo.
+    expect(updated.priceCents).toBe(1200);
+  });
+
+  it('no inventa precio cuando una opción ya no existe: conserva el congelado', () => {
+    const lines = [line({ priceCents: 1500, options: [{ option_id: 'zz', quantity: 1 }] })];
+
+    expect(reevaluatePrices(lines, catalogWith([], '20.00', []), MONDAY_NOON)).toBe(lines);
+  });
+});
+
+describe('identidad compuesta por configuración', () => {
+  const grande = [{ option_id: 'o2', quantity: 1 }];
+  const chica = [{ option_id: 'o1', quantity: 1 }];
+  const groups: PublicOptionGroup[] = [
+    {
+      group_id: 'g1',
+      name: 'Tamaño',
+      kind: 'variant',
+      selection_type: 'single',
+      min_select: 1,
+      max_select: 1,
+      options: [
+        { option_id: 'o1', name: 'Chica', price_delta: '0.00', is_default: false, max_quantity: 1, sort_order: 0 },
+        { option_id: 'o2', name: 'Grande', price_delta: '5.00', is_default: false, max_quantity: 1, sort_order: 1 },
+      ],
+    },
+  ];
+
+  it('congela base + recargos de la configuración al agregar', () => {
+    expect(configuredUnitCents('10.00', groups, grande)).toBe(1500);
+    expect(configuredUnitCents('10.00', groups, [])).toBe(1000);
+    // addLine congela el monto que recibe: el alta del backoffice ya lo manda con recargos.
+    expect(addLine([], product(1, '15.00'), 1, grande).lines[0].priceCents).toBe(1500);
+  });
+
+  it('no fusiona el mismo producto con opciones distintas', () => {
+    let lines = addLine([], product(1), 1, grande).lines;
+    lines = addLine(lines, product(1), 1, chica).lines;
+
+    expect(lines.map(lineKey)).toEqual(['p1|o2:1', 'p1|o1:1']);
+  });
+
+  it('fusiona configuraciones idénticas sin importar el orden de las opciones', () => {
+    const a = [{ option_id: 'o1', quantity: 1 }, { option_id: 'o2', quantity: 2 }];
+    const b = [{ option_id: 'o2', quantity: 2 }, { option_id: 'o1', quantity: 1 }];
+    let lines = addLine([], product(1), 1, a).lines;
+    lines = addLine(lines, product(1), 2, b).lines;
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0].quantity).toBe(3);
+  });
+
+  it('cambia y quita por clave de línea, no por producto', () => {
+    let lines = addLine([], product(1), 1, grande).lines;
+    lines = addLine(lines, product(1), 1, chica).lines;
+    lines = changeQuantity(lines, 'p1|o1:1', 4);
+
+    expect(lines.map((l) => [lineKey(l), l.quantity])).toEqual([
+      ['p1|o2:1', 1],
+      ['p1|o1:1', 4],
+    ]);
+    expect(removeLine(lines, 'p1|o2:1').map(lineKey)).toEqual(['p1|o1:1']);
+  });
+
+  it('suma cantidades por producto y envía las opciones al pedido', () => {
+    let lines = addLine([], product(1), 2, grande).lines;
+    lines = addLine(lines, product(1), 1, chica).lines;
+
+    expect(quantityByProduct(lines)).toEqual(new Map([['p1', 3]]));
+    expect(toOrderItems(lines)).toEqual([
+      { product_id: 'p1', quantity: 2, options: grande },
+      { product_id: 'p1', quantity: 1, options: chica },
+    ]);
+  });
+});
+
+describe('tope de líneas totales del pedido', () => {
+  const withChildren = (children: number): CartLine => ({
+    productId: 'p1',
+    name: 'P1',
+    priceCents: 100,
+    imageUrl: null,
+    quantity: 1,
+    options: Array.from({ length: children }, (_, i) => ({ option_id: `o${i}`, quantity: 1 })),
+  });
+
+  it('cuenta cada línea y sus hijas de opción', () => {
+    expect(orderLineCount([])).toBe(0);
+    expect(orderLineCount([withChildren(2), withChildren(0)])).toBe(4);
+  });
+
+  it('avisa solo al pasar el tope del servidor', () => {
+    expect(orderLinesLimitMessage([withChildren(MAX_ORDER_LINES - 1)])).toBeNull();
+    const message = orderLinesLimitMessage([withChildren(MAX_ORDER_LINES)]);
+    expect(message).toContain(`hasta ${MAX_ORDER_LINES} líneas`);
+    expect(message).toContain('volvé al catálogo para cambiar las opciones');
+  });
 });
 
 describe('cartButtonLabel', () => {
@@ -196,10 +321,15 @@ describe('cartButtonLabel', () => {
 });
 
 describe('parseCart', () => {
-  const valid = [{ productId: 'p1', name: 'P1', priceCents: 100, imageUrl: null, quantity: 2 }];
+  const valid = [{ productId: 'p1', name: 'P1', priceCents: 100, imageUrl: null, quantity: 2, options: [] }];
 
   it('restores valid JSON', () => {
     expect(parseCart(JSON.stringify(valid))).toEqual(valid);
+  });
+
+  it('lee un carrito viejo sin options como []', () => {
+    const old = [{ productId: 'p1', name: 'P1', priceCents: 100, imageUrl: null, quantity: 2 }];
+    expect(parseCart(JSON.stringify(old))).toEqual(valid);
   });
 
   it.each([null, '', '{bad', '{"a":1}', '[{"productId":1}]'])(

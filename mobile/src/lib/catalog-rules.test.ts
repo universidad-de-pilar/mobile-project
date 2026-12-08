@@ -9,6 +9,7 @@ const product = (id: string) => ({
   tags: [],
   slots: [],
   prices: [],
+  option_groups: [],
 });
 
 const categories = [

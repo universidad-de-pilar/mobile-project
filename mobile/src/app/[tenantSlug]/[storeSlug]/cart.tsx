@@ -13,10 +13,12 @@ import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/t
 import { useCatalogData } from '@/context/CatalogDataContext';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
+import type { PublicOptionGroup } from '@/lib/api';
 import { cartAvailability } from '@/lib/cart-availability';
 import { catalogHasDynamicAvailability } from '@/lib/catalog-availability';
-import { MAX_QUANTITY } from '@/lib/cart-rules';
+import { MAX_QUANTITY, catalogOptionGroups, lineKey } from '@/lib/cart-rules';
 import { formatCents } from '@/lib/format-price';
+import { selectionLabel } from '@/lib/option-rules';
 import { useAvailabilityNow } from '@/lib/use-availability-now';
 
 export default function CartScreen() {
@@ -31,7 +33,11 @@ export default function CartScreen() {
   );
   const now = useAvailabilityNow(hasDynamic);
   const availability = useMemo(() => cartAvailability(catalog, lines, now), [catalog, lines, now]);
-  const blocked = availability.blocked.size > 0;
+  const groups = useMemo<Map<string, PublicOptionGroup[]>>(
+    () => (catalog ? catalogOptionGroups(catalog) : new Map()),
+    [catalog],
+  );
+  const blocked = availability.blocked.size > 0 || availability.linesLimit !== null;
   const toCatalog = () => router.replace(`/${tenantSlug}/${storeSlug}`);
 
   return (
@@ -58,17 +64,38 @@ export default function CartScreen() {
           <>
             <ScrollView contentContainerStyle={styles.list}>
               {lines.map((l) => {
-                const state = availability.statuses[l.productId];
+                const key = lineKey(l);
+                const state = availability.statuses[key];
+                const invalid = availability.invalid[key];
                 const outOfSchedule = Boolean(state?.disabled);
+                // La configuración bajo el nombre distingue dos líneas del mismo producto (F5).
+                const config = selectionLabel(groups.get(l.productId) ?? [], l.options) || null;
                 return (
-                  <Card key={l.productId}>
+                  <Card key={key}>
                     <View style={styles.row}>
-                      <Text style={[styles.name, { color: colors.ink, fontFamily: fonts.subtitle }]}>{l.name}</Text>
+                      <View style={styles.nameBlock}>
+                        <Text
+                          accessibilityLabel={config ? `${l.name}, ${config}` : l.name}
+                          style={[styles.name, { color: colors.ink, fontFamily: fonts.subtitle }]}
+                        >
+                          {l.name}
+                        </Text>
+                        {config ? (
+                          <Text style={[styles.config, { color: colors.muted, fontFamily: fonts.body }]}>{config}</Text>
+                        ) : null}
+                      </View>
                       <Text style={[styles.price, { color: colors.ink, fontFamily: fonts.bold }]}>
                         {formatCents(l.priceCents * l.quantity)}
                       </Text>
                     </View>
-                    {outOfSchedule ? (
+                    {invalid ? (
+                      <Text
+                        accessibilityRole="alert"
+                        style={[styles.warning, { color: colors.dangerText, fontFamily: fonts.medium }]}
+                      >
+                        {invalid}
+                      </Text>
+                    ) : outOfSchedule ? (
                       <Text
                         style={[styles.warning, { color: colors.dangerText, fontFamily: fonts.medium }]}
                       >
@@ -82,8 +109,9 @@ export default function CartScreen() {
                       <Stepper
                         value={l.quantity}
                         max={MAX_QUANTITY}
-                        removeLabel={`Quitar ${l.name}`}
-                        onChange={(q) => setQuantity(l.productId, q)}
+                        removeLabel={config ? `Quitar ${l.name}, ${config}` : `Quitar ${l.name}`}
+                        itemLabel={config ? `${l.name}, ${config}` : l.name}
+                        onChange={(q) => setQuantity(key, q)}
                       />
                     </View>
                   </Card>
@@ -104,7 +132,7 @@ export default function CartScreen() {
                   accessibilityRole="alert"
                   style={[styles.notice, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
                 >
-                  Quitá los productos fuera de horario para continuar.
+                  {availability.linesLimit ?? 'Quitá las líneas marcadas para continuar.'}
                 </Text>
               ) : null}
             </ScrollView>
@@ -131,7 +159,9 @@ const styles = StyleSheet.create({
   empty: { flex: 1, paddingHorizontal: Layout.screenPadding },
   list: { gap: Spacing.md, padding: Layout.screenPadding },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  name: { flex: 1, fontSize: Typography.regular },
+  nameBlock: { flex: 1, gap: 2, minWidth: 0 },
+  name: { fontSize: Typography.regular },
+  config: { fontSize: Typography.caption },
   price: { fontSize: Typography.regular },
   label: { fontSize: Typography.caption },
   warning: { fontSize: Typography.caption },

@@ -116,6 +116,13 @@ describe('server error messages', () => {
     expect(productErrorMessage(new ApiError(422, 'PRICE_OVERLAP', 'x'))).toBe('Dos precios condicionados se superponen.');
     expect(productErrorMessage(new Error('x'))).toBe('No se pudo guardar el producto.');
   });
+  it('delega los errores de grupos de opciones en option-rules (sin duplicar textos)', () => {
+    expect(productErrorMessage(new ApiError(404, 'OPTION_GROUP_NOT_FOUND', 'x'))).toBe('El grupo ya no existe.');
+    expect(productErrorMessage(new ApiError(422, 'VARIANT_GROUP_ALREADY_ASSIGNED', 'x'))).toBe(
+      'Un producto admite un solo grupo de variantes: revisá los grupos asignados.',
+    );
+    expect(productErrorMessage(new ApiError(422, 'INVALID_OPTION_GROUP', 'x'))).toContain('Revisá las reglas del grupo');
+  });
   it('maps category codes', () => {
     expect(categoryErrorMessage(new ApiError(409, 'CATEGORY_NAME_TAKEN', 'x'))).toBe('Ya existe una categoría con ese nombre.');
     expect(categoryErrorMessage(new ApiError(422, 'INVALID_SLOT', 'x'))).toBe('El fin de cada horario debe ser posterior al inicio.');
@@ -127,7 +134,7 @@ describe('server error messages', () => {
 describe('filterAdminProducts', () => {
   const make = (id: string, over: Partial<Product & { in_menu?: boolean }> = {}): Product & { in_menu?: boolean } => ({
     product_id: id, category_id: 'c1', name: id, description: null, price: '1.00',
-    image_url: null, sku: null, tags: [], slots: [], prices: [], ...over,
+    image_url: null, sku: null, tags: [], slots: [], prices: [], option_groups: [], ...over,
   });
   const list = [
     make('Café', { sku: 'CAF-01' }),

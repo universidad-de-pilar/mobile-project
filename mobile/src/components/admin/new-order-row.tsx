@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { Button } from '@/components/ui/mostrador/button';
 import { Stepper } from '@/components/ui/mostrador/stepper';
 import { Colors, Fonts, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import type { Product } from '@/lib/admin-api';
@@ -19,26 +20,49 @@ type NewOrderRowProps = {
   /** Solo en "Todas": se muestra junto al precio. */
   categoryName?: string;
   onChange: (product: Product, quantity: number) => void;
+  /** Producto con grupos: abre la hoja para elegir la configuración antes de agregar. */
+  onConfigure: (product: Product) => void;
 };
 
-export const NewOrderRow = memo(function NewOrderRow({ product, price, quantity, disabled, categoryName, onChange }: NewOrderRowProps) {
+export const NewOrderRow = memo(function NewOrderRow({
+  product,
+  price,
+  quantity,
+  disabled,
+  categoryName,
+  onChange,
+  onConfigure,
+}: NewOrderRowProps) {
+  const hasOptions = product.option_groups.length > 0;
   return (
     <View style={styles.row}>
       <View style={styles.text}>
         <Text numberOfLines={2} style={styles.name}>{product.name}</Text>
         <Text numberOfLines={1} style={styles.price}>
           {categoryName ? `${formatPrice(price)} · ${categoryName}` : formatPrice(price)}
+          {hasOptions && quantity > 0 ? ` · en la orden: ${quantity}` : ''}
         </Text>
       </View>
-      <Stepper
-        tone="neutral"
-        value={quantity}
-        // Mientras se envía, min = max = valor deshabilita ambos botones.
-        min={disabled ? quantity : 0}
-        max={disabled ? quantity : MAX_QUANTITY}
-        itemLabel={product.name}
-        onChange={(value) => onChange(product, value)}
-      />
+      {hasOptions ? (
+        <Button
+          title="Elegir"
+          variant="secondary"
+          size="compact"
+          disabled={disabled}
+          accessibilityLabel={`Elegir opciones de ${product.name}`}
+          onPress={() => onConfigure(product)}
+        />
+      ) : (
+        <Stepper
+          tone="neutral"
+          value={quantity}
+          // Mientras se envía, min = max = valor deshabilita ambos botones.
+          min={disabled ? quantity : 0}
+          max={disabled ? quantity : MAX_QUANTITY}
+          itemLabel={product.name}
+          onChange={(value) => onChange(product, value)}
+        />
+      )}
     </View>
   );
 });

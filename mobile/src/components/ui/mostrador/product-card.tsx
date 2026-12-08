@@ -12,6 +12,10 @@ type ProductCardProps = {
   name: string;
   description?: string;
   price: string;
+  /** Con un grupo de variantes el precio base es un mínimo: se muestra "Desde" (F5-N3). */
+  priceFrom?: boolean;
+  /** El producto tiene grupos: el "+" abre la hoja para elegir opciones en vez de agregar. */
+  chooseOptions?: boolean;
   imageUrl?: string | null;
   /** Etiquetas ya resueltas y recortadas a `cardTagLimit`. */
   tags?: ResolvedTag[];
@@ -79,6 +83,8 @@ export function ProductCard({
   name,
   description,
   price,
+  priceFrom = false,
+  chooseOptions = false,
   imageUrl,
   tags,
   reserveTagRow = false,
@@ -126,6 +132,13 @@ export function ProductCard({
     </Text>
   ) : null;
   const cardLabel = cardAccessibilityLabel(name, tags ?? [], disabled ? availabilityLabel : null);
+  const priceLabel = priceFrom ? `Desde ${price}` : price;
+  // El "+" de un producto con grupos abre la hoja: el label dice qué va a pasar.
+  const addLabel = disabled
+    ? `No disponible ahora: ${name}`
+    : chooseOptions
+      ? `Elegir opciones de ${name}`
+      : `Agregar ${name}`;
 
   const image = (
     <View
@@ -185,7 +198,7 @@ export function ProductCard({
                   minimumFontScale={0.8}
                   style={[styles.price, styles.priceGrid, { color: colors.cta, fontFamily: fonts.bold }]}
                 >
-                  {price}
+                  {priceLabel}
                 </Text>
               </View>
               {chipRow}
@@ -207,7 +220,7 @@ export function ProductCard({
               {chipRow}
               {availabilityRow}
               <View style={styles.row}>
-                <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{price}</Text>
+                <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{priceLabel}</Text>
                 {sinTaccBadge}
               </View>
             </>
@@ -218,7 +231,7 @@ export function ProductCard({
       {/* Sibling, not a child: a <button> cannot nest inside another <button> on web. */}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={disabled ? `No disponible ahora: ${name}` : `Agregar ${name}`}
+        accessibilityLabel={addLabel}
         accessibilityState={{ disabled }}
         disabled={disabled}
         onPress={onAdd}

@@ -38,6 +38,7 @@ const catalogWith = (
           tags: [],
           slots: productSlots,
           prices,
+          option_groups: [],
         },
       ],
     },

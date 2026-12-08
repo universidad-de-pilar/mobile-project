@@ -21,6 +21,27 @@ export type TagMeta = {
   color: TagColor;
 };
 
+/** Opción del catálogo público; solo viajan las activas. */
+export type PublicOption = {
+  option_id: string;
+  name: string;
+  price_delta: string;
+  is_default: boolean;
+  max_quantity: number;
+  sort_order: number;
+};
+
+/** Grupo inline del catálogo público; `variant` exige una opción (F5-N3). */
+export type PublicOptionGroup = {
+  group_id: string;
+  name: string;
+  kind: 'variant' | 'modifier';
+  selection_type: 'single' | 'multiple';
+  min_select: number;
+  max_select: number;
+  options: PublicOption[];
+};
+
 export type PublicProduct = {
   product_id: string;
   name: string;
@@ -33,6 +54,8 @@ export type PublicProduct = {
   slots: AvailabilitySlot[];
   /** Precios condicionados ordenados con `comparePrices`; [] = solo el base. */
   prices: ConditionalPrice[];
+  /** Grupos asignados en el orden del servidor; [] = producto sin opciones. */
+  option_groups: PublicOptionGroup[];
 };
 
 export type CatalogCategory = {
@@ -78,7 +101,7 @@ export type OrderPayment = {
 };
 
 export type OrderInput = {
-  items: { product_id: string; quantity: number }[];
+  items: { product_id: string; quantity: number; options?: { option_id: string; quantity: number }[] }[];
   customer_name?: string;
   note?: string;
   source_screen_id?: string;
@@ -98,7 +121,13 @@ export type OrderResponse = {
   created_at: string;
   items: {
     line_number: number;
-    product_id: string;
+    /** `option` = hija indentada de `parent_line_number`; pedidos viejos solo traen `product`. */
+    line_type: 'product' | 'option' | 'combo_child';
+    parent_line_number: number | null;
+    group_name: string | null;
+    option_id?: string | null;
+    /** `null` en las líneas de opción (el nombre de la opción va en `product_name`). */
+    product_id: string | null;
     product_name: string;
     unit_price: string;
     quantity: number;
@@ -110,6 +139,46 @@ export type OrderResponse = {
   checkout_url: string | null;
 };
 
+/** Detalle de un error con `details`: 409 de pedido y 400 `INVALID_OPTIONS` (F5). */
+export type ApiErrorDetail = {
+  /** Línea del body (0-based) en `INVALID_OPTIONS` y algunos 409. */
+  line_index?: number;
+  option_id?: string;
+  group_id?: string;
+  /** Razón puntual: `option_not_found`, `option_unavailable`, `quantity_range`, etc. */
+  reason?: string;
+  /** Nombre del producto en los 409 `PRODUCTS_UNAVAILABLE`. */
+  name?: string;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+const optionalString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 ? value : undefined;
+
+const optionalIndex = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+
+function parseErrorDetails(raw: unknown): ApiErrorDetail[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).flatMap((detail): ApiErrorDetail[] => {
+    const parsed: ApiErrorDetail = {};
+    const lineIndex = optionalIndex(detail.line_index);
+    const optionId = optionalString(detail.option_id);
+    const groupId = optionalString(detail.group_id);
+    const reason = optionalString(detail.reason);
+    const name = optionalString(detail.name);
+    if (lineIndex !== undefined) parsed.line_index = lineIndex;
+    if (optionId !== undefined) parsed.option_id = optionId;
+    if (groupId !== undefined) parsed.group_id = groupId;
+    if (reason !== undefined) parsed.reason = reason;
+    if (name !== undefined) parsed.name = name;
+    // Sin ningún campo reconocido el detalle no aporta nada al cliente.
+    return Object.keys(parsed).length > 0 ? [parsed] : [];
+  });
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -118,6 +187,8 @@ export class ApiError extends Error {
     readonly unavailableNames: string[] = [],
     /** `details[].reason` del 409 (p. ej. 'out_of_schedule'), sin repetir. */
     readonly unavailableReasons: string[] = [],
+    /** Detalle crudo y tipado de los errores con `details` (F5). */
+    readonly details: ApiErrorDetail[] = [],
   ) {
     super(message);
   }
@@ -165,13 +236,15 @@ async function send<T>(
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (authenticated && response.status === 401) auth?.onUnauthorized();
-    const details: { name?: unknown; reason?: unknown }[] = Array.isArray(body.details) ? body.details : [];
+    const details: unknown[] = Array.isArray(body.details) ? body.details : [];
+    const records = details.filter((detail): detail is Record<string, unknown> => typeof detail === 'object' && detail !== null);
     throw new ApiError(
       response.status,
       typeof body.code === 'string' ? body.code : null,
       Array.isArray(body.message) ? body.message.join(', ') : (body.message ?? 'Error del servidor.'),
-      details.flatMap((d) => (typeof d === 'object' && d !== null && typeof d.name === 'string' && d.name ? [d.name] : [])),
-      [...new Set(details.flatMap((d) => (typeof d === 'object' && d !== null && typeof d.reason === 'string' ? [d.reason] : [])))],
+      records.flatMap((detail) => (typeof detail.name === 'string' && detail.name ? [detail.name] : [])),
+      [...new Set(records.flatMap((detail) => (typeof detail.reason === 'string' ? [detail.reason] : [])))],
+      parseErrorDetails(details),
     );
   }
   return body as T;
@@ -302,6 +375,60 @@ function normalizePrices(raw: unknown): ConditionalPrice[] {
     .sort(comparePrices);
 }
 
+const OPTION_KINDS: readonly PublicOptionGroup['kind'][] = ['variant', 'modifier'];
+const OPTION_SELECTION_TYPES: readonly PublicOptionGroup['selection_type'][] = ['single', 'multiple'];
+
+/** Opciones defensivas: sin id, nombre o `price_delta` válido se descartan. */
+function normalizeOptions(raw: unknown): PublicOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((value): PublicOption[] => {
+    if (typeof value !== 'object' || value === null) return [];
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.option_id !== 'string' || !obj.option_id) return [];
+    if (typeof obj.name !== 'string' || !obj.name) return [];
+    if (typeof obj.price_delta !== 'string' || !PRICE_RE.test(obj.price_delta)) return [];
+    const max = obj.max_quantity;
+    return [{
+      option_id: obj.option_id,
+      name: obj.name,
+      price_delta: obj.price_delta,
+      is_default: obj.is_default === true,
+      max_quantity: typeof max === 'number' && Number.isInteger(max) && max >= 1 ? max : 1,
+      sort_order: typeof obj.sort_order === 'number' && Number.isInteger(obj.sort_order) ? obj.sort_order : 0,
+    }];
+  });
+}
+
+/**
+ * Grupos defensivos (espejo de `normalizePrices`): sin `option_groups` queda `[]` y un
+ * grupo con `kind`/`selection_type` desconocido o mín/máx inválidos se descarta. El
+ * orden llega canónico del servidor y se respeta tal cual (F5).
+ */
+function normalizeOptionGroups(raw: unknown): PublicOptionGroup[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((value): PublicOptionGroup[] => {
+    if (typeof value !== 'object' || value === null) return [];
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.group_id !== 'string' || !obj.group_id) return [];
+    if (typeof obj.name !== 'string' || !obj.name) return [];
+    if (!OPTION_KINDS.includes(obj.kind as PublicOptionGroup['kind'])) return [];
+    if (!OPTION_SELECTION_TYPES.includes(obj.selection_type as PublicOptionGroup['selection_type'])) return [];
+    const min = obj.min_select;
+    const max = obj.max_select;
+    if (typeof min !== 'number' || !Number.isInteger(min) || min < 0) return [];
+    if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) return [];
+    return [{
+      group_id: obj.group_id,
+      name: obj.name,
+      kind: obj.kind as PublicOptionGroup['kind'],
+      selection_type: obj.selection_type as PublicOptionGroup['selection_type'],
+      min_select: min,
+      max_select: max,
+      options: normalizeOptions(obj.options),
+    }];
+  });
+}
+
 /** Zona IANA válida o el default de fábrica: una zona rota nunca hace fallar la evaluación. */
 function resolveStoreTimeZone(raw: unknown): string {
   if (typeof raw !== 'string' || raw.length === 0) return DEFAULT_STORE_TIME_ZONE;
@@ -340,6 +467,7 @@ export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | 
         image_url: resolveImageUrl(p.image_url),
         slots: normalizeSlots(p.slots),
         prices: normalizePrices(p.prices),
+        option_groups: normalizeOptionGroups(p.option_groups),
       })),
     })),
   };

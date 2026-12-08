@@ -43,6 +43,7 @@ const make = (id: string, over: Partial<Product> = {}): Product => ({
   tags: [],
   slots: [],
   prices: [],
+  option_groups: [],
   ...over,
 });
 

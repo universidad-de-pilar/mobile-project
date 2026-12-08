@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/mostrador/button';
 import { Stepper } from '@/components/ui/mostrador/stepper';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
-import { MAX_QUANTITY, lineTotalCents, totalCents, type CartLine } from '@/lib/cart-rules';
+import { MAX_QUANTITY, lineKey, lineTotalCents, totalCents, type CartLine } from '@/lib/cart-rules';
 import { formatCents } from '@/lib/format-price';
 
 export const MAX_NAME = 50;
@@ -20,8 +20,11 @@ export type NewOrderSummaryProps = {
   error: string | null;
   onCustomerName: (text: string) => void;
   onNote: (text: string) => void;
-  onChangeQuantity: (productId: string, quantity: number) => void;
-  onRemove: (productId: string) => void;
+  /** Clave de la línea (producto + configuración). */
+  onChangeQuantity: (key: string, quantity: number) => void;
+  onRemove: (key: string) => void;
+  /** Opciones elegidas de la línea, para mostrarlas bajo el nombre; '' si no tiene. */
+  lineLabel: (line: CartLine) => string;
   onConfirm: () => void;
   /** Acción del encabezado (p. ej. Cerrar en la hoja del teléfono). */
   headerAction?: ReactNode;
@@ -38,6 +41,7 @@ export function NewOrderSummary({
   onNote,
   onChangeQuantity,
   onRemove,
+  lineLabel,
   onConfirm,
   headerAction,
 }: NewOrderSummaryProps) {
@@ -75,33 +79,38 @@ export function NewOrderSummary({
         {lines.length === 0 ? (
           <Text style={styles.empty}>Todavía no cargaste productos.</Text>
         ) : (
-          lines.map((line) => (
-            <View key={line.productId} style={styles.line}>
-              <View style={styles.lineText}>
-                <Text numberOfLines={2} style={styles.name}>{line.name}</Text>
-                <Text style={styles.subtotal}>{formatCents(lineTotalCents(line))}</Text>
+          lines.map((line) => {
+            const key = lineKey(line);
+            const label = lineLabel(line);
+            return (
+              <View key={key} style={styles.line}>
+                <View style={styles.lineText}>
+                  <Text numberOfLines={2} style={styles.name}>{line.name}</Text>
+                  {label ? <Text numberOfLines={2} style={styles.options}>{label}</Text> : null}
+                  <Text style={styles.subtotal}>{formatCents(lineTotalCents(line))}</Text>
+                </View>
+                <Stepper
+                  tone="neutral"
+                  value={line.quantity}
+                  min={sending ? line.quantity : 1}
+                  max={sending ? line.quantity : MAX_QUANTITY}
+                  itemLabel={label ? `${line.name} (${label})` : line.name}
+                  onChange={(value) => onChangeQuantity(key, value)}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Quitar ${line.name}${label ? ` (${label})` : ''}`}
+                  accessibilityState={{ disabled: sending }}
+                  disabled={sending}
+                  onPress={() => onRemove(key)}
+                  hitSlop={(Layout.minTouchTarget - 32) / 2}
+                  style={[styles.remove, sending && styles.removeDisabled]}
+                >
+                  <Ionicons name="trash-outline" size={18} color={Colors.muted} />
+                </Pressable>
               </View>
-              <Stepper
-                tone="neutral"
-                value={line.quantity}
-                min={sending ? line.quantity : 1}
-                max={sending ? line.quantity : MAX_QUANTITY}
-                itemLabel={line.name}
-                onChange={(value) => onChangeQuantity(line.productId, value)}
-              />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Quitar ${line.name}`}
-                accessibilityState={{ disabled: sending }}
-                disabled={sending}
-                onPress={() => onRemove(line.productId)}
-                hitSlop={(Layout.minTouchTarget - 32) / 2}
-                style={[styles.remove, sending && styles.removeDisabled]}
-              >
-                <Ionicons name="trash-outline" size={18} color={Colors.muted} />
-              </Pressable>
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
 
@@ -153,6 +162,7 @@ const styles = StyleSheet.create({
   },
   lineText: { flex: 1, minWidth: 0, gap: 1 },
   name: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  options: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   subtotal: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption, fontVariant: ['tabular-nums'] },
   remove: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   removeDisabled: { opacity: 0.4 },

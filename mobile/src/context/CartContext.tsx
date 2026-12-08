@@ -12,14 +12,16 @@ import { Platform } from 'react-native';
 
 import {
   addLine,
+  changeQuantity,
+  configuredUnitCents,
   parseCart,
   reevaluatePrices,
   removeLine,
-  changeQuantity,
   totalCents,
   type CartLine,
 } from '@/lib/cart-rules';
 import type { PublicCatalog, PublicProduct } from '@/lib/api';
+import type { OptionSelection } from '@/lib/option-rules';
 import { resolveTenantSlug } from '@/lib/tenant';
 
 type CartContextValue = {
@@ -34,12 +36,13 @@ type CartContextValue = {
   setTenantName: (name: string | null) => void;
   /** Scopes the cart to a store and restores its saved lines. Call from the store route. */
   bindStore: (storeSlug: string) => void;
-  /** Returns false when the 50-product cap rejected the product. */
-  addProduct: (product: PublicProduct, quantity?: number) => boolean;
+  /** Devuelve false cuando el carrito rechazó el producto por el tope de 50 líneas. */
+  addProduct: (product: PublicProduct, quantity?: number, options?: OptionSelection[]) => boolean;
   /** Reescribe `priceCents` con el vigente del catálogo; misma referencia si no cambia. */
   syncPrices: (catalog: PublicCatalog | null, now: Date) => void;
-  setQuantity: (productId: string, quantity: number) => void;
-  removeItem: (productId: string) => void;
+  /** Clave de la línea (producto + configuración). */
+  setQuantity: (key: string, quantity: number) => void;
+  removeItem: (key: string) => void;
   clearCart: () => void;
 };
 
@@ -86,8 +89,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addProduct = useCallback(
-    (product: PublicProduct, quantity = 1) => {
-      const result = addLine(lines, product, quantity);
+    (product: PublicProduct, quantity = 1, options: OptionSelection[] = []) => {
+      // El monto que congela la línea es la base viva + los recargos elegidos (RNF-001: el servidor recalcula).
+      const unitCents = configuredUnitCents(product.price, product.option_groups, options);
+      const priced = {
+        product_id: product.product_id,
+        name: product.name,
+        price: (unitCents / 100).toFixed(2),
+        image_url: product.image_url,
+      };
+      const result = addLine(lines, priced, quantity, options);
       setLines(result.lines);
       return !result.rejected;
     },
@@ -113,8 +124,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       bindStore,
       addProduct,
       syncPrices,
-      setQuantity: (id, q) => setLines((cur) => changeQuantity(cur, id, q)),
-      removeItem: (id) => setLines((cur) => removeLine(cur, id)),
+      setQuantity: (key, q) => setLines((cur) => changeQuantity(cur, key, q)),
+      removeItem: (key) => setLines((cur) => removeLine(cur, key)),
       clearCart: () => setLines([]),
     }),
     [lines, storeName, tenantName, bindStore, addProduct, syncPrices],

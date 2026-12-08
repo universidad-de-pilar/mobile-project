@@ -6,6 +6,20 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { MAX_QUANTITY } from '@/lib/cart-rules';
 import { formatPrice } from '@/lib/format-price';
+import {
+  MAX_OPTION_QUANTITY,
+  activeOptions,
+  defaultSelections,
+  groupHint,
+  lineUnitCents,
+  requiredGroupsWarning,
+  selectionErrorMessage,
+  setOptionQuantity,
+  toggleOption,
+  unpickableRequiredGroups,
+  type OptionGroupRef,
+  type OptionSelection,
+} from '@/lib/option-rules';
 import { SIN_TACC_TAG, type ResolvedTag } from '@/lib/product-tags';
 
 import { Button } from './button';
@@ -22,6 +36,8 @@ export type DetailProduct = {
   imageUrl?: string | null;
   /** Todas las etiquetas del producto (hasta 5), ya resueltas. */
   tags?: ResolvedTag[];
+  /** Grupos del producto en el orden del servidor; [] = producto sin opciones (F5). */
+  optionGroups?: OptionGroupRef[];
   /** Fuera de horario: "Agregar" queda deshabilitado y se listan las franjas. */
   disabled?: boolean;
   /** Texto corto "Disponible de ..." cuando `disabled`. */
@@ -48,6 +64,7 @@ function TagChip({ tag }: { tag: ResolvedTag }) {
   );
 }
 
+/** Texto corto de la regla del grupo y aviso de compra: los textos viven en `option-rules`. */
 type ProductDetailSheetProps = {
   product: DetailProduct | null;
   /** Units that can still be added; 0 disables the add button. */
@@ -55,7 +72,7 @@ type ProductDetailSheetProps = {
   /** Vista previa del backoffice: el botón Agregar queda deshabilitado. */
   addDisabled?: boolean;
   onClose: () => void;
-  onAdd: (quantity: number) => void;
+  onAdd: (quantity: number, options: OptionSelection[]) => void;
 };
 
 export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, onClose, onAdd }: ProductDetailSheetProps) {
@@ -63,17 +80,31 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
   const wide = useWide();
   const [quantity, setQuantity] = useState(1);
 
-  // Every opening starts at 1; a minute tick that only refreshes availability keeps the quantity.
+  const groups = product?.optionGroups ?? [];
+  const [selections, setSelections] = useState<OptionSelection[]>(() => defaultSelections(groups));
+
+  // Every opening starts at 1 and with the defaults; a minute tick that only refreshes availability keeps both.
   const productId = product?.productId ?? null;
   const [prevId, setPrevId] = useState(productId);
   if (productId !== prevId) {
     setPrevId(productId);
-    if (productId) setQuantity(1);
+    if (productId) {
+      setQuantity(1);
+      setSelections(defaultSelections(groups));
+    }
   }
 
   const atMax = addDisabled || maxQuantity < 1;
   const disabled = Boolean(product?.disabled);
-  const total = product ? (Number(product.price) * quantity).toFixed(2) : '0';
+  // El precio mostrado es el unitario de la configuración elegida (base + recargos).
+  const unitCents = product ? lineUnitCents(Math.round(Number(product.price) * 100), groups, selections) : 0;
+  const total = ((unitCents * quantity) / 100).toFixed(2);
+  const selectionError = selectionErrorMessage(groups, selections);
+  // Un grupo obligatorio sin opciones activas deja el producto imposible de pedir (F5-D-6).
+  const requiredWarning = requiredGroupsWarning(groups);
+  const blockedGroups = new Set(unpickableRequiredGroups(groups).map((group) => group.group_id));
+  // El aviso del pie prioriza la causa que no se puede resolver desde la hoja.
+  const footerNotice = requiredWarning ?? selectionError;
 
   return (
     <Modal
@@ -113,7 +144,7 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
               {product.description ? (
                 <Text style={[styles.description, { color: colors.muted, fontFamily: fonts.body }]}>{product.description}</Text>
               ) : null}
-              <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{formatPrice(product.price)}</Text>
+              <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{formatPrice((unitCents / 100).toFixed(2))}</Text>
               {product.tags && product.tags.length > 0 ? (
                 <View style={styles.tags}>
                   {product.tags.map((tag) =>
@@ -132,6 +163,91 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
                   )}
                 </View>
               ) : null}
+
+              {groups.map((group) => (
+                <View key={group.group_id} style={styles.group}>
+                  <View style={styles.groupHeader}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[styles.groupName, { color: colors.ink, fontFamily: fonts.medium }]}
+                    >
+                      {group.name}
+                    </Text>
+                    <Text style={[styles.groupHint, { color: colors.muted, fontFamily: fonts.body }]}>
+                      {groupHint(group)}
+                    </Text>
+                  </View>
+                  {activeOptions(group).length === 0 ? (
+                    <Text
+                      style={[
+                        styles.groupEmpty,
+                        {
+                          color: blockedGroups.has(group.group_id) ? colors.dangerText : colors.muted,
+                          fontFamily: fonts.body,
+                        },
+                      ]}
+                    >
+                      {blockedGroups.has(group.group_id)
+                        ? 'Sin opciones disponibles: el producto no se puede pedir.'
+                        : 'Sin opciones disponibles.'}
+                    </Text>
+                  ) : null}
+                  <View
+                    accessibilityRole={group.selection_type === 'single' ? 'radiogroup' : undefined}
+                    style={styles.options}
+                  >
+                    {activeOptions(group).map((option) => {
+                      const selected = selections.find((choice) => choice.option_id === option.option_id);
+                      const delta = Number(option.price_delta);
+                      const optionLabel = `${option.name}${delta > 0 ? `, +${formatPrice(option.price_delta)}` : ''}`;
+                      return (
+                        <View key={option.option_id} style={styles.optionRow}>
+                          <Pressable
+                            accessibilityRole={group.selection_type === 'single' ? 'radio' : 'checkbox'}
+                            accessibilityState={{ checked: Boolean(selected) }}
+                            accessibilityLabel={optionLabel}
+                            onPress={() => setSelections(toggleOption(groups, selections, option.option_id))}
+                            style={({ pressed }) => [styles.optionMain, pressed && styles.pressed]}
+                          >
+                            <View
+                              style={[
+                                styles.mark,
+                                group.selection_type === 'single' && styles.markRound,
+                                { borderColor: selected ? colors.accent : colors.border },
+                              ]}
+                            >
+                              {selected ? (
+                                group.selection_type === 'single' ? (
+                                  <View style={[styles.markDot, { backgroundColor: colors.accent }]} />
+                                ) : (
+                                  <Ionicons name="checkmark" size={15} color={colors.accent} />
+                                )
+                              ) : null}
+                            </View>
+                            <Text style={[styles.optionName, { color: colors.ink, fontFamily: fonts.body }]}>{option.name}</Text>
+                            {delta > 0 ? (
+                              <Text style={[styles.optionDelta, { color: colors.muted, fontFamily: fonts.medium }]}>
+                                +{formatPrice(option.price_delta)}
+                              </Text>
+                            ) : null}
+                          </Pressable>
+                          {selected && (option.max_quantity ?? 1) > 1 ? (
+                            <Stepper
+                              value={selected.quantity}
+                              min={1}
+                              max={Math.min(option.max_quantity ?? 1, MAX_OPTION_QUANTITY)}
+                              itemLabel={option.name}
+                              tone="neutral"
+                              onChange={(value) => setSelections(setOptionQuantity(groups, selections, option.option_id, value))}
+                            />
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              ))}
+
               {product.disabled ? (
                 <View style={styles.unavailable}>
                   <Text
@@ -153,14 +269,24 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
               ) : null}
             </ScrollView>
 
-            <View style={[styles.footer, { borderTopColor: colors.border }]}>
-              <Stepper value={quantity} min={1} max={Math.max(1, maxQuantity)} onChange={setQuantity} />
-              <Button
-                title={`Agregar · ${formatPrice(total)}`}
-                disabled={atMax || disabled}
-                onPress={() => onAdd(quantity)}
-                style={styles.add}
-              />
+            <View style={[styles.bottom, { borderTopColor: colors.border }]}>
+              {footerNotice ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.footerNotice, { color: colors.dangerText, fontFamily: fonts.medium }]}
+                >
+                  {footerNotice}
+                </Text>
+              ) : null}
+              <View style={styles.footerRow}>
+                <Stepper value={quantity} min={1} max={Math.max(1, maxQuantity)} onChange={setQuantity} />
+                <Button
+                  title={`Agregar · ${formatPrice(total)}`}
+                  disabled={atMax || disabled || footerNotice !== null}
+                  onPress={() => onAdd(quantity, selections)}
+                  style={styles.add}
+                />
+              </View>
             </View>
 
             <Pressable
@@ -217,16 +343,41 @@ const styles = StyleSheet.create({
   },
   tagText: { fontSize: Typography.caption, flexShrink: 1 },
   sinTacc: { width: 29, height: 32 },
+  group: { gap: Spacing.xs, marginTop: Spacing.sm },
+  groupHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: Spacing.sm },
+  groupName: { fontSize: Typography.bodyLarge, flexShrink: 1 },
+  groupHint: { fontSize: Typography.caption, flexShrink: 1 },
+  groupEmpty: { fontSize: Typography.caption },
+  options: { gap: Spacing.xs },
+  optionRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  optionMain: { flex: 1, minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  pressed: { opacity: 0.85 },
+  mark: {
+    width: 22,
+    height: 22,
+    borderWidth: 2,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  markRound: { borderRadius: 11 },
+  markDot: { width: 10, height: 10, borderRadius: 5 },
+  optionName: { fontSize: Typography.body, flexShrink: 1 },
+  optionDelta: { fontSize: Typography.caption, marginLeft: 'auto' },
   max: { fontSize: Typography.body },
   unavailable: { gap: 2 },
   unavailableTitle: { fontSize: Typography.body },
   unavailableSlot: { fontSize: Typography.caption },
-  footer: {
+  bottom: {
+    gap: Spacing.sm,
+    padding: Spacing.lg,
+    borderTopWidth: 1,
+  },
+  footerNotice: { fontSize: Typography.caption },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
-    padding: Spacing.lg,
-    borderTopWidth: 1,
   },
   add: { flex: 1 },
   close: {

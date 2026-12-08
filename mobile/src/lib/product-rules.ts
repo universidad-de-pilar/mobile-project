@@ -1,29 +1,10 @@
 import { ApiError } from '@/lib/api';
+import { optionGroupErrorMessage } from '@/lib/option-rules';
+import { parsePrice } from '@/lib/money-rules';
 
-const WHOLE = String.raw`(\d{1,3}(?:\.\d{3})+|\d+)`;
-const WITH_COMMA = new RegExp(String.raw`^${WHOLE},(\d{1,2})$`);
-const INTEGER = new RegExp(`^${WHOLE}$`);
-const DOT_DECIMAL = /^(\d+)\.(\d{1,2})$/;
-const MAX_PRICE = 9999999.99;
-
-/** Accepts `8500`, `8.500`, `8500,50` (dots group thousands, comma is the decimal). Returns the API string or null. */
-export function parsePrice(input: string): string | null {
-  const text = input.trim();
-  let whole: string;
-  let cents = '';
-  const comma = WITH_COMMA.exec(text);
-  const integer = INTEGER.exec(text);
-  const dot = DOT_DECIMAL.exec(text);
-  if (comma) [, whole, cents] = comma;
-  else if (integer) whole = integer[1];
-  else if (dot) [, whole, cents] = dot;
-  else return null;
-  const value = `${whole.replace(/\./g, '')}.${cents.padEnd(2, '0')}`;
-  const n = Number(value);
-  return n > 0 && n <= MAX_PRICE ? value : null;
-}
-
-export const priceToInput = (price: string) => price.replace('.', ',');
+// Los montos viven en `money-rules` para cortar el ciclo con `option-rules`; se reexportan
+// para que los consumidores existentes no cambien.
+export { MAX_PRICE, parseMoney, parsePrice, priceToInput } from '@/lib/money-rules';
 
 export type ProductForm = { name: string; description: string; price: string; categoryId: string; sku: string };
 export type ProductErrors = Partial<Record<keyof ProductForm, string>>;
@@ -87,6 +68,14 @@ export function productErrorMessage(error: unknown): string {
     if (error.code === 'SLOT_OVERLAP') return 'Dos horarios se superponen.';
     if (error.code === 'INVALID_PRICE') return 'Cada precio condicionado necesita fechas u horarios, con la fecha de inicio anterior a la de fin.';
     if (error.code === 'PRICE_OVERLAP') return 'Dos precios condicionados se superponen.';
+    // Los grupos de opciones del producto comparten sus textos con el CRUD (option-rules).
+    if (
+      error.code === 'OPTION_GROUP_NOT_FOUND' ||
+      error.code === 'VARIANT_GROUP_ALREADY_ASSIGNED' ||
+      error.code === 'INVALID_OPTION_GROUP'
+    ) {
+      return optionGroupErrorMessage(error);
+    }
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return OFFLINE;
   }

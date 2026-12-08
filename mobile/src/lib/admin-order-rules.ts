@@ -6,6 +6,7 @@ import {
   type AvailabilitySlot,
 } from '@/lib/availability-rules';
 import { formatCents } from '@/lib/format-price';
+import { invalidOptionsMessage } from '@/lib/option-rules';
 import { paymentErrorMessage } from '@/lib/payment-rules';
 import { effectivePriceAmount, type ConditionalPrice } from '@/lib/price-rules';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
@@ -178,9 +179,18 @@ export function orderBarLabel(count: number, totalCents: number): string {
 
 export function createOrderErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'INVALID_OPTIONS') {
+      return invalidOptionsMessage(error) ?? 'Revisá las opciones elegidas en la orden.';
+    }
     if (error.code === 'PRODUCTS_UNAVAILABLE') {
-      return error.unavailableNames.length
-        ? `Ya no están disponibles: ${error.unavailableNames.join(', ')}. Los quitamos de la orden.`
+      const names = error.unavailableNames.join(', ');
+      if (error.unavailableReasons.includes('option_unavailable')) {
+        return names
+          ? `Una opción elegida ya no está disponible (${names}). Quitamos esa configuración de la orden.`
+          : 'Una opción elegida ya no está disponible. Quitamos esa configuración de la orden.';
+      }
+      return names
+        ? `Ya no están disponibles: ${names}. Los quitamos de la orden.`
         : 'Algunos productos ya no están disponibles. Los quitamos de la orden.';
     }
     if (error.code === 'STORE_NOT_FOUND') return 'No encontramos el local. Volvé a iniciar sesión.';

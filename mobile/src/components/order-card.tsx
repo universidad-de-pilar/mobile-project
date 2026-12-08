@@ -8,6 +8,7 @@ import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/most
 import type { Order, OrderSummary } from '@/lib/admin-api';
 import { nextActions, orderSummary, orderTime } from '@/lib/admin-order-rules';
 import { formatPrice } from '@/lib/format-price';
+import { orderRows } from '@/lib/option-rules';
 import { cancelConfirmText, paymentActions, paymentStatusLabel, type PaymentAction } from '@/lib/payment-rules';
 
 type OrderCardProps = {
@@ -98,13 +99,13 @@ export function OrderCard({
         <View style={[styles.body, table && styles.bodyTable]}>
           <View style={styles.items}>
             {detail ? (
-              detail.items.map((i) => (
-                <View key={i.line_number} style={styles.line}>
-                  <Text style={[styles.text, styles.shrink]}>
-                    <Text style={[styles.muted, styles.numeric]}>{i.quantity} × </Text>
-                    {i.product_name}
+              orderRows(detail.items).map((row) => (
+                <View key={row.line_number} style={[styles.line, row.depth === 1 && styles.childLine]}>
+                  <Text style={[styles.text, styles.shrink, row.depth === 1 && styles.childText]}>
+                    <Text style={[styles.muted, styles.numeric]}>{row.quantity} × </Text>
+                    {row.label}
                   </Text>
-                  <Text style={[styles.text, styles.numeric]}>{formatPrice(i.line_total)}</Text>
+                  <Text style={[styles.text, styles.numeric, row.depth === 1 && styles.childText]}>{formatPrice(row.line_total)}</Text>
                 </View>
               ))
             ) : (
@@ -178,6 +179,9 @@ const styles = StyleSheet.create({
   hovered: { backgroundColor: Colors.subtle },
   cardHead: { gap: Spacing.xs },
   line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
+  // Las opciones del producto van indentadas bajo su línea.
+  childLine: { paddingLeft: Spacing.md },
+  childText: { color: Colors.muted, fontSize: Typography.small },
   statusCell: { alignItems: 'flex-start' },
   text: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.body },
   strong: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },

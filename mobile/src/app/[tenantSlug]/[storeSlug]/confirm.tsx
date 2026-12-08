@@ -13,10 +13,12 @@ import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/t
 import { useCatalogData } from '@/context/CatalogDataContext';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { useCart } from '@/context/CartContext';
-import { ApiError, createOrder, getOfferedPaymentMethods, type PaymentMethod } from '@/lib/api';
+import { ApiError, createOrder, getOfferedPaymentMethods, type PaymentMethod, type PublicOptionGroup } from '@/lib/api';
 import { cartAvailability, unavailableOrderMessage } from '@/lib/cart-availability';
 import { catalogHasDynamicAvailability } from '@/lib/catalog-availability';
+import { catalogOptionGroups, lineKey, optionNamesById } from '@/lib/cart-rules';
 import { formatCents } from '@/lib/format-price';
+import { invalidOptionsMessage, selectionLabel } from '@/lib/option-rules';
 import { saveLastOrder } from '@/lib/last-order';
 import { loadSourceScreen } from '@/lib/source-screen';
 import { buildOrderInput, MAX_NAME, MAX_NOTE } from '@/lib/order-rules';
@@ -40,7 +42,11 @@ export default function ConfirmScreen() {
   );
   const now = useAvailabilityNow(hasDynamic);
   const availability = useMemo(() => cartAvailability(catalog, lines, now), [catalog, lines, now]);
-  const blocked = availability.blocked.size > 0;
+  const groups = useMemo<Map<string, PublicOptionGroup[]>>(
+    () => (catalog ? catalogOptionGroups(catalog) : new Map()),
+    [catalog],
+  );
+  const blocked = availability.blocked.size > 0 || availability.linesLimit !== null;
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
@@ -100,8 +106,18 @@ export default function ConfirmScreen() {
     } catch (e) {
       if (isTenantSuspended(e)) {
         setSuspended(true);
+      } else if (e instanceof ApiError && e.code === 'INVALID_OPTIONS') {
+        setError(invalidOptionsMessage(e) ?? 'Revisá las opciones elegidas en el pedido.');
+        setReviewCart(true);
       } else if (e instanceof ApiError && e.code === 'PRODUCTS_UNAVAILABLE') {
-        setError(unavailableOrderMessage(e.unavailableNames, e.unavailableReasons));
+        // La opción desactivada llega por `option_id`: se nombra cuando el catálogo la conoce.
+        const names = optionNamesById(catalog);
+        const optionNames = e.details.flatMap((detail) => {
+          if (detail.reason !== 'option_unavailable' || !detail.option_id) return [];
+          const name = names.get(detail.option_id);
+          return name ? [name] : [];
+        });
+        setError(unavailableOrderMessage(e.unavailableNames, e.unavailableReasons, optionNames));
         setReviewCart(true);
       } else if (e instanceof ApiError && e.status !== 0) {
         setError(e.message);
@@ -164,9 +180,12 @@ export default function ConfirmScreen() {
 
           <Card style={styles.summary}>
             {lines.map((l) => {
-              const state = availability.statuses[l.productId];
+              const key = lineKey(l);
+              const state = availability.statuses[key];
+              const invalid = availability.invalid[key];
+              const config = selectionLabel(groups.get(l.productId) ?? [], l.options) || null;
               return (
-                <View key={l.productId} style={styles.lineGroup}>
+                <View key={key} style={styles.lineGroup}>
                   <View style={styles.row}>
                     <Text style={[styles.item, { color: colors.muted, fontFamily: fonts.body }]}>
                       {l.quantity} × {l.name}
@@ -175,7 +194,14 @@ export default function ConfirmScreen() {
                       {formatCents(l.priceCents * l.quantity)}
                     </Text>
                   </View>
-                  {state?.disabled ? (
+                  {config ? (
+                    <Text style={[styles.lineConfig, { color: colors.muted, fontFamily: fonts.body }]}>{config}</Text>
+                  ) : null}
+                  {invalid ? (
+                    <Text style={[styles.lineWarning, { color: colors.dangerText, fontFamily: fonts.medium }]}>
+                      {invalid}
+                    </Text>
+                  ) : state?.disabled ? (
                     <Text style={[styles.lineWarning, { color: colors.dangerText, fontFamily: fonts.medium }]}>
                       Fuera de horario{state.label ? ` · ${state.label}` : ''}
                     </Text>
@@ -197,7 +223,7 @@ export default function ConfirmScreen() {
               accessibilityRole="alert"
               style={[styles.notice, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
             >
-              Quitá los productos fuera de horario para confirmar el pedido.
+              {availability.linesLimit ?? 'Quitá o corregí las líneas marcadas para confirmar el pedido.'}
             </Text>
           ) : null}
 
@@ -296,6 +322,7 @@ const styles = StyleSheet.create({
   summary: { marginTop: Spacing.xl - Spacing.md },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.md },
   lineGroup: { gap: 2 },
+  lineConfig: { fontSize: Typography.caption, paddingLeft: Spacing.md },
   lineWarning: { fontSize: Typography.caption },
   notice: { padding: Spacing.md, borderRadius: Radius.md, fontSize: Typography.body },
   item: { flex: 1, fontSize: Typography.bodyLarge },

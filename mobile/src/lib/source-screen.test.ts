@@ -22,7 +22,7 @@ describe('parseSourceScreenId', () => {
 });
 
 describe('buildOrderInput con origen', () => {
-  const lines = [{ productId: 'p1', name: 'Agua', priceCents: 1500, imageUrl: null, quantity: 1 }];
+  const lines = [{ productId: 'p1', name: 'Agua', priceCents: 1500, imageUrl: null, quantity: 1, options: [] }];
 
   it('envía source_screen_id solo si hay uno', () => {
     expect(buildOrderInput(lines, '', '', UUID).input.source_screen_id).toBe(UUID);

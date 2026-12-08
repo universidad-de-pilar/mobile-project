@@ -1,5 +1,17 @@
 import { configureAuth } from './api';
-import { findStoreMenuId, listProducts, saveMenuItems, type Menu, type MenuDetail, type Product } from './admin-api';
+import {
+  createOptionGroup,
+  deleteOptionGroup,
+  findStoreMenuId,
+  getOptionGroup,
+  listOptionGroups,
+  listProducts,
+  saveMenuItems,
+  updateOptionGroup,
+  type Menu,
+  type MenuDetail,
+  type Product,
+} from './admin-api';
 
 const respond = (status: number, body: unknown) =>
   jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
@@ -18,6 +30,7 @@ const product = (over: Partial<Product> = {}): Product => ({
   tags: [],
   slots: [],
   prices: [],
+  option_groups: [],
   ...over,
 });
 
@@ -131,5 +144,86 @@ describe('findStoreMenuId', () => {
   it('devuelve null si ningún menú tiene el local', async () => {
     globalThis.fetch = menuIndexMock([menu('m1', 'Uno')], { m1: detail('m1', ['s1']) });
     await expect(findStoreMenuId('s9')).resolves.toBeNull();
+  });
+});
+
+describe('option_groups del producto', () => {
+  it('normaliza a [] un producto sin option_groups', async () => {
+    const { option_groups: _omitted, ...withoutGroups } = product();
+    globalThis.fetch = respond(200, [withoutGroups]) as unknown as typeof fetch;
+
+    const [result] = await listProducts();
+
+    expect(result.option_groups).toEqual([]);
+  });
+
+  it('conserva los grupos y sus opciones tal como llegan', async () => {
+    const group = {
+      group_id: 'g1',
+      name: 'Tamaño',
+      kind: 'variant' as const,
+      selection_type: 'single' as const,
+      min_select: 1,
+      max_select: 1,
+      options: [
+        { option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, is_active: true, sort_order: 0 },
+      ],
+    };
+    globalThis.fetch = respond(200, [product({ option_groups: [group] })]) as unknown as typeof fetch;
+
+    const [result] = await listProducts();
+
+    expect(result.option_groups).toEqual([group]);
+  });
+});
+
+describe('CRUD de grupos de opciones', () => {
+  const body = {
+    name: 'Tamaño',
+    kind: 'variant' as const,
+    selection_type: 'single' as const,
+    min_select: 1,
+    max_select: 1,
+    options: [
+      { option_id: 'o1', name: 'Chica', price_delta: '0.00', is_default: true, max_quantity: 1, is_active: false },
+      { name: 'Grande', price_delta: '500.00', is_default: false, max_quantity: 1, is_active: true },
+    ],
+  };
+
+  it('lista y lee un grupo', async () => {
+    const fetchMock = respond(200, []);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await listOptionGroups();
+    expect(pathOf(fetchMock.mock.calls[0][0])).toBe('/option-groups');
+
+    await getOptionGroup('g1');
+    expect(pathOf(fetchMock.mock.calls[1][0])).toBe('/option-groups/g1');
+  });
+
+  it('crea y actualiza reenviando option_id e is_active (F5-N6)', async () => {
+    const fetchMock = respond(200, {});
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await createOptionGroup(body);
+    await updateOptionGroup('g1', body);
+
+    const [createUrl, createInit] = fetchMock.mock.calls[0];
+    const [updateUrl, updateInit] = fetchMock.mock.calls[1];
+    expect(pathOf(createUrl)).toBe('/option-groups');
+    expect(createInit.method).toBe('POST');
+    expect(pathOf(updateUrl)).toBe('/option-groups/g1');
+    expect(updateInit.method).toBe('PATCH');
+    expect(JSON.parse(String(updateInit.body)).options).toEqual(body.options);
+  });
+
+  it('borra con DELETE', async () => {
+    const fetchMock = respond(204, {});
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await deleteOptionGroup('g1');
+
+    expect(pathOf(fetchMock.mock.calls[0][0])).toBe('/option-groups/g1');
+    expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
   });
 });
