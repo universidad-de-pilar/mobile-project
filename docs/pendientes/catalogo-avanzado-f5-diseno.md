@@ -1,10 +1,10 @@
 # Catálogo avanzado, F5: diseño de variantes y modificadores (grupos de opciones)
 
-Estado: diseño aprobado e implementado en E1–E4, revisado por una revisión independiente y sin commitear; pendiente de validación del usuario. Decisiones F5-D-1 a F5-D-11 y F5-N1 a F5-N7 aprobadas; F5-N8 rechazada. Este documento se enmendó con el código realmente implementado (secciones 5.2, 5.7, 6.1 y la deuda conocida de la sección 10).
+Estado: diseño aprobado e implementado en E1–E4, revisado por una revisión independiente y sin commitear; pendiente de validación del usuario. Decisiones F5-D-1 a F5-D-11 y F5-N1 a F5-N7 aprobadas; F5-N8 rechazada. Este documento se enmendó con el código realmente implementado en las secciones 1, 3.2, 3.5, 4.1, 4.3, 5.2, 5.5, 5.7, 6.1, 6.2, 7.2, 8, 9, 10 y 11.
 
 El análisis `docs/pendientes/catalogo-avanzado-f5-analisis.md` y las decisiones F5-D-1 a F5-D-11 están APPROVED por el usuario tal como se recomiendan allí. Este diseño baja esas decisiones a detalle (script `019`, contratos, algoritmo de `placeOrder`, mobile, archivos, pruebas y riesgos) sin reabrirlas. Reutiliza la forma de diseño de F4 y F4.1 (`catalogo-avanzado-f4-diseno.md`, `catalogo-avanzado-f4.1-diseno.md`). Plan general en `docs/pendientes/catalogo-avanzado.md`.
 
-Nota de aplicación de scripts: se corren a mano (no con `db:apply`), con backup y `psql -v ON_ERROR_STOP=1 --single-transaction` (`docs/modelo-datos.md:958-976`). El último aplicado es `018` (`docs/modelo-datos.md:974`); el próximo libre es `019`. Los scripts son idempotentes, sin `BEGIN/COMMIT` dentro del archivo, y no se editan los ya aplicados.
+Nota de aplicación de scripts: se corren a mano (no con `db:apply`), con backup y `psql -v ON_ERROR_STOP=1 --single-transaction` (`docs/modelo-datos.md`, sección 8). El último aplicado es `018` (misma sección); el próximo libre es `019`. Los scripts son idempotentes, sin `BEGIN/COMMIT` dentro del archivo, y no se editan los ya aplicados.
 
 ## 1. Objetivo y alcance
 
@@ -13,7 +13,7 @@ Agregar variantes y modificadores al catálogo: grupos de opciones reutilizables
 ### Incluido
 
 - Tablas `option_groups`, `options` y `product_option_groups`, y el cambio de `order_items` (columnas, CHECKs, FK self-referencial) y permisos `option_groups:*`, todo en el script `019`.
-- Módulo backend `/option-groups` (CRUD + reemplazo atómico de opciones) con permisos `option_groups:*` (root/owner).
+- Módulo backend `/option-groups` (CRUD + sincronización de opciones por identidad) con permisos `option_groups:*` (root/owner).
 - `Product.option_groups` en lectura (grupos completos con opciones) y escritura (`string[]`, orden del arreglo = `sort_order` por producto) en `POST`/`PATCH`/`GET`.
 - Catálogo público con `option_groups` inline (solo opciones activas, orden canónico, ETag intacto, lecturas por lote sin N+1).
 - `placeOrder` con validación de selecciones, cálculo de padre vigente + hijas delta, numeración depth-first e inserción por lote; DTO de pedido con `options` por línea, mismo producto repetible y duplicado exacto 400; errores 400 `INVALID_OPTIONS` y 409 `option_unavailable`.
@@ -33,7 +33,7 @@ Agregar variantes y modificadores al catálogo: grupos de opciones reutilizables
 
 Las once decisiones de fase están resueltas en el análisis y aprobadas (F5-D-1 a F5-D-11). En resumen: tres tablas de tenant con obligatorio derivado de `min_select >= 1`, variante = grupo `kind='variant'` único y obligatorio con `price_delta >= 0` sobre el vigente F3 (base = variante más chica, SKU sin cambios), delta >= 0 con "quitar" = opción delta 0 y `max_quantity` 1..10 con cantidad hija = opción × padre, opciones de texto + recargo (F6 se prepara solo en `order_items`), `order_items` jerárquico con snapshot y numeración depth-first, defaults explícitos en el body (el servidor no completa), 400 `INVALID_OPTIONS` y 409 `option_unavailable`, sin agotado/franjas por opción, sin override por menú, catálogo inline con ETag estable y carrito con identidad compuesta, `/option-groups` con permisos `option_groups:*`, y entregas E1–E4.
 
-Las decisiones **nuevas** de este diseño están en la sección 10: F5-N1 a F5-N7 están aprobadas con la recomendación (a) de cada una y F5-N8 fue rechazada (no se agrega `order_items.note`). Las secciones 5.2, 5.7 y 6.1 y la deuda conocida se ajustaron al código de E1–E4.
+Las decisiones **nuevas** de este diseño están en la sección 10: F5-N1 a F5-N7 están aprobadas con la recomendación (a) de cada una y F5-N8 fue rechazada (no se agrega `order_items.note`). Las secciones 1, 3.2, 3.5, 4.1, 4.3, 5.2, 5.5, 5.7, 6.1, 6.2, 7.2, 8, 9, 10 y 11 se ajustaron al código de E1–E4.
 
 ## 3. Modelo de datos
 
@@ -79,7 +79,7 @@ Reglas de integridad (CHECKs nombrados):
 
 - `price_delta` viaja como string de 2 decimales (misma regex `PRICE` que `products.price`, `product.dto.ts:13`). `0` = "quitar ingrediente" o opción incluida.
 - `max_quantity = 1` = opción no cuantificable; `> 1` = se puede pedir hasta esa cantidad **por unidad del padre** (F5-D-3).
-- A lo sumo una opción `is_default` por grupo, validado en la aplicación (F5-D-1). No se agrega índice parcial único: con el reemplazo atómico bajo `FOR UPDATE` del grupo (borrar + reinsertar) la regla se cumple por construcción y se valida antes de la transacción.
+- A lo sumo una opción `is_default` por grupo, validado en la aplicación (F5-D-1). No se agrega índice parcial único: con el guardado completo bajo `FOR UPDATE` del grupo la regla se cumple por construcción (la sincronización conserva las opciones con `option_id`, actualiza las existentes, inserta las nuevas y borra las ausentes) y se valida antes de la transacción.
 - Índice `ix_options_group (group_id)` para la lectura por lote y la comprobación `CASCADE`.
 
 ### 3.3 `product_option_groups`
@@ -122,7 +122,7 @@ Semántica de cálculo y numeración (F5-D-5):
 
 - Línea padre (`product`): `unit_price` = precio vigente F3 **sin** el delta; `quantity` = la del body (1 a 50); `product_id`/`product_name` como hoy.
 - Línea hija (`option`): una por opción elegida (la variante incluida). `unit_price` = `price_delta` snapshot; `quantity` = `cantidad_opción × quantity_padre`; `product_name` = nombre de la opción; `group_name` = nombre del grupo; `product_id` NULL; `parent_line_number` = línea del padre. `line_total` = delta × cantidad hija.
-- Total = suma de `line_total` de **todas** las líneas (padre + hijas), en centavos enteros como hoy (`place-order.ts:17-19,100`). El delta de la variante se cobra vía su línea hija, no en el padre: no hay doble conteo.
+- Total = suma de `line_total` de **todas** las líneas (padre + hijas), en centavos enteros como hoy (`toCents` y el cálculo del total en `place-order.ts`). El delta de la variante se cobra vía su línea hija, no en el padre: no hay doble conteo.
 - Numeración depth-first: padre `n`, sus hijas `n+1..n+k`, siguiente padre `n+k+1`. La lectura `ORDER BY line_number` (ya existente, `postgre-order.repository.ts:187`) agrupa cada padre con sus hijas sin joins recursivos.
 - Profundidad: F5 usa un nivel (producto → opción). F6 podrá usar dos (combo → hijo → opción); el CHECK `parent < line` ya lo permite y la aplicación valida la profundidad máxima. No se agrega columna de profundidad.
 - Hijo de combo (F6, reservado): `line_type = 'combo_child'`, `product_id` = producto hijo (D1), `unit_price` = recargo del hijo, `quantity` = cantidad del hijo × cantidad del combo, `parent_line_number` = línea del combo; sus opciones cuelgan de la línea del hijo. No hace falta otra migración de `order_items` en F6.
@@ -174,7 +174,7 @@ create index if not exists ix_option_groups_tenant on option_groups (tenant_id);
 comment on table option_groups is 'Grupo de opciones reutilizable entre productos (modificador o variante); las reglas min/max viven aqui y la asignacion en product_option_groups';
 comment on column option_groups.tenant_id is 'Comercio dueno del grupo; aislar sin join a product_option_groups (RNF-012)';
 comment on column option_groups.name is 'Nombre visible del grupo; no es unico (como playlists.name)';
-comment on column option_groups.kind is 'variant = grupo de tamaños (unico y obligatorio por producto); modifier = modificadores. Una variante es un grupo, no una entidad propia (F5-D-2)';
+comment on column option_groups.kind is 'variant = grupo de tamanos (unico y obligatorio por producto); modifier = modificadores. Una variante es un grupo, no una entidad propia (F5-D-2)';
 comment on column option_groups.selection_type is 'single = a lo sumo una opcion por unidad del padre; multiple = hasta max_select opciones distintas';
 comment on column option_groups.min_select is 'Minimo de opciones distintas a elegir; >= 1 implica obligatorio. Cuenta opciones distintas, no cantidades';
 comment on column option_groups.max_select is 'Maximo de opciones distintas; >= 1. single fuerza max_select = 1';
@@ -251,6 +251,7 @@ alter table order_items drop constraint if exists ck_order_items_group_name;
 alter table order_items add constraint ck_order_items_group_name check (line_type <> 'option' or group_name is not null);
 
 -- Recargo 0 (quitar ingrediente) y cantidad hija (opcion x padre, hasta 50x10=500).
+-- Se eliminan tambien los nombres nuevos para que correr el script dos veces no falle.
 alter table order_items drop constraint if exists order_items_unit_price_check;
 alter table order_items drop constraint if exists ck_order_items_unit_price;
 alter table order_items add constraint ck_order_items_unit_price check (unit_price >= 0);
@@ -376,8 +377,8 @@ erDiagram
 
 - `OptionGroupsController` (rutas en la sección 5): `GET /option-groups`, `POST`, `GET /:id`, `PATCH /:id`, `DELETE /:id`, con `@RequirePermissions('option_groups:*')` (patrón `menus.controller.ts:26-72`).
 - Casos de uso: `list-option-groups`, `get-option-group`, `create-option-group`, `update-option-group`, `delete-option-group`.
-- `IOptionGroupRepository`: `list(tenantId)`, `findOne(tenantId, groupId)`, `create(tenantId, data)`, `update(tenantId, groupId, data)`, `delete(tenantId, groupId)`. El borrado confía en `ON DELETE RESTRICT` de `product_option_groups.group_id` y traduce la violación de FK a 409 `OPTION_GROUP_IN_USE` (mismo patrón que `mapSkuConflict`, `postgre-product.repository.ts:242-244`).
-- **Reemplazo atómico de opciones** (patrón `replacePrices` de `postgre-product.repository.ts:268-284`): `PATCH /option-groups/:id` arranca su transacción con `SELECT group_id FROM option_groups WHERE group_id = $1 AND tenant_id = $2 FOR UPDATE` (F3-D-6), luego `DELETE FROM options WHERE group_id = $1 AND tenant_id = $2` + `INSERT` en bucle (hasta 20 opciones, acotado) o por `unnest`. El lock serializa dos `PATCH` concurrentes del mismo grupo.
+- `IOptionGroupRepository`: `list(tenantId)`, `findOne(tenantId, groupId)`, `create(tenantId, data)`, `update(tenantId, groupId, data)`, `delete(tenantId, groupId)`. El borrado confía en `ON DELETE RESTRICT` de `product_option_groups.group_id` y traduce la violación de FK a 409 `OPTION_GROUP_IN_USE` (mismo patrón que `mapSkuConflict` de `postgre-product.repository.ts`).
+- **Sincronización de opciones por identidad** (F5-N6; el lock y el trabajo por lote siguen el patrón de `replacePrices` de `postgre-product.repository.ts`): `PATCH /option-groups/:id` arranca su transacción con `SELECT group_id, kind FROM option_groups WHERE group_id = $1 AND tenant_id = $2 FOR UPDATE` (F3-D-6) y, dentro del lock, verifica que cada `option_id` enviado exista en el grupo y el tenant (si no, 400 sin `code`); después, en un solo `UPDATE ... FROM unnest(...)` actualiza las opciones con `option_id`, inserta por `unnest` las que no lo traen, borra las que no vienen en el arreglo y asigna el `sort_order` según la posición en el body. La opción borrada anula su `option_id` en los pedidos viejos por `ON DELETE SET NULL`, sin tocar el snapshot. El `FOR UPDATE` serializa dos `PATCH` concurrentes del mismo grupo y el último deja su conjunto completo.
 - Validación (caso de uso, antes de la transacción): nombre no vacío (trim, 1 a 80), `kind`/`selection_type` de la lista permitida, `min_select <= max_select`, `single` con `max_select = 1`, `variant` con `single`/`min = 1`/`max = 1`, a lo sumo una opción `is_default`, hasta 20 opciones por grupo, cada opción con nombre 1 a 80, `price_delta` regex `PRICE`, `max_quantity` 1 a 10. Errores: 400 sin código (forma y topes, patrón menús) y 422 `INVALID_OPTION_GROUP` (regla semántica, patrón `invalidPrice`).
 
 ### 4.2 `products`
@@ -392,24 +393,24 @@ erDiagram
 
 ### 4.3 Catálogo público
 
-`GetPublicCatalogUseCase` agrega el cargador por lote `optionGroupsByProduct` (espejo de `pricesByProduct`, `get-public-catalog.use-case.ts:152-161`): dos consultas nuevas (`findOptionGroupsByProductIds` y `findOptionsByGroupIds`) y el ensamblado en memoria. `PublicProduct` gana `option_groups` (`:11-15`).
+`GetPublicCatalogUseCase` agrega el cargador por lote `optionGroupsByProduct` (espejo de `pricesByProduct`): dos consultas nuevas (`findOptionGroupsByProductIds` y `findOptionsByGroupIds`) y el ensamblado en memoria. `PublicProduct` gana `option_groups`.
 
-- Forma: `option_groups: [{ group_id, name, kind, selection_type, min_select, max_select, options: [{ option_id, name, price_delta, is_default, max_quantity, sort_order }] }]`; `[]` = producto sin grupos. Solo opciones activas (`is_active = true`).
+- Forma: `option_groups: [{ group_id, name, kind, selection_type, min_select, max_select, options: [{ option_id, name, price_delta, is_default, max_quantity, sort_order }] }]`; `[]` = producto sin grupos. El catálogo expone **solo las opciones activas**: el repositorio devuelve activas e inactivas y el caso de uso filtra (`option.is_active`) al armar `PublicProduct`.
 - Orden canónico determinista para ETag estable: grupos por `product_option_groups.sort_order, group_id`; opciones por `sort_order, option_id`.
 - Sin campos de tiempo: el ETag SHA-1 (`public-catalog.controller.ts:26`) y `max-age=5` quedan intactos; editar un grupo, una opción o una asignación cambia el ETag; avanzar el reloj no.
-- Lecturas por lote (patrón `findTagsByProductIds`/`findPricesByProductIds`, `postgre-product.repository.ts:123,161`): `findOptionGroupsByProductIds(tenantId, productIds)` devuelve las asignaciones + el grupo, y `findOptionsByGroupIds(tenantId, groupIds)` las opciones activas. Sin N+1.
+- Lecturas por lote (patrón de las lecturas de etiquetas y precios en `postgre-product.repository.ts`): `findOptionGroupsByProductIds(tenantId, productIds)` devuelve las asignaciones + el grupo, y `findOptionsByGroupIds(tenantId, groupIds)` las opciones **activas e inactivas**; el caso de uso descarta las inactivas. Sin N+1.
 
 ### 4.4 `orders`
 
-#### `placeOrder` (núcleo compartido, `place-order.ts:29-129`)
+#### `placeOrder` (núcleo compartido, `place-order.ts`)
 
 `PlaceOrderInput.items` gana `options?: { option_id: string; quantity: number }[]` (ausente = `[]`). El algoritmo completo está en la sección 7. Cambios:
 
-- `IOrderTransaction` gana dos lecturas por lote (`order.repository.ts:54-66`):
+- `IOrderTransaction` gana dos lecturas por lote (`order.repository.ts`):
   - `findProductOptionGroups(tenantId, productIds): Promise<OrderProductOptionGroup[]>` — asignaciones + grupo (`group_id`, `name AS group_name`, `kind`, `selection_type`, `min_select`, `max_select`) ordenadas por `product_id, sort_order, group_id`.
   - `findOptions(tenantId, groupIds): Promise<OrderOption[]>` — `option_id`, `group_id`, `name`, `price_delta`, `is_active`, `max_quantity`, ordenadas por `group_id, sort_order, option_id`.
 - `NewOrderItem` gana `line_type`, `parent_line_number?`, `group_id?`, `group_name?`, `option_id?` (`order.repository.ts:45-51`).
-- `insertItems` pasa a un solo `INSERT ... SELECT unnest(...)` con arreglos alineados (patrón `replaceMenuItems` de F4.1 y `replaceSlots`), en lugar del bucle actual (`postgre-order.repository.ts:102-110`). La respuesta 201 devuelve las líneas jerárquicas (sección 5).
+- `insertItems` pasa a un solo `INSERT ... SELECT unnest(...)` con arreglos alineados (patrón `replaceMenuItems` de F4.1 y `replaceSlots`), en lugar del bucle anterior (`postgre-order.repository.ts`). La respuesta 201 devuelve las líneas jerárquicas (sección 5).
 
 #### Repositorio de órdenes
 
@@ -456,7 +457,7 @@ Los errores de forma siguen el patrón actual (400 de validación sin `code`); l
   ```
   201 `OptionGroup`. `options` ausente = `[]`; el orden del arreglo es el `sort_order` de las opciones. Errores: 400 (nombre vacío, `price_delta` inválido, `max_quantity` fuera de 1..10, más de 20 opciones), 422 `INVALID_OPTION_GROUP` (min > max, `single` con max > 1, `variant` sin single/1/1, más de un `is_default`).
 - `GET /option-groups/:groupId` — `option_groups:read`. 200 `OptionGroup`. 404 `OPTION_GROUP_NOT_FOUND`.
-- `PATCH /option-groups/:groupId` — `option_groups:update`. Body completo (reemplazo atómico de nombre, kind, reglas y opciones bajo `FOR UPDATE` del grupo):
+- `PATCH /option-groups/:groupId` — `option_groups:update`. Body completo (reemplaza el grupo en una transacción que bloquea su fila y sincroniza las opciones por identidad):
   ```json
   { "name": "Tamaño", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
     "options": [ { "option_id": "8f1a…", "name": "Chica", "price_delta": "0.00", "is_default": true, "max_quantity": 1, "is_active": true },
@@ -465,7 +466,7 @@ Los errores de forma siguen el patrón actual (400 de validación sin `code`); l
   200 `OptionGroup`. Mismos errores que `POST` + 404 `OPTION_GROUP_NOT_FOUND`. **Identidad (F5-N6):** cada opción puede traer `option_id` de una opción del grupo y entonces se actualiza; sin `option_id` se crea; la que no viene se borra (su `option_id` en pedidos viejos pasa a `NULL`). `is_active` ausente vuelve la opción a activa, así que el editor lo reenvía siempre. El orden del arreglo es el `sort_order`. Un `option_id` que no pertenece al grupo (o es de otro tenant) y un `option_id` repetido responden **400 sin `code`**. **Cambio a variante (F5-N7):** pasar el grupo a `kind: "variant"` cuando algún producto que lo tiene asignado ya tiene otro grupo `variant` responde **422 `VARIANT_GROUP_ALREADY_ASSIGNED`**, validado bajo el mismo `FOR UPDATE`. **Nota (F5-D-1/D-10):** editar un grupo compartido afecta a todos sus productos; el editor lo advierte con la cantidad de productos que lo usan (el listado no la trae: el backoffice la deriva de `GET /products`).
 - `DELETE /option-groups/:groupId` — `option_groups:delete`. 204. Si el grupo está asignado a productos, 409 `OPTION_GROUP_IN_USE` (F5-N1); se conservan las asignaciones. 404 `OPTION_GROUP_NOT_FOUND`.
 
-Errores nuevos con nombre: `OPTION_GROUP_NOT_FOUND` (404), `OPTION_GROUP_IN_USE` (409), `INVALID_OPTION_GROUP` (422, con `details`).
+Errores nuevos con nombre: `OPTION_GROUP_NOT_FOUND` (404), `OPTION_GROUP_IN_USE` (409), `INVALID_OPTION_GROUP` (422, con `details`) y `VARIANT_GROUP_ALREADY_ASSIGNED` (422).
 
 ### 5.3 `Product.option_groups`
 
@@ -516,7 +517,7 @@ Body (`POST /public/stores/:storeSlug/orders` y `POST /orders`): `items[]` gana 
 Respuesta 201: `items[]` gana `line_type`, `parent_line_number`, `group_name` (y `option_id`), con `unit_price`/`line_total` de cada hija:
 
 ```json
-{ "order_id": "…", "order_number": 42, "status": "generada", "total": "5300.00", "…": "…",
+{ "order_id": "…", "order_number": 42, "status": "generada", "total": "5500.00", "…": "…",
   "items": [
     { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
       "product_id": "7c2b…", "product_name": "Pizza", "unit_price": "1500.00", "quantity": 2, "line_total": "3000.00" },
@@ -625,8 +626,8 @@ flowchart TD
     B --> C{existe y es del tenant?}
     C -- no --> D[404 OPTION_GROUP_NOT_FOUND]
     C -- si --> E[validar reglas y <=20 opciones / <=1 default]
-    E --> F[DELETE options + INSERT por unnest en orden]
-    F --> G[commit: reemplazo atomico; el ultimo guardado gana]
+    E --> F["sincronizar: borra ausentes, actualiza existentes, inserta nuevas"]
+    F --> G[commit: guardado completo; el ultimo gana]
 ```
 
 ### 7.3 Clave canónica del duplicado exacto (F5-D-9)
@@ -646,7 +647,7 @@ flowchart TD
 
 ### Backend
 
-- `backend/test/option-groups/` (nuevo): CRUD con repositorio simulado; 400/422 de reglas (min > max, `single` con max > 1, `variant` inválido, más de un `is_default`, más de 20 opciones); 404 `OPTION_GROUP_NOT_FOUND`; 409 `OPTION_GROUP_IN_USE` al borrar en uso; `FOR UPDATE` en `PATCH`; reemplazo atómico de opciones.
+- `backend/test/option-groups/` (nuevo): CRUD con repositorio simulado; 400/422 de reglas (min > max, `single` con max > 1, `variant` inválido, más de un `is_default`, más de 20 opciones); 404 `OPTION_GROUP_NOT_FOUND`; 409 `OPTION_GROUP_IN_USE` al borrar en uso; `FOR UPDATE` en `PATCH`; sincronización por identidad de las opciones (conserva, actualiza, inserta y borra).
 - `backend/test/products/`: `create-product`/`update-product` con `option_groups` (reemplazo de conjunto, orden = `sort_order`); 404 `OPTION_GROUP_NOT_FOUND` (grupo de otro tenant); 422 `VARIANT_GROUP_ALREADY_ASSIGNED` (segundo variant); tope 10; `get-public-catalog` con `option_groups` inline (solo activas, orden canónico, ETag estable al avanzar el reloj y cambiante al editar grupos/opciones/asignaciones); lecturas por lote sin N+1.
 - `backend/test/orders/`: `place-order` con opciones y variantes — validación de selecciones (400 `INVALID_OPTIONS` por cada `reason`), 409 `option_unavailable`, cálculo padre vigente + hijas `delta × cantidad`, numeración depth-first, total = suma de todas las líneas (integridad RNF-001 con reloj fijo), duplicado exacto 400, tope 500 líneas; `insertItems` por lote (`unnest`) sin `line_total`; `items_count` solo padres; detalle con líneas jerárquicas; pedidos viejos sin backfill (líneas `product`).
 - `backend/test/orders/whatsapp-message.spec.ts`: hijas indentadas (F5-N2), partes de 1500 caracteres con muchas opciones.
@@ -670,8 +671,8 @@ Proponer `HU-39` (variantes y modificadores) y los `TC-358` a `TC-374` (feliz, n
 - **Database**: `database/scripts/019_option_groups.sql` (nuevo).
 - **Backend nuevos**: `src/option-groups/` (api, application, domain, infraestructure, `option-groups.module.ts`); tests `test/option-groups/`.
 - **Backend modificados**: `orders/application/place-order.ts`, `orders/domain/order.repository.ts` (`OrderProduct`/`NewOrderItem`/`OrderDetail.items`/`IOrderTransaction`), `orders/infraestructure/postgre-order.repository.ts` (`findProductOptionGroups`, `findOptions`, `insertItems` por lote, `SUMMARY_SELECT` filtrado, `findById`), `orders/domain/whatsapp-message.ts`, `orders/api/dto/create-order.dto.ts` (`options`, quitar `@ArrayUnique`), `orders/domain/order.errors.ts` (`invalidOptions`, `option_unavailable` en `UnavailableProduct`); `products/domain/product.entity.ts`, `products/domain/product.repository.ts` (`CreateProductData`/`UpdateProductData`/`IProductRepository`), `products/infraestructure/postgre-product.repository.ts` (`withDetails`, `replaceProductOptionGroups`, `findOptionGroupsByProductIds`, `findOptionsByGroupIds`), `products/api/dto/product.dto.ts`, `products/application/{create-product,update-product,get-public-catalog}.use-case.ts`; `metrics/infraestructure/postgre-metrics.repository.ts` (`TOP_PRODUCTS_SQL`); `app.module.ts` (registrar `OptionGroupsModule`).
-- **Mobile nuevos**: `src/lib/option-rules.ts` y tests; `src/app/admin/(tabs)/catalogo/grupos/…` (listado y editor).
-- **Mobile modificados**: `src/lib/api.ts` (tipos + normalización del catálogo y pedido), `src/lib/admin-api.ts` (tipos + CRUD de grupos), `src/lib/cart-rules.ts`, `src/lib/admin-order-rules.ts`, `src/lib/new-order-reducer.ts`, `src/components/product-editor.tsx` (sección "Opciones"), `src/components/order-card.tsx` (detalle indentado), `src/components/admin/new-order-*.tsx` (selección de opciones), `src/components/ui/mostrador/product-detail-sheet.tsx` (hoja con grupos), `src/components/ui/mostrador/product-card.tsx` (precio "desde"), `src/app/[tenantSlug]/[storeSlug]/cart.tsx`, `confirm.tsx`.
+- **Mobile nuevos**: `src/lib/option-rules.ts` y tests; `src/lib/money-rules.ts` (parseo y formato de montos compartidos por la hoja y el editor); `src/components/admin/option-picker-sheet.tsx` (hoja de opciones del alta de órdenes); `src/app/admin/(tabs)/catalogo/grupos/…` (listado y editor).
+- **Mobile modificados**: `src/lib/api.ts` (tipos + normalización del catálogo y pedido), `src/lib/admin-api.ts` (tipos + CRUD de grupos), `src/lib/cart-rules.ts`, `src/lib/cart-availability.ts` (configuraciones que ya no se pueden pedir y tope de líneas), `src/lib/admin-order-rules.ts`, `src/lib/new-order-reducer.ts`, `src/components/product-editor.tsx` (sección "Opciones"), `src/components/order-card.tsx` (detalle indentado), `src/components/admin/new-order-*.tsx` (selección de opciones), `src/components/ui/mostrador/product-detail-sheet.tsx` (hoja con grupos), `src/components/ui/mostrador/product-card.tsx` (precio "desde"), `src/app/[tenantSlug]/[storeSlug]/cart.tsx`, `confirm.tsx`.
 
 ### Docs a actualizar (E4)
 
@@ -754,7 +755,7 @@ Limitaciones del código implementado que se documentan en vez de corregirse en 
 ## 11. Criterios de aceptación
 
 1. Script `019` idempotente y seguro de correr a mano (`--single-transaction`): crea `option_groups`, `options` y `product_option_groups` con CHECKs nombrados, FKs (`CASCADE`/`RESTRICT` según F5-N1), índices y comentarios; agrega las columnas de `order_items` con defaults y sus CHECKs/FKs; reemplaza `unit_price` a `>= 0` y `quantity` a `>= 1`; siembra `option_groups:*` (root/owner). Correrlo dos veces no cambia nada; los pedidos existentes quedan como líneas `product` sin hijas y el catálogo de un local sin grupos mantiene cuerpo y ETag idénticos.
-2. CRUD `/option-groups` con permisos nuevos; reemplazo atómico de opciones bajo `FOR UPDATE`; grupo de otro tenant → 404 `OPTION_GROUP_NOT_FOUND`; reglas inválidas → 400/422 documentados; borrar un grupo en uso → 409 `OPTION_GROUP_IN_USE` (F5-N1).
+2. CRUD `/option-groups` con permisos nuevos; sincronización de opciones por identidad bajo `FOR UPDATE`; grupo de otro tenant → 404 `OPTION_GROUP_NOT_FOUND`; reglas inválidas → 400/422 documentados; borrar un grupo en uso → 409 `OPTION_GROUP_IN_USE` (F5-N1).
 3. `POST`/`PATCH /products` aceptan y devuelven `option_groups` (lectura: grupos completos; escritura: `string[]` con reemplazo de conjunto, `null` → 400, orden del arreglo = `sort_order`); grupo de otro tenant → 404; segundo `variant` → 422; tope 10 → 400.
 4. Catálogo público: `option_groups` por producto (solo activas), orden canónico, ETag estable al avanzar el reloj y cambiante al editar grupos/opciones/asignaciones; lecturas por lote sin N+1.
 5. Pedido (pública y backoffice): el servidor valida pertenencia, mín/máx, obligatorio, única/múltiple, cantidades y actividad; calcula padre = vigente F3 e hijas = delta × (opción × padre); total = suma de todas las líneas en centavos; precios/deltas del body descartados; mismo producto con opciones distintas aceptado, duplicado exacto 400; 400 `INVALID_OPTIONS` y 409 `option_unavailable`; carrito intacto ante 409.

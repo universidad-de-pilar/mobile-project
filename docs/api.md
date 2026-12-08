@@ -93,7 +93,7 @@ Códigos de error de menús y agotado por local del catálogo avanzado F4 (sin R
 
 Códigos de error de orden, nombre y composición de categorías por menú del catálogo avanzado F4.1 (sin RF): `MENU_CATEGORY_NAME_TAKEN` (**409**) cuando el nombre efectivo de dos categorías del mismo menú coincide sin distinguir mayúsculas (se compara `lower(trim(COALESCE(display_name, categories.name)))`). Se reutiliza `CATEGORY_NOT_FOUND` (**404**) para una categoría que no es del tenant y `PRODUCT_NOT_FOUND` (**404**) para un producto que no es del tenant. Los errores de **forma** de `PUT /menus/:id/items` —categoría repetida, producto repetido dentro o entre grupos, grupo sin `product_ids`, producto cuya categoría no coincide con el `category_id` del grupo, más de 200 productos en total y errores del DTO (uuid inválido, `display_name` de más de 80)— responden **400 sin `code`**, igual que el resto de las validaciones de forma del proyecto. Se usan en `PUT /menus/:id/items` (sección 6.2).
 
-Códigos de error de variantes y modificadores del catálogo avanzado F5 (sin RF): `OPTION_GROUP_NOT_FOUND` (**404**) cuando el grupo no existe o es de otro comercio; `OPTION_GROUP_IN_USE` (**409**) cuando se borra un grupo asignado a algún producto; `INVALID_OPTION_GROUP` (**422**, `details: { "rule" }` con `min_select_gt_max_select`, `single_max_select`, `variant_rules` o `multiple_defaults`) cuando la forma es válida pero una regla semántica del grupo no se cumple; `VARIANT_GROUP_ALREADY_ASSIGNED` (**422**) cuando un producto recibiría un segundo grupo `variant` (al asignarlo o al pasar otro grupo asignado a `variant`). Los errores de **forma** del grupo y de su asignación —nombre vacío o de más de 80, `kind`/`selection_type` fuera de la lista, `min_select`/`max_select` fuera de 0..20 y 1..20, más de 20 opciones, `price_delta` que no cumple la regex de dinero, `max_quantity` fuera de 1..10, `option_id` no UUID o repetido, un `option_id` que no pertenece al grupo en el `PATCH`, `option_groups` con más de 10 ids o repetido— responden **400 sin `code`**. En los pedidos, `INVALID_OPTIONS` (**400**, con `details` por línea) y `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"` se detallan en las secciones 6.3 y 11.
+Códigos de error de variantes y modificadores del catálogo avanzado F5 (sin RF): `OPTION_GROUP_NOT_FOUND` (**404**) cuando el grupo no existe o es de otro comercio; `OPTION_GROUP_IN_USE` (**409**) cuando se borra un grupo asignado a algún producto; `INVALID_OPTION_GROUP` (**422**, `details: { "rule" }` con `min_select_gt_max_select`, `single_max_select`, `variant_rules` o `multiple_defaults`) cuando la forma es válida pero una regla semántica del grupo no se cumple; `VARIANT_GROUP_ALREADY_ASSIGNED` (**422**) cuando un producto recibiría un segundo grupo `variant` (al asignarlo o al pasar otro grupo asignado a `variant`). Los errores de **forma** del grupo y de su asignación —nombre vacío o de más de 80, `kind`/`selection_type` fuera de la lista, `min_select`/`max_select` fuera de 0..20 y 1..20, más de 20 opciones, `price_delta` que no cumple la regex de dinero, `max_quantity` fuera de 1..10, `option_id` no UUID o repetido, un `option_id` que no pertenece al grupo en el `PATCH`, `option_groups` con más de 10 ids o repetido— responden **400 sin `code`**. En los pedidos, `INVALID_OPTIONS` (**400**, con `details` por línea) y `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"` se detallan en la sección 11.
 
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
@@ -897,6 +897,9 @@ Una variante debe ser `selection_type: "single"` con `min_select: 1` y `max_sele
 ### `GET /option-groups`
 - Permiso: `option_groups:read`. Respuesta 200: arreglo de `OptionGroup` con sus opciones, ordenado por `name` y `group_id`; las opciones por `sort_order` y `option_id`. No incluye la cantidad de productos que usa cada grupo: el backoffice la deriva de `GET /products`. Errores: solo los comunes de la sección 1.4.
 
+### `GET /option-groups/:groupId`
+- Permiso: `option_groups:read`. Respuesta 200: `OptionGroup` con sus opciones, ordenadas por `sort_order` y `option_id`. Errores: 400 si `groupId` no es UUID; 404 `OPTION_GROUP_NOT_FOUND` (no existe o es de otro tenant).
+
 ### `POST /option-groups`
 - Permiso: `option_groups:create`. Request: los cinco campos del grupo son obligatorios y `options` es opcional.
 
@@ -1508,7 +1511,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "store": { "name": "Palermo", "slug": "palermo" },
   "customer_name": "Ana",
   "note": "Sin hielo",
-  "total": "3000.00",
+  "total": "5500.00",
   "payment": { "method": "cash", "status": "pendiente" },
   "checkout_url": null,
   "created_at": "2026-11-02T15:30:00.000Z",
@@ -1520,10 +1523,16 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
                "unit_price": "500.00", "quantity": 2, "line_total": "1000.00" },
              { "line_number": 3, "line_type": "product", "parent_line_number": null, "group_name": null,
                "group_id": null, "option_id": null, "product_id": "7c2b…", "product_name": "Agua 500 ml",
-               "unit_price": "1500.00", "quantity": 1, "line_total": "1500.00" } ],
+               "unit_price": "1500.00", "quantity": 1, "line_total": "1500.00" },
+             { "line_number": 4, "line_type": "option", "parent_line_number": 3, "group_name": "Tamaño",
+               "group_id": "4e9b…", "option_id": "7c3d…", "product_id": null, "product_name": "Mediana",
+               "unit_price": "0.00", "quantity": 1, "line_total": "0.00" },
+             { "line_number": 5, "line_type": "option", "parent_line_number": 3, "group_name": "Quitar ingredientes",
+               "group_id": "5a0c…", "option_id": "1b2c…", "product_id": null, "product_name": "Sin cebolla",
+               "unit_price": "0.00", "quantity": 2, "line_total": "0.00" } ],
   "whatsapp_parts": [
     { "part": 1, "total": 1,
-      "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n\nTotal: $3.000,00",
+      "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n  + Grande ×2 — $1.000,00\n1 x Agua 500 ml — $1.500,00\n  · Mediana — $0,00\n  · Sin cebolla — $0,00\n\nTotal: $5.500,00",
       "url": "https://wa.me/5491112345678?text=Pedido%20%23123%0ALocal%3A%20Palermo…" }
   ]
 }
@@ -1571,7 +1580,7 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
 `text` de cada parte se arma así (todo el texto en español; el importe usa formato `es-AR`: `$1.500,00`):
 
 ```
-Pedido #123 — parte 1/2          <- encabezado; si hay una sola parte es solo "Pedido #123"
+Pedido #123                      <- encabezado; con varias partes es "Pedido #123 — parte i/M"
 Local: Palermo                   <- solo en la parte 1
 Cliente: Ana                     <- solo en la parte 1 y solo si hay nombre
 Nota: Sin hielo                  <- solo en la parte 1 y solo si hay nota
@@ -1579,10 +1588,11 @@ Pago: Efectivo                   <- solo en la parte 1; "Pago: Mercado Pago" seg
                                  <- línea en blanco
 2 x Agua 500 ml — $3.000,00      <- una línea por ítem: "{cantidad} x {nombre} — {line_total}"
   + Grande ×2 — $1.000,00        <- hija con recargo: "  + {nombre} ×{cantidad} — {line_total}" (F5-N2)
-  · Sin cebolla — $0,00          <- hija sin recargo: "  · {nombre} — {line_total}"
-1 x Sándwich — $8.500,00
+1 x Agua 500 ml — $1.500,00
+  · Mediana — $0,00              <- hija sin recargo: "  · {nombre} — {line_total}"
+  · Sin cebolla — $0,00
                                  <- línea en blanco
-Total: $11.500,00                <- solo en la última parte
+Total: $5.500,00                 <- solo en la última parte
 ```
 
 Reglas de división:
