@@ -16,11 +16,12 @@ export class GetMenuUseCase {
             throw menuNotFound();
         }
 
-        const [items, stores] = await Promise.all([
+        const [items, stores, categories] = await Promise.all([
             this.menuRepository.listItems(tenantId, menuId),
             this.menuRepository.listStores(tenantId, menuId),
+            this.menuRepository.listMenuCategories(tenantId, menuId),
         ]);
 
-        return { ...menu, items, stores };
+        return { ...menu, items, stores, categories };
     }
 }

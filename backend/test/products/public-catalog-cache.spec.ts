@@ -54,6 +54,26 @@ describe('public catalog caching', () => {
     expect(second.headers.etag).toBe(first.headers.etag);
   });
 
+  it('keeps body and ETag when the menu only carries effective category values (018 backfill)', async () => {
+    // Tras el backfill, menu_categories copia sort_order y deja display_name NULL: el catalogo
+    // publico sigue exponiendo solo el nombre y el orden efectivos, sin metadatos nuevos.
+    execute.mockResolvedValue({
+      ...catalog,
+      categories: [
+        { category_id: 'c1', name: 'Bebidas', slots: [], products: [] },
+        { category_id: 'c2', name: 'Postres', slots: [], products: [] },
+      ],
+    });
+
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    const second = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+
+    expect(Object.keys(second.body.categories[0]).sort()).toEqual(['category_id', 'name', 'products', 'slots']);
+    expect(second.body.categories.map((category: any) => category.name)).toEqual(['Bebidas', 'Postres']);
+    expect(JSON.stringify(second.body)).toBe(JSON.stringify(first.body));
+    expect(second.headers.etag).toBe(first.headers.etag);
+  });
+
   it('changes the ETag when the catalog changes', async () => {
     const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
     execute.mockResolvedValue({ categories: [] });

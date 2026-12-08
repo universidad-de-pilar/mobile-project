@@ -49,6 +49,20 @@ describe('PostgreMenuRepository', () => {
       expect(storesSql).toContain('FROM menu_stores ms');
       expect(storesSql).toContain('ORDER BY s.name, ms.store_id');
     });
+
+    it('debe listar las categorias derivadas de los productos con orden y nombre efectivos', async () => {
+      dataSource.query.mockResolvedValue([]);
+
+      await repository.listMenuCategories('t1', 'm1');
+
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(sql).toContain('FROM menu_items mi');
+      expect(sql).toContain('LEFT JOIN menu_categories mc');
+      expect(sql).toContain('COALESCE(mc.sort_order, c.sort_order) AS sort_order');
+      expect(sql).toContain('GROUP BY c.category_id, c.name, mc.display_name, mc.sort_order');
+      expect(sql).toContain('ORDER BY COALESCE(mc.sort_order, c.sort_order), c.name, c.category_id');
+      expect(params).toEqual(['m1', 't1']);
+    });
   });
 
   describe('create / rename / delete', () => {
@@ -89,16 +103,29 @@ describe('PostgreMenuRepository', () => {
     });
   });
 
-  describe('findOwned ids (validacion por lote)', () => {
-    it('debe filtrar productos del tenant por lote', async () => {
-      dataSource.query.mockResolvedValue([{ product_id: 'p1' }]);
+  describe('lecturas por lote (validacion del reemplazo)', () => {
+    it('debe devolver producto y categoria del tenant por lote', async () => {
+      dataSource.query.mockResolvedValue([{ product_id: 'p1', category_id: 'c1' }]);
 
-      await expect(repository.findOwnedProductIds('t1', ['p1', 'pX'])).resolves.toEqual(['p1']);
+      await expect(repository.findProductsByIds('t1', ['p1', 'pX'])).resolves.toEqual([{ product_id: 'p1', category_id: 'c1' }]);
 
       const [sql, params] = dataSource.query.mock.calls[0];
-      expect(sql).toContain('FROM products');
+      expect(sql).toContain('SELECT product_id, category_id FROM products');
       expect(sql).toContain('product_id = ANY($2::uuid[])');
       expect(params).toEqual(['t1', ['p1', 'pX']]);
+      await expect(repository.findProductsByIds('t1', [])).resolves.toEqual([]);
+    });
+
+    it('debe devolver id y nombre de las categorias del tenant por lote', async () => {
+      dataSource.query.mockResolvedValue([{ category_id: 'c1', name: 'Bebidas' }]);
+
+      await expect(repository.findOwnedCategories('t1', ['c1', 'cX'])).resolves.toEqual([{ category_id: 'c1', name: 'Bebidas' }]);
+
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(sql).toContain('SELECT category_id, name FROM categories');
+      expect(sql).toContain('category_id = ANY($2::uuid[])');
+      expect(params).toEqual(['t1', ['c1', 'cX']]);
+      await expect(repository.findOwnedCategories('t1', [])).resolves.toEqual([]);
     });
 
     it('debe filtrar locales del tenant por lote y no consultar sin ids', async () => {
@@ -111,40 +138,50 @@ describe('PostgreMenuRepository', () => {
   });
 
   describe('replaceItems con SELECT ... FOR UPDATE', () => {
-    it('debe bloquear la fila del menu y reemplazar el conjunto con el orden del arreglo', async () => {
+    const groups = [
+      { category_id: 'c2', display_name: 'Platos fríos', product_ids: ['p3', 'p2'] },
+      { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+    ];
+
+    it('debe bloquear el menu y reemplazar items y categorias en orden', async () => {
       manager.query.mockImplementation(async (sql: string) => (sql.includes('FOR UPDATE') ? [{ menu_id: 'm1' }] : []));
 
-      await expect(repository.replaceItems('t1', 'm1', ['p2', 'p1'])).resolves.toBe(true);
+      await expect(repository.replaceItems('t1', 'm1', groups)).resolves.toBe(true);
 
       const [lockSql, lockParams] = manager.query.mock.calls[0];
       expect(lockSql).toContain('WHERE menu_id = $1 AND tenant_id = $2 FOR UPDATE');
       expect(lockParams).toEqual(['m1', 't1']);
 
-      const [deleteSql] = manager.query.mock.calls[1];
-      expect(deleteSql).toContain('DELETE FROM menu_items');
-
-      const [insertSql, insertParams] = manager.query.mock.calls[2];
-      expect(insertSql).toContain('INSERT INTO menu_items');
-      expect(insertSql).toContain('WITH ORDINALITY');
-      expect(insertSql).toContain('(v.position - 1)::int');
-      expect(insertParams).toEqual(['m1', 't1', ['p2', 'p1']]);
+      const sqls = manager.query.mock.calls.map(([sql]: [string]) => sql);
+      expect(sqls[1]).toContain('DELETE FROM menu_items');
+      expect(sqls[2]).toContain('DELETE FROM menu_categories');
+      expect(sqls[3]).toContain('INSERT INTO menu_items');
+      expect(sqls[3]).toContain('(v.position - 1)::int');
+      expect(manager.query.mock.calls[3][1]).toEqual(['m1', 't1', ['p3', 'p2', 'p1']]);
+      expect(sqls[4]).toContain('INSERT INTO menu_categories');
+      expect(sqls[4]).toContain('(g.position - 1)::int');
+      expect(manager.query.mock.calls[4][1]).toEqual(['m1', 't1', ['c2', 'c1'], ['Platos fríos', null]]);
+      expect(sqls[5]).toContain('UPDATE menus SET updated_at = now()');
     });
 
     it('debe devolver false sin escribir si el menu no es del tenant', async () => {
       manager.query.mockResolvedValue([]);
 
-      await expect(repository.replaceItems('t1', 'm9', ['p1'])).resolves.toBe(false);
+      await expect(repository.replaceItems('t1', 'm9', groups)).resolves.toBe(false);
 
       expect(manager.query).toHaveBeenCalledTimes(1);
       expect(manager.query.mock.calls[0][0]).toContain('FOR UPDATE');
     });
 
-    it('debe aceptar la lista vacia (borra el conjunto y no inserta)', async () => {
+    it('debe aceptar la lista vacia (borra items y categorias y no inserta)', async () => {
       manager.query.mockImplementation(async (sql: string) => (sql.includes('FOR UPDATE') ? [{ menu_id: 'm1' }] : []));
 
       await repository.replaceItems('t1', 'm1', []);
 
-      expect(manager.query.mock.calls.map(([sql]: [string]) => sql).some((sql: string) => sql.includes('INSERT INTO menu_items'))).toBe(false);
+      const sqls = manager.query.mock.calls.map(([sql]: [string]) => sql);
+      expect(sqls.some((sql: string) => sql.includes('INSERT INTO menu_items'))).toBe(false);
+      expect(sqls.some((sql: string) => sql.includes('INSERT INTO menu_categories'))).toBe(false);
+      expect(sqls).toContain('DELETE FROM menu_categories WHERE menu_id = $1 AND tenant_id = $2');
     });
   });
 

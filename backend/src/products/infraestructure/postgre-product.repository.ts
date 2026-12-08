@@ -80,17 +80,19 @@ export class PostgreProductRepository implements IProductRepository{
     }
 
     // Las categorias se derivan de los productos incluidos en el menu y se excluyen los agotados del local.
+    // F4.1-D-3: nombre y orden efectivos del menu (COALESCE degenera al valor del tenant sin personalizacion).
     // Las etiquetas y franjas se cargan aparte (withDetails) para no tocar la consulta caliente ni su indice.
     findCatalog(tenantId: string, storeId: string): Promise<CatalogLine[]> {
         return this.productDb.manager.query(
-            `SELECT c.category_id, c.name AS category_name, p.product_id, p.name, p.description, p.price, p.image_path
+            `SELECT c.category_id, COALESCE(mc.display_name, c.name) AS category_name, p.product_id, p.name, p.description, p.price, p.image_path
              FROM menu_stores ms
              JOIN menu_items mi ON mi.menu_id = ms.menu_id AND mi.tenant_id = ms.tenant_id
              JOIN products p ON p.product_id = mi.product_id AND p.tenant_id = mi.tenant_id
              JOIN categories c ON c.category_id = p.category_id AND c.tenant_id = p.tenant_id
+             LEFT JOIN menu_categories mc ON mc.menu_id = ms.menu_id AND mc.category_id = c.category_id AND mc.tenant_id = ms.tenant_id
              LEFT JOIN product_store_sold_out so ON so.product_id = p.product_id AND so.store_id = ms.store_id
              WHERE ms.tenant_id = $1 AND ms.store_id = $2 AND so.product_id IS NULL
-             ORDER BY c.sort_order, c.name, c.category_id, mi.sort_order, p.name, p.product_id`,
+             ORDER BY COALESCE(mc.sort_order, c.sort_order), c.name, c.category_id, mi.sort_order, p.name, p.product_id`,
             [tenantId, storeId],
         );
     }

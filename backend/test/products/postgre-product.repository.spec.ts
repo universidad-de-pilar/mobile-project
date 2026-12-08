@@ -286,7 +286,7 @@ describe('PostgreProductRepository franjas', () => {
   });
 
   describe('findCatalog por menu + agotado', () => {
-    it('debe excluir los agotados del local y ordenar por categoria y menu', async () => {
+    it('debe usar el nombre y el orden efectivos del menu y excluir los agotados', async () => {
       db.manager.query.mockResolvedValue([]);
 
       await repository.findCatalog('t1', 's1');
@@ -294,10 +294,26 @@ describe('PostgreProductRepository franjas', () => {
       const [sql, params] = db.manager.query.mock.calls[0];
       expect(sql).toContain('FROM menu_stores ms');
       expect(sql).toContain('JOIN menu_items mi ON mi.menu_id = ms.menu_id');
+      expect(sql).toContain('LEFT JOIN menu_categories mc');
+      expect(sql).toContain('COALESCE(mc.display_name, c.name) AS category_name');
       expect(sql).toContain('LEFT JOIN product_store_sold_out so');
       expect(sql).toContain('so.product_id IS NULL');
-      expect(sql).toContain('ORDER BY c.sort_order, c.name, c.category_id, mi.sort_order, p.name, p.product_id');
+      expect(sql).toContain('ORDER BY COALESCE(mc.sort_order, c.sort_order), c.name, c.category_id, mi.sort_order, p.name, p.product_id');
       expect(params).toEqual(['t1', 's1']);
+    });
+
+    it('tras el backfill sin personalizacion el COALESCE degenera al nombre y orden del tenant', async () => {
+      // El SQL devuelve lo mismo que antes del 018: la fila de menu_categories copia categories.sort_order
+      // y display_name NULL, asi que el cuerpo del catalogo publico no cambia.
+      db.manager.query.mockResolvedValue([
+        { category_id: 'c1', category_name: 'Bebidas', product_id: 'p1', name: 'Agua' },
+        { category_id: 'c2', category_name: 'Postres', product_id: 'p2', name: 'Flan' },
+      ]);
+
+      const rows = await repository.findCatalog('t1', 's1');
+
+      expect(rows.map((row) => row.category_name)).toEqual(['Bebidas', 'Postres']);
+      expect(db.manager.query.mock.calls[0][0]).not.toContain('c.sort_order, c.name, c.category_id, mi.sort_order');
     });
   });
 

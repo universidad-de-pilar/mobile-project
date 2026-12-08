@@ -10,6 +10,7 @@
 @token = {{login.response.body.$.access_token}}
 @storeId = {{stores.response.body.$[0].store_id}}
 @productId = {{products.response.body.$[0].product_id}}
+@categoryId = {{products.response.body.$[0].category_id}}
 @menuId = {{newMenu.response.body.$.menu_id}}
 
 ### Login (guarda el token)
@@ -25,7 +26,7 @@ GET {{baseUrl}}/stores
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Producto del tenant para el menu (guarda productId)
+### Producto del tenant para el menu (guarda productId y categoryId)
 # @name products
 GET {{baseUrl}}/products
 X-Tenant-Slug: {{tenant}}
@@ -45,7 +46,7 @@ GET {{baseUrl}}/menus
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 
-### Detalle del menu (items y locales)
+### Detalle del menu (items, locales y categorias con orden y display_name)
 GET {{baseUrl}}/menus/{{menuId}}
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
@@ -58,8 +59,69 @@ Content-Type: application/json
 
 { "name": "Menu del local" }
 
-### Reemplazar los productos del menu (el orden del arreglo es sort_order; 0 a 200)
-# Para probar el orden, agregar mas ids de GET /products al arreglo.
+### Reemplazar items y categorias (el orden de categories es sort_order y el de product_ids el interno)
+# display_name es opcional; omitido, null o vacio (tras trim) = nombre del tenant.
+# Para probar el orden, agregar mas grupos o mas ids de GET /products.
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [
+  { "category_id": "{{categoryId}}", "display_name": "Bebidas sin alcohol", "product_ids": ["{{productId}}"] }
+] }
+
+### Vaciar el menu (tambien borra las personalizaciones de categoria)
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [] }
+
+### Mas de 200 productos en total (400 sin code; lo valida el caso de uso)
+# Enviar grupos cuyos product_ids sumen 201 uuids distintos.
+
+### Categoria repetida en categories (400 sin code)
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [
+  { "category_id": "{{categoryId}}", "product_ids": ["{{productId}}"] },
+  { "category_id": "{{categoryId}}", "product_ids": ["{{productId}}"] }
+] }
+
+### Grupo sin product_ids (400 sin code)
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [ { "category_id": "{{categoryId}}", "product_ids": [] } ] }
+
+### Producto de otro tenant (404 PRODUCT_NOT_FOUND)
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [
+  { "category_id": "{{categoryId}}", "product_ids": ["00000000-0000-4000-8000-000000000000"] }
+] }
+
+### Categoria de otro tenant (404 CATEGORY_NOT_FOUND)
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [
+  { "category_id": "00000000-0000-4000-8000-000000000000", "product_ids": ["{{productId}}"] }
+] }
+
+### Forma vieja { product_ids } (400 de validacion: falta categories)
 PUT {{baseUrl}}/menus/{{menuId}}/items
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
@@ -67,16 +129,44 @@ Content-Type: application/json
 
 { "product_ids": ["{{productId}}"] }
 
-### Vaciar el menu
+### Preparar segunda categoria y producto para el 409
+# Ejecutar una vez. Si la categoria "Postres F4.1" ya existe, borrarla antes o ajustar el nombre.
+# @name newCategoryB
+POST {{baseUrl}}/categories
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Postres F4.1" }
+
+# @name newProductB
+POST {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "category_id": "{{newCategoryB.response.body.$.category_id}}", "name": "Postre de prueba F4.1", "price": "1000.00", "sku": "POSTRE-F41-001" }
+
+### Nombre efectivo repetido dentro del menu (409 MENU_CATEGORY_NAME_TAKEN)
+# Dos categorias distintas con el mismo display_name: el nombre efectivo choca.
 PUT {{baseUrl}}/menus/{{menuId}}/items
 X-Tenant-Slug: {{tenant}}
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "product_ids": [] }
+{ "categories": [
+  { "category_id": "{{categoryId}}", "display_name": "Bebidas", "product_ids": ["{{productId}}"] },
+  { "category_id": "{{newCategoryB.response.body.$.category_id}}", "display_name": "Bebidas", "product_ids": ["{{newProductB.response.body.$.product_id}}"] }
+] }
 
-### Mas de 200 productos (400 del DTO, sin PRODUCT_LIMIT_REACHED)
-# Enviar un arreglo de 201 uuids distintos; el DTO responde 400 antes del caso de uso.
+### Limpiar la categoria y el producto de prueba del 409
+DELETE {{baseUrl}}/products/{{newProductB.response.body.$.product_id}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+DELETE {{baseUrl}}/categories/{{newCategoryB.response.body.$.category_id}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
 
 ### Asignar el menu al local (un local tiene a lo sumo un menu)
 PUT {{baseUrl}}/menus/{{menuId}}/stores
@@ -93,14 +183,6 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "store_ids": [] }
-
-### Producto de otro tenant (404 PRODUCT_NOT_FOUND)
-PUT {{baseUrl}}/menus/{{menuId}}/items
-X-Tenant-Slug: {{tenant}}
-Authorization: Bearer {{token}}
-Content-Type: application/json
-
-{ "product_ids": ["00000000-0000-4000-8000-000000000000"] }
 
 ### Local de otro tenant (404 STORE_NOT_FOUND)
 PUT {{baseUrl}}/menus/{{menuId}}/stores

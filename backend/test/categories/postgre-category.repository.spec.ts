@@ -97,7 +97,7 @@ describe('PostgreCategoryRepository franjas', () => {
     it('con storeId debe derivar las categorias del menu del local (incluidos los agotados)', async () => {
       findDb.manager.query.mockImplementation(async (sql: string) => {
         if (sql.includes('FROM menu_stores ms')) {
-          return [{ category_id: 'c1', tenant_id: 't1', name: 'Bebidas', sort_order: 0, created_at: new Date('2026-12-07T12:00:00Z'), updated_at: new Date('2026-12-07T12:00:00Z') }];
+          return [{ category_id: 'c1', tenant_id: 't1', name: 'Bebidas sin alcohol', sort_order: 3, created_at: new Date('2026-12-07T12:00:00Z'), updated_at: new Date('2026-12-07T12:00:00Z') }];
         }
         return [{ category_id: 'c1', days: 127, start: '08:00:00', end: '12:00:00' }];
       });
@@ -109,15 +109,19 @@ describe('PostgreCategoryRepository franjas', () => {
       expect(sql).toContain('JOIN menu_items mi');
       expect(sql).toContain('JOIN products p');
       expect(sql).toContain('JOIN categories c');
+      expect(sql).toContain('LEFT JOIN menu_categories mc');
+      expect(sql).toContain('COALESCE(mc.display_name, c.name) AS name');
+      expect(sql).toContain('COALESCE(mc.sort_order, c.sort_order) AS sort_order');
       expect(sql).toContain('ms.tenant_id = $1 AND ms.store_id = $2');
-      expect(sql).toContain('GROUP BY c.category_id');
-      expect(sql).toContain('ORDER BY c.sort_order, c.name, c.category_id');
+      expect(sql).toContain('GROUP BY c.category_id, mc.display_name, mc.sort_order');
+      expect(sql).toContain('ORDER BY COALESCE(mc.sort_order, c.sort_order), c.name, c.category_id');
       expect(sql).not.toContain('product_store_sold_out');
       expect(params).toEqual(['t1', 's1']);
       // Las franjas se cargan en un solo lote para las categorias derivadas.
       const [slotsSql, slotsParams] = findDb.manager.query.mock.calls[1];
       expect(slotsSql).toContain('FROM category_availability_slots');
       expect(slotsParams).toEqual(['t1', ['c1']]);
+      expect(rows[0]).toMatchObject({ name: 'Bebidas sin alcohol', sort_order: 3 });
       expect(rows[0].slots).toEqual([{ days: 127, start: '08:00', end: '12:00' }]);
     });
 

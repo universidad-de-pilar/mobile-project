@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { CreateMenuUseCase } from 'src/menus/application/create-menu.use-case';
 import { DeleteMenuUseCase } from 'src/menus/application/delete-menu.use-case';
 import { GetMenuUseCase } from 'src/menus/application/get-menu.use-case';
@@ -14,6 +14,16 @@ const expectCode = async (promise: Promise<unknown>, type: any, code: string) =>
   expect(error.getResponse()).toMatchObject({ code });
 };
 
+// Los 400 de forma no llevan code (patron del proyecto).
+const expectShapeError = async (promise: Promise<unknown>) => {
+  const error: any = await promise.catch((e) => e);
+  expect(error).toBeInstanceOf(BadRequestException);
+  expect(error.getResponse()).not.toHaveProperty('code');
+};
+
+const uuids = (count: number) =>
+  Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+
 const menu = (extra: object = {}) => ({
   menu_id: 'm1', name: 'Menú Palermo', store_count: 1, item_count: 2,
   created_at: new Date('2026-12-07T12:00:00Z'), updated_at: new Date('2026-12-07T12:00:00Z'), ...extra,
@@ -23,13 +33,15 @@ const detail = (extra: object = {}) => ({
   ...menu(),
   items: [{ product_id: 'p1', name: 'Agua', sort_order: 0 }],
   stores: [{ store_id: 's1', name: 'Palermo', slug: 'palermo' }],
+  categories: [{ category_id: 'c1', name: 'Bebidas', display_name: null, sort_order: 0 }],
   ...extra,
 });
 
 describe('Menus use cases', () => {
   const menuRepository = {
     list: jest.fn(), findOne: jest.fn(), create: jest.fn(), rename: jest.fn(), delete: jest.fn(),
-    listItems: jest.fn(), listStores: jest.fn(), findOwnedProductIds: jest.fn(), findOwnedStoreIds: jest.fn(),
+    listItems: jest.fn(), listStores: jest.fn(), listMenuCategories: jest.fn(),
+    findProductsByIds: jest.fn(), findOwnedCategories: jest.fn(), findOwnedStoreIds: jest.fn(),
     replaceItems: jest.fn(), replaceStores: jest.fn(),
   };
 
@@ -38,7 +50,9 @@ describe('Menus use cases', () => {
     menuRepository.findOne.mockResolvedValue(menu());
     menuRepository.listItems.mockResolvedValue([{ product_id: 'p1', name: 'Agua', sort_order: 0 }]);
     menuRepository.listStores.mockResolvedValue([{ store_id: 's1', name: 'Palermo', slug: 'palermo' }]);
-    menuRepository.findOwnedProductIds.mockResolvedValue([]);
+    menuRepository.listMenuCategories.mockResolvedValue([{ category_id: 'c1', name: 'Bebidas', display_name: null, sort_order: 0 }]);
+    menuRepository.findProductsByIds.mockResolvedValue([]);
+    menuRepository.findOwnedCategories.mockResolvedValue([]);
     menuRepository.findOwnedStoreIds.mockResolvedValue([]);
     menuRepository.replaceItems.mockResolvedValue(true);
     menuRepository.replaceStores.mockResolvedValue({ status: 'ok' });
@@ -83,20 +97,22 @@ describe('Menus use cases', () => {
   describe('GetMenuUseCase', () => {
     const useCase = () => new GetMenuUseCase(menuRepository as any);
 
-    it('debe devolver el detalle con items y locales', async () => {
+    it('debe devolver el detalle con items, locales y categorias', async () => {
       const result = await useCase().execute('t1', 'm1');
 
       expect(result).toEqual(detail());
       expect(menuRepository.listItems).toHaveBeenCalledWith('t1', 'm1');
       expect(menuRepository.listStores).toHaveBeenCalledWith('t1', 'm1');
+      expect(menuRepository.listMenuCategories).toHaveBeenCalledWith('t1', 'm1');
     });
 
-    it('debe fallar con 404 MENU_NOT_FOUND sin leer items ni locales', async () => {
+    it('debe fallar con 404 MENU_NOT_FOUND sin leer items, locales ni categorias', async () => {
       menuRepository.findOne.mockResolvedValue(null);
 
       await expectCode(useCase().execute('t1', 'm9'), NotFoundException, 'MENU_NOT_FOUND');
       expect(menuRepository.listItems).not.toHaveBeenCalled();
       expect(menuRepository.listStores).not.toHaveBeenCalled();
+      expect(menuRepository.listMenuCategories).not.toHaveBeenCalled();
     });
   });
 
@@ -106,40 +122,184 @@ describe('Menus use cases', () => {
     it('debe fallar con 404 MENU_NOT_FOUND si el menu no es del tenant', async () => {
       menuRepository.findOne.mockResolvedValue(null);
 
-      await expectCode(useCase().execute('t1', 'm9', ['p1']), NotFoundException, 'MENU_NOT_FOUND');
+      await expectCode(useCase().execute('t1', 'm9', [{ category_id: 'c1', display_name: null, product_ids: ['p1'] }]), NotFoundException, 'MENU_NOT_FOUND');
       expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar una categoria repetida con 400 sin code', async () => {
+      await expectShapeError(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+        { category_id: 'c1', display_name: null, product_ids: ['p2'] },
+      ]));
+
+      expect(menuRepository.findProductsByIds).not.toHaveBeenCalled();
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar un producto repetido dentro de un grupo con 400 sin code', async () => {
+      await expectShapeError(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1', 'p1'] },
+      ]));
+
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar un producto repetido entre grupos con 400 sin code', async () => {
+      await expectShapeError(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+        { category_id: 'c2', display_name: null, product_ids: ['p1'] },
+      ]));
+
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar un grupo sin productos con 400 sin code', async () => {
+      await expectShapeError(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: [] },
+      ]));
+
+      expect(menuRepository.findProductsByIds).not.toHaveBeenCalled();
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar mas de 200 productos en total con 400 sin code', async () => {
+      await expectShapeError(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: uuids(101) },
+        { category_id: 'c2', display_name: null, product_ids: uuids(100) },
+      ]));
+
+      expect(menuRepository.findProductsByIds).not.toHaveBeenCalled();
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe aceptar 200 productos en total', async () => {
+      const ids = uuids(200);
+      menuRepository.findProductsByIds.mockResolvedValue(ids.map((product_id) => ({ product_id, category_id: 'c1' })));
+      menuRepository.findOwnedCategories.mockResolvedValue([{ category_id: 'c1', name: 'Bebidas' }]);
+
+      await useCase().execute('t1', 'm1', [{ category_id: 'c1', display_name: null, product_ids: ids }]);
+
+      expect(menuRepository.replaceItems).toHaveBeenCalledWith('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ids },
+      ]);
     });
 
     it('debe fallar con 404 PRODUCT_NOT_FOUND si algun producto no es del tenant', async () => {
-      menuRepository.findOwnedProductIds.mockResolvedValue(['p1']);
+      menuRepository.findProductsByIds.mockResolvedValue([{ product_id: 'p1', category_id: 'c1' }]);
 
-      await expectCode(useCase().execute('t1', 'm1', ['p1', 'pX']), NotFoundException, 'PRODUCT_NOT_FOUND');
-      expect(menuRepository.findOwnedProductIds).toHaveBeenCalledWith('t1', ['p1', 'pX']);
+      await expectCode(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1', 'pX'] },
+      ]), NotFoundException, 'PRODUCT_NOT_FOUND');
+
+      expect(menuRepository.findProductsByIds).toHaveBeenCalledWith('t1', ['p1', 'pX']);
       expect(menuRepository.replaceItems).not.toHaveBeenCalled();
     });
 
-    it('debe reemplazar conservando el orden del arreglo y devolver el detalle', async () => {
-      menuRepository.findOwnedProductIds.mockResolvedValue(['p2', 'p1']);
+    it('debe fallar con 404 CATEGORY_NOT_FOUND si alguna categoria no es del tenant', async () => {
+      menuRepository.findProductsByIds.mockResolvedValue([{ product_id: 'p1', category_id: 'c1' }]);
+      menuRepository.findOwnedCategories.mockResolvedValue([]);
 
-      const result = await useCase().execute('t1', 'm1', ['p2', 'p1']);
+      await expectCode(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+      ]), NotFoundException, 'CATEGORY_NOT_FOUND');
 
-      expect(menuRepository.replaceItems).toHaveBeenCalledWith('t1', 'm1', ['p2', 'p1']);
+      expect(menuRepository.findOwnedCategories).toHaveBeenCalledWith('t1', ['c1']);
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar con 400 sin code un producto cuya categoria no coincide con su grupo', async () => {
+      menuRepository.findProductsByIds.mockResolvedValue([{ product_id: 'p1', category_id: 'c2' }]);
+      menuRepository.findOwnedCategories.mockResolvedValue([{ category_id: 'c1', name: 'Bebidas' }]);
+
+      await expectShapeError(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+      ]));
+
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe aplanar en orden de categorias y normalizar display_name antes de reemplazar', async () => {
+      menuRepository.findProductsByIds.mockResolvedValue([
+        { product_id: 'p3', category_id: 'c2' },
+        { product_id: 'p2', category_id: 'c2' },
+        { product_id: 'p1', category_id: 'c1' },
+      ]);
+      menuRepository.findOwnedCategories.mockResolvedValue([
+        { category_id: 'c1', name: 'Bebidas' },
+        { category_id: 'c2', name: 'Postres' },
+      ]);
+
+      const result = await useCase().execute('t1', 'm1', [
+        { category_id: 'c2', display_name: '  Platos fríos  ', product_ids: ['p3', 'p2'] },
+        { category_id: 'c1', display_name: '   ', product_ids: ['p1'] },
+      ]);
+
+      expect(menuRepository.findProductsByIds).toHaveBeenCalledWith('t1', ['p3', 'p2', 'p1']);
+      expect(menuRepository.findOwnedCategories).toHaveBeenCalledWith('t1', ['c2', 'c1']);
+      expect(menuRepository.replaceItems).toHaveBeenCalledWith('t1', 'm1', [
+        { category_id: 'c2', display_name: 'Platos fríos', product_ids: ['p3', 'p2'] },
+        { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+      ]);
       expect(result).toEqual(detail());
     });
 
-    it('debe colapsar ids repetidos sin romper la PK (menu_id, product_id)', async () => {
-      menuRepository.findOwnedProductIds.mockResolvedValue(['p1']);
+    it('debe fallar con 409 MENU_CATEGORY_NAME_TAKEN si el display_name choca con el nombre heredado de otra categoria', async () => {
+      menuRepository.findProductsByIds.mockResolvedValue([
+        { product_id: 'p1', category_id: 'c1' },
+        { product_id: 'p2', category_id: 'c2' },
+      ]);
+      menuRepository.findOwnedCategories.mockResolvedValue([
+        { category_id: 'c1', name: 'Bebidas' },
+        { category_id: 'c2', name: 'Postres' },
+      ]);
 
-      await useCase().execute('t1', 'm1', ['p1', 'p1']);
+      await expectCode(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: 'Postres', product_ids: ['p1'] },
+        { category_id: 'c2', display_name: null, product_ids: ['p2'] },
+      ]), ConflictException, 'MENU_CATEGORY_NAME_TAKEN');
 
-      expect(menuRepository.findOwnedProductIds).toHaveBeenCalledWith('t1', ['p1']);
-      expect(menuRepository.replaceItems).toHaveBeenCalledWith('t1', 'm1', ['p1']);
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
+    });
+
+    it('debe comparar el nombre efectivo sin distinguir mayusculas', async () => {
+      menuRepository.findProductsByIds.mockResolvedValue([
+        { product_id: 'p1', category_id: 'c1' },
+        { product_id: 'p2', category_id: 'c2' },
+      ]);
+      menuRepository.findOwnedCategories.mockResolvedValue([
+        { category_id: 'c1', name: 'Bebidas' },
+        { category_id: 'c2', name: 'Postres' },
+      ]);
+
+      await expectCode(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: 'postres', product_ids: ['p1'] },
+        { category_id: 'c2', display_name: null, product_ids: ['p2'] },
+      ]), ConflictException, 'MENU_CATEGORY_NAME_TAKEN');
+    });
+
+    it('debe recortar el nombre del tenant antes de comparar el nombre efectivo', async () => {
+      menuRepository.findProductsByIds.mockResolvedValue([
+        { product_id: 'p1', category_id: 'c1' },
+        { product_id: 'p2', category_id: 'c2' },
+      ]);
+      menuRepository.findOwnedCategories.mockResolvedValue([
+        { category_id: 'c1', name: 'Postres ' },
+        { category_id: 'c2', name: 'Bebidas' },
+      ]);
+
+      await expectCode(useCase().execute('t1', 'm1', [
+        { category_id: 'c1', display_name: null, product_ids: ['p1'] },
+        { category_id: 'c2', display_name: 'Postres', product_ids: ['p2'] },
+      ]), ConflictException, 'MENU_CATEGORY_NAME_TAKEN');
+
+      expect(menuRepository.replaceItems).not.toHaveBeenCalled();
     });
 
     it('debe aceptar la lista vacia para vaciar el menu', async () => {
       await useCase().execute('t1', 'm1', []);
 
-      expect(menuRepository.findOwnedProductIds).toHaveBeenCalledWith('t1', []);
+      expect(menuRepository.findProductsByIds).toHaveBeenCalledWith('t1', []);
+      expect(menuRepository.findOwnedCategories).toHaveBeenCalledWith('t1', []);
       expect(menuRepository.replaceItems).toHaveBeenCalledWith('t1', 'm1', []);
     });
 

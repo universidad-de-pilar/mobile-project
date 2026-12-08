@@ -57,7 +57,12 @@ export class MenusController {
   @Put(':menuId/items')
   @RequirePermissions('menus:update')
   setItems(@CurrentTenant() tenant: Tenant, @Param('menuId', ParseUUIDPipe) menuId: string, @Body() dto: ReplaceMenuItemsDto) {
-    return this.replaceItems.execute(tenant.tenant_id, menuId, dto.product_ids);
+    const groups = dto.categories.map((group) => ({
+      category_id: group.category_id,
+      display_name: group.display_name ?? null,
+      product_ids: group.product_ids,
+    }));
+    return this.replaceItems.execute(tenant.tenant_id, menuId, groups);
   }
 
   @Put(':menuId/stores')

@@ -30,18 +30,23 @@ export class PostgreCategoryRepository implements ICategoryRepository{
     ){}
 
     // Sin local: todas las categorias del tenant. Con local: las derivadas de los productos de su menu.
+    // F4.1-D-3: con local, nombre y orden son los efectivos del menu (COALESCE).
     async findAll(tenantId: string, storeId?: string): Promise<Category[]> {
         const rows = storeId === undefined
             ? await this.categoryDb.find({ where: { tenant_id: tenantId }, order: { sort_order: 'ASC', name: 'ASC' } })
             : await this.categoryDb.manager.query(
-                `SELECT c.category_id, c.tenant_id, c.name, c.sort_order, c.created_at, c.updated_at
+                `SELECT c.category_id, c.tenant_id,
+                        COALESCE(mc.display_name, c.name) AS name,
+                        COALESCE(mc.sort_order, c.sort_order) AS sort_order,
+                        c.created_at, c.updated_at
                  FROM menu_stores ms
                  JOIN menu_items mi ON mi.menu_id = ms.menu_id AND mi.tenant_id = ms.tenant_id
                  JOIN products p ON p.product_id = mi.product_id AND p.tenant_id = mi.tenant_id
                  JOIN categories c ON c.category_id = p.category_id AND c.tenant_id = p.tenant_id
+                 LEFT JOIN menu_categories mc ON mc.menu_id = ms.menu_id AND mc.category_id = c.category_id AND mc.tenant_id = ms.tenant_id
                  WHERE ms.tenant_id = $1 AND ms.store_id = $2
-                 GROUP BY c.category_id
-                 ORDER BY c.sort_order, c.name, c.category_id`,
+                 GROUP BY c.category_id, mc.display_name, mc.sort_order
+                 ORDER BY COALESCE(mc.sort_order, c.sort_order), c.name, c.category_id`,
                 [tenantId, storeId],
             );
         if (rows.length === 0) {

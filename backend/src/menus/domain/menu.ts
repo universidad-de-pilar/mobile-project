@@ -22,7 +22,16 @@ export interface MenuStore {
     slug: string;
 }
 
+// Orden y nombre de una categoria dentro del menu; display_name NULL = nombre del tenant.
+export interface MenuCategory {
+    category_id: string;
+    name: string;
+    display_name: string | null;
+    sort_order: number;
+}
+
 export interface MenuDetail extends Menu {
     items: MenuItem[];
     stores: MenuStore[];
+    categories: MenuCategory[];
 }
