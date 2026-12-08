@@ -123,7 +123,24 @@ export type MenuItem = { product_id: string; name: string; sort_order: number };
 
 export type MenuStore = { store_id: string; name: string; slug: string };
 
-export type MenuDetail = Menu & { items: MenuItem[]; stores: MenuStore[] };
+/** Categoría dentro de un menú: nombre del tenant, override y orden propios del menú. */
+export type MenuCategory = {
+  category_id: string;
+  /** Nombre del tenant; referencia cuando hay `display_name`. */
+  name: string;
+  /** Nombre propio del menú; `null` = usar el del tenant. */
+  display_name: string | null;
+  sort_order: number;
+};
+
+/** Grupo del PUT de items: orden del arreglo = orden de categorías del menú. */
+export type MenuCategoryInput = {
+  category_id: string;
+  display_name?: string | null;
+  product_ids: string[];
+};
+
+export type MenuDetail = Menu & { items: MenuItem[]; stores: MenuStore[]; categories: MenuCategory[] };
 
 export const listMenus = () => authRequest<Menu[]>('/menus');
 
@@ -135,9 +152,9 @@ export const renameMenu = (id: string, name: string) => authRequest<Menu>(`/menu
 
 export const deleteMenu = (id: string) => authRequest<unknown>(`/menus/${id}`, { method: 'DELETE' });
 
-/** El orden del arreglo es el sort_order; el backend rechaza más de 200 con 400. */
-export const saveMenuItems = (id: string, productIds: string[]) =>
-  authRequest<MenuDetail>(`/menus/${id}/items`, json('PUT', { product_ids: productIds }));
+/** El orden del arreglo es el sort_order de las categorías; el backend rechaza más de 200 en total. */
+export const saveMenuItems = (id: string, categories: MenuCategoryInput[]) =>
+  authRequest<MenuDetail>(`/menus/${id}/items`, json('PUT', { categories }));
 
 /** Reemplaza los locales asignados; un local que ya tenía otro menú se reasigna. */
 export const saveMenuStores = (id: string, storeIds: string[]) =>

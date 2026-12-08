@@ -1,5 +1,5 @@
 import { configureAuth } from './api';
-import { findStoreMenuId, listProducts, type Menu, type MenuDetail, type Product } from './admin-api';
+import { findStoreMenuId, listProducts, saveMenuItems, type Menu, type MenuDetail, type Product } from './admin-api';
 
 const respond = (status: number, body: unknown) =>
   jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
@@ -34,6 +34,7 @@ const detail = (id: string, storeIds: string[]): MenuDetail => ({
   ...menu(id, id),
   items: [],
   stores: storeIds.map((storeId) => ({ store_id: storeId, name: `Local ${storeId}`, slug: storeId })),
+  categories: [],
 });
 
 function menuIndexMock(menus: Menu[], details: Record<string, MenuDetail>) {
@@ -78,6 +79,33 @@ describe('listProducts', () => {
     await listProducts(undefined, 'c1');
 
     expect(pathOf(fetchMock.mock.calls[0][0])).toBe('/products?category_id=c1');
+  });
+});
+
+describe('saveMenuItems', () => {
+  it('envía la forma agrupada con el orden de categorías y productos', async () => {
+    const saved: MenuDetail = {
+      ...detail('m1', []),
+      categories: [{ category_id: 'c1', name: 'Bebidas', display_name: 'Tragos', sort_order: 0 }],
+    };
+    const fetchMock = respond(200, saved);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await saveMenuItems('m1', [
+      { category_id: 'c1', display_name: 'Tragos', product_ids: ['p1', 'p2'] },
+      { category_id: 'c2', product_ids: ['p3'] },
+    ]);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(pathOf(url)).toBe('/menus/m1/items');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(String(init.body))).toEqual({
+      categories: [
+        { category_id: 'c1', display_name: 'Tragos', product_ids: ['p1', 'p2'] },
+        { category_id: 'c2', product_ids: ['p3'] },
+      ],
+    });
+    expect(result.categories[0].display_name).toBe('Tragos');
   });
 });
 

@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api';
-import type { Category, MenuItem, Product } from '@/lib/admin-api';
+import type { Category, MenuCategory, MenuCategoryInput, MenuItem, Product } from '@/lib/admin-api';
 import { moveItem } from '@/lib/content-rules';
 
 /** Tope de productos por menú; el backend responde 400 si se pasa (la UI avisa antes). */
@@ -14,14 +14,22 @@ export const MENU_COLLAPSE_AT = 30;
 /** Grupo de menú sin categoría resoluble: producto cuyo category_id no está en el listado. */
 export const SIN_CATEGORIA = 'Sin categoría';
 
-/** Categoría mínima para agrupar; `Category` del backoffice la cumple. */
+/** Categoría mínima para agrupar candidatos; `Category` del backoffice la cumple. */
 export type CategoryRef = Pick<Category, 'category_id' | 'name' | 'sort_order'>;
+
+/** Categoría del menú con su nombre del tenant, override y orden propios. */
+export type MenuCategoryRef = Pick<MenuCategory, 'category_id' | 'name' | 'display_name' | 'sort_order'>;
 
 /** Productos del menú de una categoría, en el orden en que se guardan dentro de ella. */
 export type MenuGroup = {
   /** null = producto con categoría desconocida (se agrupa al final en "Sin categoría"). */
   category_id: string | null;
+  /** Nombre del comercio; vuelve a usarse cuando no hay nombre propio. */
+  tenant_name: string;
+  /** Nombre efectivo para mostrar (el propio del menú o el del comercio). */
   name: string;
+  /** Nombre propio del menú (texto tal cual se escribe); vacío o null = usar el del comercio. */
+  display_name: string | null;
   items: MenuItem[];
 };
 
@@ -39,14 +47,14 @@ const plural = (count: number, one: string, many: string) => (count === 1 ? one 
  * Postgres). Solo se estabiliza por sort_order: reordenar por nombre en el cliente
  * puede diferir del catálogo público con mayúsculas y tildes.
  */
-function orderCategories(categories: readonly CategoryRef[]) {
+function orderCategories<T extends { category_id: string; sort_order: number }>(categories: readonly T[]) {
   const known = [...categories].sort((a, b) => a.sort_order - b.sort_order);
   return { known, ids: new Set(known.map((category) => category.category_id)) };
 }
 
 /** El grupo huérfano no se confunde con una categoría real que se llame igual. */
-function orphanName(known: readonly CategoryRef[]): string {
-  const taken = known.some((category) => category.name.trim().toLowerCase() === SIN_CATEGORIA.toLowerCase());
+function orphanName(names: readonly string[]): string {
+  const taken = names.some((name) => name.trim().toLowerCase() === SIN_CATEGORIA.toLowerCase());
   return taken ? `${SIN_CATEGORIA} (no encontrada)` : SIN_CATEGORIA;
 }
 
@@ -76,7 +84,7 @@ function groupByCategory<T>(
     const bucket = buckets.get(category.category_id);
     if (bucket) groups.push({ category_id: category.category_id, name: category.name, items: bucket });
   }
-  if (orphan.length > 0) groups.push({ category_id: null, name: orphanName(known), items: orphan });
+  if (orphan.length > 0) groups.push({ category_id: null, name: orphanName(known.map((category) => category.name)), items: orphan });
   return groups;
 }
 
@@ -85,20 +93,174 @@ export function groupsStartExpanded(total: number): boolean {
   return total <= MENU_COLLAPSE_AT;
 }
 
-/** Agrupa los productos del menú por categoría, en el orden del catálogo público. */
+/** Nombre efectivo de una categoría del menú: el propio si tiene, si no el del comercio. */
+export function effectiveCategoryName(category: Pick<MenuCategoryRef, 'name' | 'display_name'>): string {
+  const own = category.display_name?.trim();
+  return own ? own : category.name;
+}
+
+/** Nombre propio listo para guardar: trim y vacío = null (usa el del comercio). */
+function normalizeDisplayName(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * Categorías del menú en su orden más las del comercio que todavía no tienen productos en
+ * él, al final. Así la primera alta de una categoría la deja última (F4.1-D-6) y el
+ * agrupado puede resolver su nombre del tenant.
+ */
+export function menuCategoryRefs(
+  menuCategories: readonly MenuCategoryRef[],
+  tenantCategories: readonly CategoryRef[],
+): MenuCategoryRef[] {
+  const known = new Set(menuCategories.map((category) => category.category_id));
+  const lastOrder = menuCategories.reduce((top, category) => Math.max(top, category.sort_order), -1);
+  const appended = tenantCategories
+    .filter((category) => !known.has(category.category_id))
+    .map((category, index) => ({
+      category_id: category.category_id,
+      name: category.name,
+      display_name: null,
+      sort_order: lastOrder + 1 + index,
+    }));
+  return [...menuCategories, ...appended];
+}
+
+/** Agrupa los productos del menú por el orden del menú (no el del tenant) y con nombre efectivo. */
 export function groupMenuItems(
   items: readonly MenuItem[],
-  categories: readonly CategoryRef[],
+  menuCategories: readonly MenuCategoryRef[],
   products: readonly Pick<Product, 'product_id' | 'category_id'>[],
 ): MenuGroup[] {
   const categoryOf = new Map(products.map((product) => [product.product_id, product.category_id]));
-  return groupByCategory(items, categories, (item) => categoryOf.get(item.product_id) ?? '');
+  const { known, ids } = orderCategories(menuCategories);
+  const buckets = new Map<string, MenuItem[]>();
+  const orphan: MenuItem[] = [];
+  for (const item of items) {
+    const categoryId = categoryOf.get(item.product_id) ?? '';
+    if (!ids.has(categoryId)) {
+      orphan.push(item);
+      continue;
+    }
+    const bucket = buckets.get(categoryId);
+    if (bucket) bucket.push(item);
+    else buckets.set(categoryId, [item]);
+  }
+  const groups: MenuGroup[] = [];
+  for (const category of known) {
+    const bucket = buckets.get(category.category_id);
+    if (!bucket) continue;
+    groups.push({
+      category_id: category.category_id,
+      tenant_name: category.name,
+      name: effectiveCategoryName(category),
+      display_name: normalizeDisplayName(category.display_name),
+      items: bucket,
+    });
+  }
+  if (orphan.length > 0) {
+    groups.push({
+      category_id: null,
+      tenant_name: SIN_CATEGORIA,
+      name: orphanName(groups.map((group) => group.name)),
+      display_name: null,
+      items: orphan,
+    });
+  }
+  return groups;
 }
 
-/** Junta los grupos en la lista que se envía a `saveMenuItems`: categoría y luego orden interno. */
-export function flattenMenuGroups(groups: readonly MenuGroup[]): MenuItem[] {
-  let position = 0;
-  return groups.flatMap((group) => group.items.map((item) => ({ ...item, sort_order: position++ })));
+/**
+ * Cuerpo del PUT: categorías en el orden del menú y, dentro, productos en orden.
+ * Los productos sin categoría válida no se envían: el menú los quita al guardar.
+ */
+export function toMenuItemsPayload(groups: readonly MenuGroup[]): MenuCategoryInput[] {
+  return groups
+    .filter((group): group is MenuGroup & { category_id: string } => group.category_id !== null && group.items.length > 0)
+    .map((group) => ({
+      category_id: group.category_id,
+      display_name: normalizeDisplayName(group.display_name),
+      product_ids: group.items.map((item) => item.product_id),
+    }));
+}
+
+/** Productos que no se pueden guardar por no tener categoría resoluble: el menú los quita al guardar. */
+export function menuOrphanItems(groups: readonly MenuGroup[]): MenuItem[] {
+  return groups.filter((group) => group.category_id === null).flatMap((group) => group.items);
+}
+
+/** Quitar este producto deja la categoría sin productos del menú (pierde nombre propio y posición). */
+export function removesCategoryWithLastItem(
+  groups: readonly MenuGroup[],
+  categoryId: string | null,
+  productId: string,
+): boolean {
+  if (categoryId === null) return false;
+  const group = groups.find((candidate) => candidate.category_id === categoryId);
+  if (!group) return false;
+  return group.items.length === 1 && group.items[0].product_id === productId;
+}
+
+/** Mueve una categoría completa arriba/abajo; los extremos y "Sin categoría" no se mueven. */
+export function moveMenuCategory(
+  groups: readonly MenuGroup[],
+  categoryId: string | null,
+  direction: -1 | 1,
+): MenuGroup[] {
+  const next = [...groups];
+  if (categoryId === null) return next;
+  const index = next.findIndex((group) => group.category_id === categoryId);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= next.length) return next;
+  // "Sin categoría" queda siempre al final: no se intercambia con ella.
+  if (next[target].category_id === null) return next;
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+/** Quita una categoría del menú con todos sus productos. */
+export function removeMenuCategory(groups: readonly MenuGroup[], categoryId: string | null): MenuGroup[] {
+  if (categoryId === null) return [...groups];
+  return groups.filter((group) => group.category_id !== categoryId);
+}
+
+/** Setea el nombre propio del menú; el vacío vuelve al nombre del comercio. */
+export function setCategoryDisplayName(
+  groups: readonly MenuGroup[],
+  categoryId: string | null,
+  displayName: string | null,
+): MenuGroup[] {
+  if (categoryId === null) return [...groups];
+  return groups.map((group) => {
+    if (group.category_id !== categoryId) return group;
+    const own = displayName?.trim();
+    return { ...group, display_name: displayName, name: own ? own : group.tenant_name };
+  });
+}
+
+/** Valida el nombre propio: vacío = usar el del comercio; tope 80 como la base. */
+export function validateMenuCategoryName(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  return trimmed.length > 80 ? 'El nombre de la categoría admite hasta 80 caracteres.' : null;
+}
+
+/**
+ * Nombres efectivos repetidos dentro del menú (sin distinguir mayúsculas). Bloquea el
+ * guardado antes del 409 del backend; los productos sin categoría no se envían.
+ */
+export function duplicateCategoryNameMessage(groups: readonly MenuGroup[]): string | null {
+  const seen = new Set<string>();
+  for (const group of groups) {
+    if (group.category_id === null) continue;
+    const key = group.name.trim().toLowerCase();
+    if (seen.has(key)) {
+      return `Hay dos categorías con el mismo nombre en este menú: "${group.name.trim()}". Cambiá uno o volvé al nombre del comercio.`;
+    }
+    seen.add(key);
+  }
+  return null;
 }
 
 /** Mueve un producto una posición dentro de su categoría; los extremos no hacen nada. */
@@ -136,31 +298,65 @@ export function menuSelectionLimitMessage(available: number): string {
   return `La selección supera el tope: podés agregar ${available} ${plural(available, 'producto', 'productos')} más.`;
 }
 
-export type AddMenuItemsResult = { items: MenuItem[]; added: number; error: string | null };
+export type AddMenuGroupsResult = { groups: MenuGroup[]; added: number; error: string | null };
 
 /**
- * Suma los productos elegidos al final de su categoría y devuelve la lista ya ordenada
- * para guardar. Si la selección pasa el tope no agrega nada y explica cuántos entran.
+ * Suma los productos elegidos al final de su categoría del menú; si la categoría todavía
+ * no está, entra al final (antes de "Sin categoría") con el nombre del comercio. No
+ * agrega nada si la selección pasa el tope.
  */
-export function addProductsToMenu(
-  items: readonly MenuItem[],
+export function addProductsToGroups(
+  groups: readonly MenuGroup[],
   products: readonly Product[],
-  categories: readonly CategoryRef[],
-  catalog: readonly Product[],
+  tenantCategories: readonly CategoryRef[],
   max: number = MAX_MENU_ITEMS,
-): AddMenuItemsResult {
-  const current = new Set(items.map((item) => item.product_id));
+): AddMenuGroupsResult {
+  const current = new Set(groups.flatMap((group) => group.items.map((item) => item.product_id)));
   const fresh = products.filter((product) => !current.has(product.product_id));
-  const available = Math.max(0, max - items.length);
+  const total = groups.reduce((count, group) => count + group.items.length, 0);
+  const available = Math.max(0, max - total);
   if (fresh.length > available) {
-    return { items: [...items], added: 0, error: menuSelectionLimitMessage(available) };
+    return { groups: [...groups], added: 0, error: menuSelectionLimitMessage(available) };
   }
-  if (fresh.length === 0) return { items: [...items], added: 0, error: null };
-  const appended = [
-    ...items,
-    ...fresh.map((product) => ({ product_id: product.product_id, name: product.name, sort_order: 0 })),
-  ];
-  return { items: flattenMenuGroups(groupMenuItems(appended, categories, catalog)), added: fresh.length, error: null };
+  if (fresh.length === 0) return { groups: [...groups], added: 0, error: null };
+
+  const tenantById = new Map(tenantCategories.map((category) => [category.category_id, category]));
+  const next = groups.map((group) => ({ ...group, items: [...group.items] }));
+  // "Sin categoría" siempre queda al final: las categorías nuevas entran antes.
+  const insertGroup = (group: MenuGroup) => {
+    const orphanIndex = next.findIndex((candidate) => candidate.category_id === null);
+    if (orphanIndex < 0) next.push(group);
+    else next.splice(orphanIndex, 0, group);
+  };
+  for (const product of fresh) {
+    const category = tenantById.get(product.category_id);
+    const target = category
+      ? next.find((group) => group.category_id === category.category_id)
+      : next.find((group) => group.category_id === null);
+    if (target) {
+      target.items.push({ product_id: product.product_id, name: product.name, sort_order: 0 });
+      continue;
+    }
+    const item = { product_id: product.product_id, name: product.name, sort_order: 0 };
+    if (category) {
+      insertGroup({
+        category_id: category.category_id,
+        tenant_name: category.name,
+        name: category.name,
+        display_name: null,
+        items: [item],
+      });
+    } else {
+      next.push({
+        category_id: null,
+        tenant_name: SIN_CATEGORIA,
+        name: orphanName(next.map((group) => group.name)),
+        display_name: null,
+        items: [item],
+      });
+    }
+  }
+  return { groups: next, added: fresh.length, error: null };
 }
 
 /** Agrupa los candidatos por categoría; los grupos sin productos no se devuelven. */
@@ -247,9 +443,11 @@ export function menuErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'MENU_NOT_FOUND') return 'El menú ya no existe.';
     if (error.code === 'PRODUCT_NOT_FOUND') return 'Uno de los productos ya no existe.';
+    if (error.code === 'CATEGORY_NOT_FOUND') return 'Una de las categorías ya no existe.';
     if (error.code === 'STORE_NOT_FOUND') return 'Uno de los locales ya no existe.';
+    if (error.code === 'MENU_CATEGORY_NAME_TAKEN') return 'Ese nombre de categoría ya se usa en el menú. Elegí otro.';
     if (error.code === 'STORE_HAS_MENU') return 'Otro menú se quedó con ese local. Volvé a intentar.';
-    if (error.status === 400) return 'Revisá el nombre y la lista de productos.';
+    if (error.status === 400) return 'Revisá el nombre de las categorías y la lista de productos.';
     if (error.status === 403) return 'No tenés permiso para esta acción.';
     if (error.status === 0) return 'No se pudo conectar con el servidor.';
   }

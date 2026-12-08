@@ -25,23 +25,30 @@ import {
   saveMenuStores,
   type Category,
   type MenuDetail,
-  type MenuItem,
   type Product,
 } from '@/lib/admin-api';
 import {
   MAX_MENU_ITEMS,
-  addProductsToMenu,
+  addProductsToGroups,
+  duplicateCategoryNameMessage,
   filterMenuCandidates,
-  flattenMenuGroups,
   groupMenuCandidates,
   groupMenuItems,
   groupsStartExpanded,
+  menuCategoryRefs,
   menuErrorMessage,
   menuItemLimitMessage,
+  menuOrphanItems,
+  moveMenuCategory,
   moveMenuItem,
+  removeMenuCategory,
   removeMenuItem,
+  removesCategoryWithLastItem,
+  setCategoryDisplayName,
   storesReassigned,
   storesRemoved,
+  toMenuItemsPayload,
+  validateMenuCategoryName,
   validateMenuName,
   type MenuGroup,
 } from '@/lib/menu-rules';
@@ -51,6 +58,15 @@ type Status = 'idle' | 'saving' | 'saved' | { error: string };
 
 /** Clave estable de un grupo: la categoría desconocida usa un id propio. */
 const groupKey = (categoryId: string | null) => categoryId ?? 'sin-categoria';
+
+/** Grupos del editor: categorías del menú en su orden, las nuevas al final y sus productos. */
+function menuGroupsFrom(
+  detail: MenuDetail,
+  categories: readonly Category[],
+  catalog: readonly Product[],
+): MenuGroup[] {
+  return groupMenuItems(detail.items, menuCategoryRefs(detail.categories, categories), catalog);
+}
 
 /** Detalle de un menú: nombre, locales asignados y la lista ordenable de productos. */
 export default function MenuEditor() {
@@ -66,7 +82,8 @@ export default function MenuEditor() {
   const [detail, setDetail] = useState<MenuDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [name, setName] = useState('');
-  const [rows, setRows] = useState<MenuItem[]>([]);
+  // Estado del editor: categorías del menú con su orden, nombre propio y productos.
+  const [groups, setGroups] = useState<MenuGroup[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedStoreIds, setSelectedStoreIds] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<Product[] | null>(null);
@@ -81,11 +98,16 @@ export default function MenuEditor() {
   const [status, setStatus] = useState<Status>('idle');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingStoreRemoval, setConfirmingStoreRemoval] = useState(false);
+  // Baja pendiente de confirmar: categoría completa (productId null) o su último producto.
+  const [pendingRemoval, setPendingRemoval] = useState<{ categoryId: string; productId: string | null } | null>(
+    null,
+  );
   const [limitError, setLimitError] = useState<string | null>(null);
 
-  // Se recalcula solo al cambiar los datos: agrupado del menú y candidatos por categoría.
-  const groups = useMemo(() => groupMenuItems(rows, categories, catalog ?? []), [rows, categories, catalog]);
-  const selectedIds = useMemo(() => new Set(rows.map((row) => row.product_id)), [rows]);
+  const selectedIds = useMemo(
+    () => new Set(groups.flatMap((group) => group.items.map((item) => item.product_id))),
+    [groups],
+  );
   const candidates = useMemo(
     () => (catalog ? filterMenuCandidates(catalog, [...selectedIds], query) : []),
     [catalog, selectedIds, query],
@@ -113,7 +135,7 @@ export default function MenuEditor() {
         if (!menu) return setFailed(true);
         setDetail(menu);
         setName(menu.name);
-        setRows(menu.items);
+        setGroups(menuGroupsFrom(menu, tenantCategories, products));
         setCategories(tenantCategories);
         setSelectedStoreIds(menu.stores.map((store) => store.store_id));
         setCatalog(products);
@@ -165,14 +187,26 @@ export default function MenuEditor() {
   }
 
   async function saveItems() {
+    const invalidName = groups
+      .filter((group) => group.category_id !== null)
+      .map((group) => validateMenuCategoryName(group.display_name ?? ''))
+      .find((message) => message !== null);
+    if (invalidName) return setStatus({ error: invalidName });
+    const duplicate = duplicateCategoryNameMessage(groups);
+    if (duplicate) return setStatus({ error: duplicate });
     setStatus('saving');
-    // Se guarda agrupado por categoría y con el orden interno, aunque el servidor haya devuelto otro orden.
-    const ordered = flattenMenuGroups(groupMenuItems(rows, categories, catalog ?? [])).map((row) => row.product_id);
+    // Un solo guardado: orden de categorías, nombre propio y productos. Los productos sin
+    // categoría no se envían: el menú los quita al guardar.
+    const payload = toMenuItemsPayload(groups);
     try {
-      const saved = await saveMenuItems(id, ordered);
-      // Solo productos: no pisar el nombre ni la selección de locales que todavía no se guardaron.
-      setDetail((current) => (current ? { ...current, items: saved.items, item_count: saved.item_count } : saved));
-      setRows(saved.items);
+      const saved = await saveMenuItems(id, payload);
+      // Solo productos y categorías: no pisar el nombre ni los locales que todavía no se guardaron.
+      setDetail((current) =>
+        current
+          ? { ...current, items: saved.items, item_count: saved.item_count, categories: saved.categories }
+          : saved,
+      );
+      setGroups(menuGroupsFrom(saved, categories, catalog ?? []));
       setLimitError(null);
       setStatus('saved');
     } catch (e) {
@@ -195,13 +229,8 @@ export default function MenuEditor() {
     setSelectedStoreIds((ids) => (ids.includes(storeId) ? ids.filter((id) => id !== storeId) : [...ids, storeId]));
   }
 
-  // Agrupa dentro del setter: dos toques rápidos sobre la lista no se pisan.
-  function updateGroups(update: (groups: MenuGroup[]) => MenuGroup[]) {
-    setRows((current) => flattenMenuGroups(update(groupMenuItems(current, categories, catalog ?? []))));
-  }
-
   function moveProduct(categoryId: string | null, productId: string, direction: -1 | 1) {
-    updateGroups((current) => {
+    setGroups((current) => {
       const group = current.find((candidate) => candidate.category_id === categoryId);
       const index = group ? group.items.findIndex((item) => item.product_id === productId) : -1;
       return index < 0 ? current : moveMenuItem(current, categoryId, index, direction);
@@ -210,7 +239,37 @@ export default function MenuEditor() {
 
   function removeProduct(categoryId: string | null, productId: string) {
     setLimitError(null);
-    updateGroups((current) => removeMenuItem(current, categoryId, productId));
+    setGroups((current) => removeMenuItem(current, categoryId, productId));
+  }
+
+  // Quitar el último producto deja la categoría sin nombre propio ni posición: confirma igual que la baja completa.
+  function requestRemoveProduct(categoryId: string | null, productId: string) {
+    if (categoryId !== null && removesCategoryWithLastItem(groups, categoryId, productId)) {
+      setPendingRemoval({ categoryId, productId });
+      return;
+    }
+    removeProduct(categoryId, productId);
+  }
+
+  function confirmRemoval() {
+    if (!pendingRemoval) return;
+    const { categoryId, productId } = pendingRemoval;
+    setPendingRemoval(null);
+    if (productId === null) removeCategory(categoryId);
+    else removeProduct(categoryId, productId);
+  }
+
+  function moveCategory(categoryId: string, direction: -1 | 1) {
+    setGroups((current) => moveMenuCategory(current, categoryId, direction));
+  }
+
+  function removeCategory(categoryId: string) {
+    setLimitError(null);
+    setGroups((current) => removeMenuCategory(current, categoryId));
+  }
+
+  function renameCategory(categoryId: string, displayName: string) {
+    setGroups((current) => setCategoryDisplayName(current, categoryId, displayName));
   }
 
   function togglePicked(productId: string, checked: boolean) {
@@ -228,11 +287,11 @@ export default function MenuEditor() {
 
   // Suma en lote con tope: si no entra nada, el error explica cuántos productos más sí entran.
   function addProducts(products: Product[]) {
-    const result = addProductsToMenu(rows, products, categories, catalog ?? []);
+    const result = addProductsToGroups(groups, products, categories);
     if (result.error) return setLimitError(result.error);
     setLimitError(null);
     if (result.added === 0) return;
-    setRows(result.items);
+    setGroups(result.groups);
     const added = new Set(products.map((product) => product.product_id));
     setPicked((current) => current.filter((id) => !added.has(id)));
   }
@@ -241,7 +300,8 @@ export default function MenuEditor() {
   const busy = status === 'saving';
 
   // Con listas grandes las categorías arrancan plegadas (ver MENU_COLLAPSE_AT).
-  const menuExpanded = groupsStartExpanded(rows.length);
+  const totalItems = groups.reduce((count, group) => count + group.items.length, 0);
+  const menuExpanded = groupsStartExpanded(totalItems);
   const candidatesExpanded = groupsStartExpanded(candidates.length);
 
   if (!canRead) {
@@ -288,7 +348,9 @@ export default function MenuEditor() {
     })
     .join(', ');
   const removedText = removed.map((storeId) => storeNames.get(storeId) ?? 'un local').join(', ');
-  const limit = menuItemLimitMessage(rows.length);
+  const limit = menuItemLimitMessage(totalItems);
+  const duplicateName = duplicateCategoryNameMessage(groups);
+  const orphanCount = menuOrphanItems(groups).length;
   const statusText =
     status === 'saving'
       ? 'Guardando...'
@@ -366,61 +428,125 @@ export default function MenuEditor() {
 
         <FormSection
           wide={wide}
-          title="Productos"
-          description={`Agrupados por categoría, como los ve el cliente. Hasta ${MAX_MENU_ITEMS} productos por menú.`}
+          title="Categorías y productos"
+          description={`Ordená las categorías del menú, poné un nombre propio o quitá las que no van. Hasta ${MAX_MENU_ITEMS} productos.`}
         >
           {groups.length === 0 ? <Text style={styles.hint}>Todavía no hay productos en este menú.</Text> : null}
-          {groups.map((group) => {
+          {groups.map((group, groupIndex) => {
             const key = groupKey(group.category_id);
             const expanded = openMenuGroups[key] ?? menuExpanded;
+            const next = groups[groupIndex + 1];
+            const removing = group.category_id !== null && pendingRemoval?.categoryId === group.category_id;
+            const lastProduct = pendingRemoval?.productId
+              ? group.items.find((row) => row.product_id === pendingRemoval.productId)
+              : undefined;
             return (
               <View key={key} style={styles.group}>
-                <GroupHeader
+                <MenuCategoryHeader
                   name={group.name}
                   count={group.items.length}
                   expanded={expanded}
+                  canUpdate={canUpdate}
+                  busy={busy}
+                  editable={group.category_id !== null}
+                  canMoveUp={groupIndex > 0}
+                  canMoveDown={Boolean(next && next.category_id !== null)}
                   onToggle={() => setOpenMenuGroups((current) => ({ ...current, [key]: !expanded }))}
+                  onMoveUp={() => group.category_id !== null && moveCategory(group.category_id, -1)}
+                  onMoveDown={() => group.category_id !== null && moveCategory(group.category_id, 1)}
+                  onRemove={() =>
+                    group.category_id !== null &&
+                    setPendingRemoval({ categoryId: group.category_id, productId: null })
+                  }
                 />
+                {group.category_id === null && group.items.length > 0 ? (
+                  <Text style={styles.hint}>
+                    Estos productos no tienen una categoría del comercio y se quitan del menú al guardar.
+                  </Text>
+                ) : null}
+                {removing ? (
+                  <ConfirmPanel
+                    message={
+                      pendingRemoval?.productId
+                        ? `${lastProduct?.name ?? 'Este producto'} es el último producto de ${group.name}. Si lo quitás, la categoría sale del menú y se pierden su nombre propio y su posición.`
+                        : `¿Quitar la categoría "${group.name}" del menú? Se quitan también ${
+                            group.items.length === 1 ? 'su producto' : `sus ${group.items.length} productos`
+                          } y su nombre propio; la categoría del comercio no se borra.`
+                    }
+                    confirmLabel={pendingRemoval?.productId ? 'Sí, quitar producto' : 'Sí, quitarla del menú'}
+                    onConfirm={confirmRemoval}
+                    onCancel={() => setPendingRemoval(null)}
+                  />
+                ) : null}
                 {expanded ? (
-                  <View style={styles.items}>
-                    {group.items.map((row, index) => (
-                      <View key={row.product_id} style={[styles.item, index > 0 && styles.itemDivider]}>
-                        <Text style={styles.position}>{index + 1}</Text>
-                        <View style={styles.info}>
-                          <Text numberOfLines={1} style={styles.itemName}>{row.name}</Text>
-                        </View>
-                        {canUpdate ? (
-                          <View style={styles.actions}>
-                            <IconButton
-                              icon="chevron-up"
-                              label={`Subir ${row.name} en ${group.name}`}
-                              disabled={index === 0 || busy}
-                              onPress={() => moveProduct(group.category_id, row.product_id, -1)}
-                            />
-                            <IconButton
-                              icon="chevron-down"
-                              label={`Bajar ${row.name} en ${group.name}`}
-                              disabled={index === group.items.length - 1 || busy}
-                              onPress={() => moveProduct(group.category_id, row.product_id, 1)}
-                            />
-                            <IconButton
-                              icon="close"
-                              label={`Quitar ${row.name} de ${group.name}`}
-                              disabled={busy}
-                              onPress={() => removeProduct(group.category_id, row.product_id)}
-                            />
+                  <>
+                    {group.category_id !== null && canUpdate ? (
+                      <TextField
+                        accessibilityLabel={`Nombre de la categoría ${group.tenant_name} en este menú`}
+                        placeholder={`${group.tenant_name} (nombre del comercio)`}
+                        value={group.display_name ?? ''}
+                        onChangeText={(value) => group.category_id !== null && renameCategory(group.category_id, value)}
+                        editable={!busy}
+                        maxLength={80}
+                      />
+                    ) : null}
+                    <View style={styles.items}>
+                      {group.items.map((row, index) => (
+                        <View key={row.product_id} style={[styles.item, index > 0 && styles.itemDivider]}>
+                          <Text style={styles.position}>{index + 1}</Text>
+                          <View style={styles.info}>
+                            <Text numberOfLines={1} style={styles.itemName}>{row.name}</Text>
                           </View>
-                        ) : null}
-                      </View>
-                    ))}
-                  </View>
+                          {canUpdate ? (
+                            <View style={styles.actions}>
+                              <IconButton
+                                icon="chevron-up"
+                                label={`Subir ${row.name} en ${group.name}`}
+                                disabled={index === 0 || busy}
+                                onPress={() => moveProduct(group.category_id, row.product_id, -1)}
+                              />
+                              <IconButton
+                                icon="chevron-down"
+                                label={`Bajar ${row.name} en ${group.name}`}
+                                disabled={index === group.items.length - 1 || busy}
+                                onPress={() => moveProduct(group.category_id, row.product_id, 1)}
+                              />
+                              <IconButton
+                                icon="close"
+                                label={`Quitar ${row.name} de ${group.name}`}
+                                disabled={busy}
+                                onPress={() => requestRemoveProduct(group.category_id, row.product_id)}
+                              />
+                            </View>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+                  </>
                 ) : null}
               </View>
             );
           })}
+          {duplicateName ? (
+            <Text accessibilityRole="alert" style={styles.error}>{duplicateName}</Text>
+          ) : null}
+          {orphanCount > 0 ? (
+            <Text style={styles.warning}>
+              {orphanCount === 1
+                ? 'Hay 1 producto sin categoría del comercio: se quita del menú al guardar.'
+                : `Hay ${orphanCount} productos sin categoría del comercio: se quitan del menú al guardar.`}
+            </Text>
+          ) : null}
           {limit ? <Text style={styles.hint}>{limit}</Text> : null}
           {canUpdate ? (
-            <Button title="Guardar productos" variant="secondary" size="compact" onPress={() => void saveItems()} disabled={busy} style={styles.start} />
+            <Button
+              title="Guardar productos"
+              variant="secondary"
+              size="compact"
+              onPress={() => void saveItems()}
+              disabled={busy || duplicateName !== null}
+              style={styles.start}
+            />
           ) : null}
         </FormSection>
 
@@ -528,18 +654,97 @@ export default function MenuEditor() {
   );
 }
 
-function IconButton({ icon, label, disabled, onPress }: { icon: 'chevron-up' | 'chevron-down' | 'close'; label: string; disabled?: boolean; onPress: () => void }) {
+function IconButton({
+  icon,
+  label,
+  disabled,
+  onPress,
+}: {
+  icon: 'chevron-up' | 'chevron-down' | 'close' | 'trash-outline';
+  label: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const { focusProps, ringStyle } = useFocusRing();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
       hitSlop={4}
-      style={({ hovered }) => [styles.icon, hovered && !disabled && styles.iconHover, disabled && styles.off]}
+      {...focusProps}
+      style={({ hovered }) => [styles.icon, hovered && !disabled && styles.iconHover, ringStyle, disabled && styles.off]}
     >
       <Ionicons name={icon} size={18} color={Colors.ink} />
     </Pressable>
+  );
+}
+
+/** Encabezado de una categoría del menú: plegado, flechas de orden y quitar. */
+function MenuCategoryHeader({
+  name,
+  count,
+  expanded,
+  canUpdate,
+  busy,
+  editable,
+  canMoveUp,
+  canMoveDown,
+  onToggle,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+}: {
+  name: string;
+  count: number;
+  expanded: boolean;
+  canUpdate: boolean;
+  busy: boolean;
+  /** Falso en "Sin categoría": no se ordena, no se renombra ni se quita. */
+  editable: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onToggle: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+}) {
+  const { focusProps, ringStyle } = useFocusRing();
+  const noun = count === 1 ? 'producto' : 'productos';
+  return (
+    <View style={styles.groupBar}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${name}, ${count} ${noun}`}
+        accessibilityState={{ expanded }}
+        onPress={onToggle}
+        {...focusProps}
+        style={({ hovered }) => [styles.groupToggle, hovered && styles.groupHeadHover, ringStyle]}
+      >
+        <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
+        <Text style={styles.groupName}>{name}</Text>
+        <Text style={styles.groupCount}>{`${count} ${noun}`}</Text>
+      </Pressable>
+      {canUpdate && editable ? (
+        <View style={styles.actions}>
+          <IconButton icon="chevron-up" label={`Subir la categoría ${name}`} disabled={busy || !canMoveUp} onPress={onMoveUp} />
+          <IconButton
+            icon="chevron-down"
+            label={`Bajar la categoría ${name}`}
+            disabled={busy || !canMoveDown}
+            onPress={onMoveDown}
+          />
+          <IconButton
+            icon="trash-outline"
+            label={`Quitar la categoría ${name} del menú`}
+            disabled={busy}
+            onPress={onRemove}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -567,6 +772,15 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   start: { alignSelf: 'flex-start' },
   group: { gap: Spacing.sm },
+  groupBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    minHeight: Layout.minTouchTarget,
+    paddingRight: Spacing.xs,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.subtle,
+  },
   groupHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -575,6 +789,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
     borderRadius: Radius.sm,
     backgroundColor: Colors.subtle,
+  },
+  groupToggle: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: Layout.minTouchTarget,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.sm,
   },
   groupHeadHover: { backgroundColor: Colors.border },
   groupName: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
