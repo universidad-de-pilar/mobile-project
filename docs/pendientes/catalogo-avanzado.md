@@ -57,6 +57,7 @@ El tamaño es relativo (S, M, L, XL) y preliminar; la estimación en horas sale 
 | F4.1 | Orden, nombre y composición de categorías por menú | S-M | F4 | No |
 | F5 | Variantes y modificadores (grupos de opciones) | L-XL | F3 | Sí: líneas con opciones |
 | F6 | Combos y sus hijos | XL | F5 | Sí: líneas jerárquicas |
+| F7 | Importación de catálogo por API (upsert asíncrono para integraciones) | XL | F6 (entidades completas) | No |
 
 Notas del orden:
 
@@ -74,6 +75,8 @@ flowchart LR
     F3 --> F5[F5 Variantes y modificadores]
     D2{{D2 Dueño del catálogo}} --> F4[F4 Menús]
     F5 --> F6[F6 Combos]
+    F4 --> F7[F7 Importación de catálogo]
+    F6 --> F7
 ```
 
 ## Decisiones
@@ -108,6 +111,69 @@ flowchart LR
 | Cambiar `order_items` dos veces (F5 y F6) | Dos migraciones y dos cambios de contrato | Diseñar D8 completo (opciones y combos) en F5 aunque los combos se implementen en F6 |
 | Pérdida de integridad del total con precios condicionales | Cobro incorrecto | El servidor sigue siendo la única fuente del precio; pruebas de precio vigente en bordes de franja y vigencia |
 | Pedidos históricos ilegibles tras el cambio | Reportes y métricas rotos | Las líneas guardan snapshot completo; los pedidos viejos quedan como líneas simples |
+
+## Temas a evaluar en el análisis de F6
+
+Relevados después del análisis de F5. Ninguno está decidido; el análisis de F6 debe resolverlos o descartarlos explícitamente.
+
+| Tema | Por qué importa con combos | Nota |
+| --- | --- | --- |
+| Agotado y disponibilidad de los hijos de un combo | Un hijo agotado en el local (`product_store_sold_out`) o fuera de franja (F2) deja el combo inconsistente. | Regla, no entidad. Opciones: el combo queda no disponible, o se ofrece sin ese hijo o con un reemplazo. Debe aplicarse igual en el catálogo público y en `placeOrder`. |
+| Estación de cocina o ruteo de producción | Un combo se reparte en hijos que preparan sectores distintos (cocina, barra); sin estación la comanda no sabe a quién mandar cada línea. | Excluida en el alcance. Hoy no hay KDS; confirmar que el modelo de líneas hijas permite agregarla después sin rehacerlo. |
+| Alícuota de IVA por producto | Si se emite factura electrónica, se exige por ítem y el precio del combo debe repartirse entre hijos con alícuotas posiblemente distintas. | Excluida en el alcance. Depende de si el sistema va a facturar; decisión de negocio. |
+| Nota libre por línea del pedido | Permite indicaciones por ítem o por hijo ("sin sal", "bien cocido"); hoy solo existe la nota del pedido. | Requiere una columna en `order_items`. Choca con el objetivo de no volver a migrar `order_items` en F6 (D8, F5-D-5): si se quiere, conviene sumarla a `019` antes de aplicar F5. |
+| Modalidad de entrega (salón, para llevar, delivery) | Algunos productos o combos no se ofrecen en todas las modalidades. | Distinto del precio por canal (excluido). Verificar si `orders` ya registra la modalidad. |
+| Productos sugeridos (venta cruzada) | Ofrecer bebida o postre al agregar un producto o combo. | Relación producto a producto; puede ir al backlog. |
+| IDs externos por producto | Integraciones con agregadores o POS. | Solo si hay una integración concreta. |
+| Restricción de edad y tiempo de preparación | Bebidas alcohólicas; estimación de demora del pedido. | Atributos chicos; solo si el negocio los pide. |
+
+## F7: importación de catálogo por API
+
+### Objetivo
+
+Un endpoint de upsert que permita a otro sistema (POS, ERP, agregador o una migración desde otra plataforma) dar de alta y actualizar el catálogo completo de un tenant en una sola solicitud, procesada de forma asíncrona. Debe cubrir todas las entidades del catálogo: categorías, productos, etiquetas, franjas de disponibilidad, precios condicionados, grupos de opciones y opciones, combos e hijos, y menús con sus categorías y locales.
+
+### Situación actual (verificada al registrar F7)
+
+- No hay infraestructura de trabajos asíncronos: `backend/package.json` no tiene librería de colas ni de tareas programadas, y no hay Redis.
+- No hay autenticación para sistemas externos: el único acceso no humano es el webhook de Mercado Pago (`backend/src/payments/api/webhooks.controller.ts`), validado con un secreto propio. El resto del API usa sesión de usuario con permisos.
+- Claves naturales existentes: SKU único por tenant sin distinguir mayúsculas (`003`, obligatorio desde `004`), nombre de categoría único por tenant (F4-D-2) y códigos estables de etiquetas (D5). Grupos de opciones, menús y combos no tienen clave externa.
+- Los scripts SQL se aplican a mano (`docs/modelo-datos.md`, sección 8).
+
+### Flujo previsto (a confirmar en el análisis)
+
+1. El sistema externo envía `POST` con el catálogo y recibe `202` con el identificador de la importación.
+2. Un proceso en segundo plano valida y aplica el upsert entidad por entidad, respetando dependencias (categorías y etiquetas, luego productos, precios y franjas, grupos de opciones, combos y menús).
+3. El sistema externo consulta el estado y el resultado con `GET` (pendiente, en curso, terminada, terminada con errores, fallida), con el detalle de errores por ítem.
+
+### Decisiones pendientes
+
+| ID | Decisión | Estado | Recomendación preliminar y motivo |
+| --- | --- | --- | --- |
+| D11 | Autenticación de sistemas externos | PENDIENTE | Credencial de integración por tenant (API key con hash guardado, permisos acotados, revocable y con último uso). Alternativa: usuario de servicio con sesión; mezcla personas e integraciones y complica la rotación. Es un cambio de seguridad. |
+| D12 | Mecanismo asíncrono | PENDIENTE | Tabla de importaciones en Postgres y un worker en el mismo backend que toma trabajos con `FOR UPDATE SKIP LOCKED`; no suma infraestructura. Alternativas: BullMQ con Redis (dependencia e infraestructura nuevas) o pg-boss (dependencia nueva). |
+| D13 | Identidad para el upsert | PENDIENTE | SKU para productos y una referencia externa (`external_ref`, única por tenant y entidad) para el resto. Alternativa: solo claves naturales (nombre); fallan en los renombres. |
+| D14 | Semántica: upsert parcial o sincronización completa | PENDIENTE | Por defecto solo crea y actualiza; lo que no viene en la solicitud no se toca. Una sincronización completa (archivar lo ausente) sería un modo explícito, por el riesgo de borrar catálogo por un payload incompleto. |
+| D15 | Atomicidad | PENDIENTE | A definir entre todo o nada (una transacción; más simple y predecible, pero un error bloquea todo) y por entidad con reporte de errores por ítem (más tolerante, deja el catálogo parcialmente actualizado). |
+| D16 | Imágenes | PENDIENTE | A definir: URL que el backend descarga (riesgo SSRF; requiere validación, tamaño máximo y tiempo de espera) o imágenes fuera de la importación. |
+| D17 | Límites e idempotencia | PENDIENTE | Tamaño máximo del payload y de entidades por importación, una importación en curso por tenant, cabecera `Idempotency-Key` para reintentos y retención acotada de resultados. Aviso de fin opcional (webhook saliente) a evaluar. |
+| D18 | Contrato | PENDIENTE | Formato JSON propio y versionado, independiente de los DTO del backoffice, para que la evolución interna no rompa a los integradores. |
+
+### Fuera de alcance de F7 (preliminar)
+
+- Agotado por local: es un estado operativo, no catálogo.
+- Exportación del catálogo y conectores específicos para cada sistema externo.
+- Importación por archivo (CSV o Excel) desde el backoffice: podría reutilizar el mismo proceso más adelante.
+
+### Riesgos
+
+| Riesgo | Impacto | Mitigación |
+| --- | --- | --- |
+| Importación que pisa ediciones hechas en el backoffice | Pérdida de cambios del comercio | Documentar que el sistema externo es la fuente de verdad de lo que envía; upsert parcial por defecto (D14) |
+| Importaciones grandes que degradan el API | Latencia en el catálogo público y en pedidos | Procesamiento en segundo plano, lotes acotados y una importación por tenant a la vez (D17) |
+| El catálogo público cambia mientras se aplica la importación | Clientes que ven un catálogo a medias | Depende de D15; con aplicación por entidad, el catálogo puede quedar parcialmente actualizado durante la importación |
+| Credenciales de integración filtradas | Alteración del catálogo de un tenant | Hash de la clave, permisos acotados a importación, revocación y registro de uso (D11) |
+| Contrato acoplado a F5/F6 | Cambios en opciones o combos rompen a los integradores | Contrato versionado (D18) y F7 después de F6 |
 
 ## Próximo paso
 
