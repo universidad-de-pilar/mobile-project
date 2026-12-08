@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { OrderStatus } from "../domain/order-status";
 import {
-    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderDetail, OrderListFilter, OrderPriceSlot, OrderProduct, OrderProductPrice, OrderProductSlot, OrderStore, OrderSummary,
+    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderDetail, OrderListFilter, OrderOption, OrderPriceSlot, OrderProduct, OrderProductOptionGroup, OrderProductPrice, OrderProductSlot, OrderStore, OrderSummary,
 } from "../domain/order.repository";
 
 class PostgreOrderTransaction implements IOrderTransaction {
@@ -67,6 +67,30 @@ class PostgreOrderTransaction implements IOrderTransaction {
         return rows.map((row: OrderPriceSlot) => ({ ...row, start: row.start.slice(0, 5), end: row.end.slice(0, 5) }));
     }
 
+    // Grupos asignados a los productos del pedido, en el orden del producto (sin N+1).
+    findProductOptionGroups(tenantId: string, productIds: string[]): Promise<OrderProductOptionGroup[]> {
+        if (productIds.length === 0) return Promise.resolve([]);
+        return this.manager.query<OrderProductOptionGroup[]>(
+            `SELECT pog.product_id, og.group_id, og.name AS group_name, og.kind, og.selection_type, og.min_select, og.max_select
+             FROM product_option_groups pog
+             JOIN option_groups og ON og.group_id = pog.group_id AND og.tenant_id = pog.tenant_id
+             WHERE pog.tenant_id = $1 AND pog.product_id = ANY($2::uuid[])
+             ORDER BY pog.product_id, pog.sort_order, pog.group_id`,
+            [tenantId, productIds],
+        );
+    }
+
+    // Opciones de los grupos asignados (activas e inactivas), en el orden canonico del contrato.
+    findOptions(tenantId: string, groupIds: string[]): Promise<OrderOption[]> {
+        if (groupIds.length === 0) return Promise.resolve([]);
+        return this.manager.query<OrderOption[]>(
+            `SELECT option_id, group_id, name, price_delta, is_active, max_quantity
+             FROM options WHERE tenant_id = $1 AND group_id = ANY($2::uuid[])
+             ORDER BY group_id, sort_order, option_id`,
+            [tenantId, groupIds],
+        );
+    }
+
     async isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean> {
         const rows = await this.manager.query(
             'SELECT 1 FROM screens WHERE screen_id = $1 AND tenant_id = $2 AND store_id = $3 AND is_active = true LIMIT 1',
@@ -98,21 +122,36 @@ class PostgreOrderTransaction implements IOrderTransaction {
         return rows[0];
     }
 
-    // line_total is a generated column: never inserted.
+    // line_total is a generated column: never inserted. Un solo INSERT por lote (unnest), padres antes que hijas.
     async insertItems(tenantId: string, orderId: string, items: NewOrderItem[]): Promise<void> {
-        for (const item of items) {
-            await this.manager.query(
-                `INSERT INTO order_items (order_id, line_number, tenant_id, product_id, product_name, unit_price, quantity)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                [orderId, item.line_number, tenantId, item.product_id, item.product_name, item.unit_price, item.quantity],
-            );
-        }
+        if (items.length === 0) return;
+        await this.manager.query(
+            `INSERT INTO order_items (order_id, line_number, tenant_id, line_type, parent_line_number, group_id, group_name, option_id, product_id, product_name, unit_price, quantity)
+             SELECT $1, v.line_number, $2, v.line_type, v.parent_line_number, v.group_id, v.group_name, v.option_id, v.product_id, v.product_name, v.unit_price, v.quantity
+             FROM unnest(
+                 $3::smallint[], $4::text[], $5::smallint[], $6::uuid[], $7::text[], $8::uuid[], $9::uuid[], $10::text[], $11::numeric[], $12::smallint[]
+             ) AS v(line_number, line_type, parent_line_number, group_id, group_name, option_id, product_id, product_name, unit_price, quantity)
+             ORDER BY v.line_number`,
+            [
+                orderId, tenantId,
+                items.map((item) => item.line_number),
+                items.map((item) => item.line_type),
+                items.map((item) => item.parent_line_number),
+                items.map((item) => item.group_id),
+                items.map((item) => item.group_name),
+                items.map((item) => item.option_id),
+                items.map((item) => item.product_id),
+                items.map((item) => item.product_name),
+                items.map((item) => item.unit_price),
+                items.map((item) => item.quantity),
+            ],
+        );
     }
 }
 
 const SUMMARY_SELECT = `
     SELECT o.order_id, o.order_number, o.store_id, o.status, o.customer_name, o.note, o.total,
-           (SELECT count(*)::int FROM order_items i WHERE i.order_id = o.order_id) AS items_count,
+           (SELECT count(*)::int FROM order_items i WHERE i.order_id = o.order_id AND i.line_type = 'product') AS items_count,
            CASE WHEN s.screen_id IS NULL THEN NULL
                 ELSE json_build_object('screen_id', s.screen_id, 'name', s.name) END AS source_screen,
            json_build_object(
@@ -184,7 +223,7 @@ export class PostgreOrderRepository implements IOrderRepository {
         );
         if (!rows[0]) return null;
         const items = await executor.query(
-            `SELECT line_number, product_id, product_name, unit_price, quantity, line_total
+            `SELECT line_number, line_type, parent_line_number, group_name, option_id, product_id, product_name, unit_price, quantity, line_total
              FROM order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY line_number`,
             [tenantId, orderId],
         );

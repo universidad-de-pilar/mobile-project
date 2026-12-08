@@ -1,5 +1,6 @@
 import { Transform, Type } from "class-transformer";
 import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, Length, ValidateIf, ValidateNested, Matches, MaxLength } from "class-validator";
+import { MAX_GROUPS_PER_PRODUCT } from "src/option-groups/domain/option-group.entity";
 import { AvailabilitySlotDto } from "src/shared/api/availability-slot.dto";
 import { PriceDto } from "src/shared/api/price.dto";
 import { MAX_PRICES_PER_PRODUCT } from "src/shared/domain/pricing";
@@ -64,6 +65,13 @@ export class CreateProductDto {
     @ValidateNested({ each: true })
     @Type(() => PriceDto)
     prices?: PriceDto[];
+
+    // Grupos de opciones del tenant; el orden del arreglo es el sort_order del producto.
+    @IsOptional()
+    @IsArray()
+    @IsUUID('all', { each: true })
+    @ArrayMaxSize(MAX_GROUPS_PER_PRODUCT)
+    option_groups?: string[];
 }
 
 export class UpdateProductDto {
@@ -111,6 +119,13 @@ export class UpdateProductDto {
     @ValidateNested({ each: true })
     @Type(() => PriceDto)
     prices?: PriceDto[];
+
+    // undefined = sin cambios; [] = quitar todos; null = 400.
+    @IsDefinedIfSent()
+    @IsArray()
+    @IsUUID('all', { each: true })
+    @ArrayMaxSize(MAX_GROUPS_PER_PRODUCT)
+    option_groups?: string[];
 }
 
 // Agotado por local: true = INSERT idempotente, false = DELETE. Sold_out es obligatorio.

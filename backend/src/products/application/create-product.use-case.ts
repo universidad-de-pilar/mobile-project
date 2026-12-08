@@ -4,6 +4,7 @@ import { validateSlots, type AvailabilitySlot } from "src/shared/domain/schedule
 import { PRODUCT_REPOSITORY, type IProductRepository } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
 import { assertPositivePrice, categoryNotFound, skuAlreadyExists } from "../domain/product.errors";
+import { assertOptionGroupAssignment, assertOwnedOptionGroups } from "../domain/product-option-groups";
 import { validateTagCodes } from "../domain/product-tag";
 
 @Injectable()
@@ -17,7 +18,7 @@ export class CreateProductUseCase {
     async execute(tenantId: string, data: {
         category_id: string; name: string; description?: string;
         price: string; sku: string; tags?: string[]; slots?: AvailabilitySlot[];
-        prices?: ConditionalPriceInput[];
+        prices?: ConditionalPriceInput[]; option_groups?: string[];
     }){
 
         assertPositivePrice(data.price);
@@ -43,6 +44,13 @@ export class CreateProductUseCase {
         const slots = data.slots ?? [];
         validateSlots(slots);
 
+        // Ausente equivale a producto sin grupos; el orden del arreglo es el sort_order.
+        const optionGroupIds = data.option_groups ?? [];
+        assertOptionGroupAssignment(optionGroupIds);
+        if (optionGroupIds.length > 0){
+            assertOwnedOptionGroups(optionGroupIds, await this.productRepository.findOwnedOptionGroups(tenantId, optionGroupIds));
+        }
+
         // El tope de 200 pasa a ser por menu (PUT /menus/:id/items); el alta ya no lo aplica.
         const product = await this.productRepository.create(tenantId, {
             category_id: data.category_id,
@@ -53,6 +61,7 @@ export class CreateProductUseCase {
             tag_codes,
             slots,
             prices,
+            option_group_ids: optionGroupIds,
         });
 
         return toProductResponse(product);

@@ -4,9 +4,12 @@ import { validateSlots } from "src/shared/domain/schedule";
 import { PRODUCT_REPOSITORY, type IProductRepository, type UpdateProductData } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
 import { assertPositivePrice, categoryNotFound, productNotFound, skuAlreadyExists, skuRequired } from "../domain/product.errors";
+import { assertOptionGroupAssignment, assertOwnedOptionGroups } from "../domain/product-option-groups";
 import { validateTagCodes } from "../domain/product-tag";
 
-export type UpdateProductInput = Omit<UpdateProductData, 'tag_codes' | 'prices'> & { tags?: string[]; prices?: ConditionalPriceInput[] };
+export type UpdateProductInput = Omit<UpdateProductData, 'tag_codes' | 'prices' | 'option_group_ids'> & {
+    tags?: string[]; prices?: ConditionalPriceInput[]; option_groups?: string[];
+};
 
 @Injectable()
 export class UpdateProductUseCase {
@@ -18,14 +21,14 @@ export class UpdateProductUseCase {
 
     async execute(tenantId: string, productId: string, data: UpdateProductInput){
 
-        const { tags, ...fields } = data;
+        const { tags, option_groups, ...fields } = data;
 
         // Undefined keys must not reach the repository: TypeORM would bind them as NULL.
         const changes = Object.fromEntries(
             Object.entries({ ...fields, name: fields.name?.trim(), sku: fields.sku?.trim() }).filter(([, value]) => value !== undefined),
         ) as UpdateProductData;
 
-        if (Object.keys(changes).length === 0 && tags === undefined){
+        if (Object.keys(changes).length === 0 && tags === undefined && option_groups === undefined){
             throw new BadRequestException({ statusCode: 400, message: 'At least one field is required', error: 'Bad Request' });
         }
 
@@ -71,6 +74,15 @@ export class UpdateProductUseCase {
             }
             validatePrices(prices);
             changes.prices = prices;
+        }
+
+        // Grupos: undefined = sin cambios; [] = quitar todos. El FOR UPDATE del producto serializa la asignacion.
+        if (option_groups !== undefined){
+            assertOptionGroupAssignment(option_groups);
+            if (option_groups.length > 0){
+                assertOwnedOptionGroups(option_groups, await this.productRepository.findOwnedOptionGroups(tenantId, option_groups));
+            }
+            changes.option_group_ids = option_groups;
         }
 
         const product = await this.productRepository.update(tenantId, productId, changes);

@@ -9,6 +9,7 @@ import { ProductsModule } from './products/products.module';
 import { CatalogThemeModule } from './catalog-theme/catalog-theme.module';
 import { CategoriesModule } from './categories/categories.module';
 import { MenusModule } from './menus/menus.module';
+import { OptionGroupsModule } from './option-groups/option-groups.module';
 import { OrdersModule } from './orders/orders.module';
 import { PaymentsModule } from './payments/payments.module';
 import { ScreensModule } from './screens/screens.module';
@@ -57,6 +58,7 @@ import { dbSsl } from './db/db-ssl';
     CatalogThemeModule,
     CategoriesModule,
     MenusModule,
+    OptionGroupsModule,
     OrdersModule,
     PaymentsModule,
     ScreensModule,

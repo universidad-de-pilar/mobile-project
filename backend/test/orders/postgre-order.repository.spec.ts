@@ -109,6 +109,82 @@ describe('PostgreOrderRepository', () => {
     });
   });
 
+  describe('grupos y opciones del pedido', () => {
+    const groupLink = {
+      product_id: 'p1',
+      group_id: 'g1',
+      group_name: 'Tamaño',
+      kind: 'variant',
+      selection_type: 'single',
+      min_select: 1,
+      max_select: 1,
+    };
+
+    it('findProductOptionGroups filtra por tenant y lote y ordena por producto y sort_order', async () => {
+      manager.query.mockResolvedValue([groupLink]);
+
+      const rows = await repository.transaction((tx) =>
+        tx.findProductOptionGroups('t1', ['p1', 'p2']),
+      );
+
+      const [sql, params] = manager.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(sql).toContain('FROM product_option_groups pog');
+      expect(sql).toContain('JOIN option_groups og');
+      expect(sql).toContain('og.name AS group_name');
+      expect(sql).toContain('pog.tenant_id = $1');
+      expect(sql).toContain('pog.product_id = ANY($2::uuid[])');
+      expect(sql).toContain(
+        'ORDER BY pog.product_id, pog.sort_order, pog.group_id',
+      );
+      expect(params).toEqual(['t1', ['p1', 'p2']]);
+      expect(rows).toEqual([groupLink]);
+    });
+
+    it('findProductOptionGroups sin productos no consulta', async () => {
+      await expect(
+        repository.transaction((tx) => tx.findProductOptionGroups('t1', [])),
+      ).resolves.toEqual([]);
+      expect(manager.query).not.toHaveBeenCalled();
+    });
+
+    it('findOptions filtra por tenant y lote y ordena por grupo, sort_order y option_id', async () => {
+      const option = {
+        option_id: 'o1',
+        group_id: 'g1',
+        name: 'Grande',
+        price_delta: '500.00',
+        is_active: true,
+        max_quantity: 1,
+      };
+      manager.query.mockResolvedValue([option]);
+
+      const rows = await repository.transaction((tx) =>
+        tx.findOptions('t1', ['g1', 'g2']),
+      );
+
+      const [sql, params] = manager.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(sql).toContain('FROM options');
+      expect(sql).toContain('tenant_id = $1');
+      expect(sql).toContain('group_id = ANY($2::uuid[])');
+      expect(sql).toContain('ORDER BY group_id, sort_order, option_id');
+      expect(params).toEqual(['t1', ['g1', 'g2']]);
+      expect(rows).toEqual([option]);
+    });
+
+    it('findOptions sin grupos no consulta', async () => {
+      await expect(
+        repository.transaction((tx) => tx.findOptions('t1', [])),
+      ).resolves.toEqual([]);
+      expect(manager.query).not.toHaveBeenCalled();
+    });
+  });
+
   describe('insertOrder', () => {
     const order = {
       store_id: 's1', order_number: 7, source_screen_id: null, customer_name: null, note: null, total: '10.00',
@@ -201,6 +277,62 @@ describe('PostgreOrderRepository', () => {
 
       expect(tx.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE orders SET status = $3'), ['t1', 'o1', 'cancelada', 'u1', 'generada']);
       expect(dataSource.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('insertItems por lote', () => {
+    const parent = {
+      line_number: 1, line_type: 'product' as const, parent_line_number: null, group_id: null, group_name: null,
+      option_id: null, product_id: 'p1', product_name: 'Pizza', unit_price: '1500.00', quantity: 2,
+    };
+    const child = {
+      line_number: 2, line_type: 'option' as const, parent_line_number: 1, group_id: 'g1', group_name: 'Tamaño',
+      option_id: 'o1', product_id: null, product_name: 'Grande', unit_price: '500.00', quantity: 2,
+    };
+
+    it('debe insertar todas las lineas con un solo INSERT ... SELECT unnest, padres antes que hijas', async () => {
+      manager.query.mockResolvedValue([]);
+
+      await repository.transaction((tx) => tx.insertItems('t1', 'o1', [parent, child]));
+
+      expect(manager.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('INSERT INTO order_items');
+      expect(sql).toContain('FROM unnest(');
+      expect(sql).toContain('ORDER BY v.line_number');
+      expect(sql).not.toContain('line_total');
+      expect(params).toEqual([
+        'o1', 't1',
+        [1, 2], ['product', 'option'], [null, 1], [null, 'g1'], [null, 'Tamaño'], [null, 'o1'],
+        ['p1', null], ['Pizza', 'Grande'], ['1500.00', '500.00'], [2, 2],
+      ]);
+    });
+
+    it('sin lineas no debe consultar', async () => {
+      await repository.transaction((tx) => tx.insertItems('t1', 'o1', []));
+
+      expect(manager.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lectura jerarquica', () => {
+    it('items_count cuenta solo lineas product', async () => {
+      dataSource.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([]);
+
+      await repository.list('t1', { store_id: 's1', offset: 0, limit: 20 });
+
+      const [sql] = dataSource.query.mock.calls[1];
+      expect(sql).toContain("i.line_type = 'product'");
+    });
+
+    it('findById lee line_type, parent_line_number, group_name y option_id en orden de linea', async () => {
+      dataSource.query.mockResolvedValueOnce([{ order_id: 'o1' }]).mockResolvedValueOnce([]);
+
+      await repository.findById('t1', 'o1');
+
+      const [sql] = dataSource.query.mock.calls[1];
+      expect(sql).toContain('line_type, parent_line_number, group_name, option_id');
+      expect(sql).toContain('ORDER BY line_number');
     });
   });
 });

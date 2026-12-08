@@ -10,6 +10,8 @@ describe('CreateOrderUseCase', () => {
     findCategorySlots: jest.fn(),
     findProductPrices: jest.fn(),
     findProductPriceSlots: jest.fn(),
+    findProductOptionGroups: jest.fn(),
+    findOptions: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -31,6 +33,8 @@ describe('CreateOrderUseCase', () => {
     tx.findCategorySlots.mockResolvedValue([]);
     tx.findProductPrices.mockResolvedValue([]);
     tx.findProductPriceSlots.mockResolvedValue([]);
+    tx.findProductOptionGroups.mockResolvedValue([]);
+    tx.findOptions.mockResolvedValue([]);
     tx.isActiveScreen.mockResolvedValue(true);
     tx.nextOrderNumber.mockResolvedValue(123);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });
@@ -67,8 +71,8 @@ describe('CreateOrderUseCase', () => {
       total: '11500.00', payment_method: 'cash', payment_status: 'pendiente',
     });
     expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', [
-      { line_number: 1, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
-      { line_number: 2, product_id: 'p2', product_name: 'Sándwich', unit_price: '8500.00', quantity: 1 },
+      { line_number: 1, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
+      { line_number: 2, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p2', product_name: 'Sándwich', unit_price: '8500.00', quantity: 1 },
     ]);
     expect(result).toMatchObject({
       order_id: 'o1', order_number: 123, status: 'generada', store: { name: 'Palermo', slug: 'palermo' },
@@ -76,8 +80,8 @@ describe('CreateOrderUseCase', () => {
       payment: { method: 'cash', status: 'pendiente' },
     });
     expect(result.items).toEqual([
-      { line_number: 1, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2, line_total: '3000.00' },
-      { line_number: 2, product_id: 'p2', product_name: 'Sándwich', unit_price: '8500.00', quantity: 1, line_total: '8500.00' },
+      { line_number: 1, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2, line_total: '3000.00' },
+      { line_number: 2, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p2', product_name: 'Sándwich', unit_price: '8500.00', quantity: 1, line_total: '8500.00' },
     ]);
   });
 
@@ -89,6 +93,27 @@ describe('CreateOrderUseCase', () => {
       'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\nTotal: $11.500,00',
     );
     expect(whatsapp_parts[0].url).toMatch(/^https:\/\/wa\.me\/5491112345678\?text=/);
+  });
+
+  it('debe registrar las opciones como lineas hijas y mostrarlas indentadas en WhatsApp', async () => {
+    tx.findProductOptionGroups.mockResolvedValue([
+      { product_id: 'p1', group_id: 'g1', group_name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+      { product_id: 'p1', group_id: 'g2', group_name: 'Extras', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2 },
+    ]);
+    tx.findOptions.mockResolvedValue([
+      { option_id: 'o1', group_id: 'g1', name: 'Grande', price_delta: '500.00', is_active: true, max_quantity: 1 },
+      { option_id: 'o2', group_id: 'g2', name: 'Sin cebolla', price_delta: '0.00', is_active: true, max_quantity: 1 },
+    ]);
+
+    const result = await useCase.execute('t1', 'palermo', {
+      items: [{ product_id: 'p1', quantity: 2, options: [{ option_id: 'o1' }, { option_id: 'o2' }] }],
+    });
+
+    expect(result.total).toBe('4000.00');
+    expect(result.items.map((line: any) => line.line_type)).toEqual(['product', 'option', 'option']);
+    expect(result.whatsapp_parts[0].text).toContain(
+      '2 x Agua 500 ml — $3.000,00\n  + Grande ×2 — $1.000,00\n  · Sin cebolla — $0,00',
+    );
   });
 
   it('debe usar el unico medio ofrecido si no se envia payment_method', async () => {

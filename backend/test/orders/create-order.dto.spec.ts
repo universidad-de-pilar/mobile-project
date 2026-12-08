@@ -24,9 +24,28 @@ describe('CreateOrderDto', () => {
     await expect(validate({ items: Array.from({ length: 50 }, (_, i) => item(i + 1)) })).resolves.toBeDefined();
   });
 
-  it('debe rechazar el mismo producto repetido y product_id que no es uuid', async () => {
-    await expect(validate({ items: [item(1), item(1)] })).rejects.toMatchObject({ status: 400 });
+  it('debe aceptar el mismo producto repetido y rechazar product_id que no es uuid', async () => {
+    await expect(validate({ items: [item(1), item(1)] })).resolves.toBeDefined();
     await expect(validate({ items: [{ product_id: 'p1', quantity: 1 }] })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('debe aceptar options por linea y descartar precios y deltas enviados por el cliente', async () => {
+    const dto: any = await validate({ items: [
+      { ...item(1, 2), options: [{ option_id: id(9), quantity: 2, price_delta: '999.00', group_id: id(8) }] },
+      { ...item(1, 1), options: [{ option_id: id(10) }] },
+    ] });
+
+    expect(dto.items[0].options).toEqual([{ option_id: id(9), quantity: 2 }]);
+    expect(dto.items[1].options).toEqual([{ option_id: id(10) }]);
+  });
+
+  it('debe rechazar option_id no uuid y cantidad de opcion fuera de 1..10', async () => {
+    await expect(validate({ items: [{ ...item(1), options: [{ option_id: 'o1', quantity: 1 }] }] })).rejects.toMatchObject({ status: 400 });
+
+    for (const quantity of [0, 11, 1.5]) {
+      await expect(validate({ items: [{ ...item(1), options: [{ option_id: id(9), quantity }] }] })).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(validate({ items: [{ ...item(1), options: [{ option_id: id(9), quantity: 10 }] }] })).resolves.toBeDefined();
   });
 
   it('debe descartar precios y totales enviados por el cliente', async () => {
@@ -60,7 +79,7 @@ describe('CreateBackofficeOrderDto', () => {
   });
 
   it('debe rechazar producto repetido y mas de 50 lineas, y aceptar 50', async () => {
-    await expect(validateBackoffice({ store_id: id(9), items: [item(1), item(1)] })).rejects.toMatchObject({ status: 400 });
+    await expect(validateBackoffice({ store_id: id(9), items: [item(1), item(1)] })).resolves.toBeDefined();
     await expect(validateBackoffice({ store_id: id(9), items: Array.from({ length: 51 }, (_, i) => item(i + 1)) })).rejects.toMatchObject({ status: 400 });
     await expect(validateBackoffice({ store_id: id(9), items: Array.from({ length: 50 }, (_, i) => item(i + 1)) })).resolves.toBeDefined();
   });

@@ -3,6 +3,7 @@ import { ProductsController } from 'src/products/api/products.controller';
 import { TagsController } from 'src/products/api/tags.controller';
 import { CategoriesController } from 'src/categories/api/categories.controller';
 import { MenusController } from 'src/menus/api/menus.controller';
+import { OptionGroupsController } from 'src/option-groups/api/option-groups.controller';
 import { ContentController } from 'src/content/api/content.controller';
 import { PlaylistsController } from 'src/content/api/playlists.controller';
 import { ScreensController } from 'src/screens/api/screens.controller';
@@ -36,7 +37,7 @@ const requiredBy = (controller: any) =>
 
 describe('Permisos requeridos por ruta', () => {
   it.each([
-    ProductsController, CategoriesController, MenusController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
+    ProductsController, CategoriesController, MenusController, OptionGroupsController, ContentController, PlaylistsController, ScreensController, StoresController, OrdersController, TenantsController, EmployeesController, MetricsController,
     TenantsAdminController, UsersAdminController, PlatformMetricsController, AuditController, CatalogThemeController, PaymentMethodsController, TagsController,
   ])('%p exige permisos en todas sus rutas privadas', (controller) => {
     for (const [name, codes] of requiredBy(controller)) {
@@ -155,6 +156,17 @@ describe('Permisos requeridos por ruta', () => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.setStores)).toEqual(['menus:update']);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, MenusController.prototype.remove)).toEqual(['menus:delete']);
     for (const [, codes] of requiredBy(MenusController)) {
+      expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
+    }
+  });
+
+  it('las rutas de /option-groups exigen option_groups:read/create/update/delete (root y owner, no employee)', () => {
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OptionGroupsController.prototype.list)).toEqual(['option_groups:read']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OptionGroupsController.prototype.get)).toEqual(['option_groups:read']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OptionGroupsController.prototype.create)).toEqual(['option_groups:create']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OptionGroupsController.prototype.update)).toEqual(['option_groups:update']);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, OptionGroupsController.prototype.remove)).toEqual(['option_groups:delete']);
+    for (const [, codes] of requiredBy(OptionGroupsController)) {
       expect(codes!.some((c) => EMPLOYEE.includes(c))).toBe(false);
     }
   });

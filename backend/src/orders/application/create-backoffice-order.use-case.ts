@@ -7,7 +7,7 @@ import { placeOrder } from "./place-order";
 
 export interface CreateBackofficeOrderInput {
     store_id: string;
-    items: { product_id: string; quantity: number }[];
+    items: { product_id: string; quantity: number; options?: { option_id: string; quantity?: number }[] }[];
     customer_name?: string | null;
     note?: string | null;
 }

@@ -27,6 +27,27 @@ export interface OrderCategorySlot { category_id: string; days: number; start: s
 export interface OrderProductPrice { product_id: string; price_id: string; amount: string; from: string | null; to: string | null }
 export interface OrderPriceSlot { price_id: string; days: number; start: string; end: string }
 
+// Grupo asignado a un producto, en el orden del producto (F5-D-1/D-8).
+export interface OrderProductOptionGroup {
+    product_id: string;
+    group_id: string;
+    group_name: string;
+    kind: 'variant' | 'modifier';
+    selection_type: 'single' | 'multiple';
+    min_select: number;
+    max_select: number;
+}
+
+// Opcion de un grupo, en el orden canonico; el servidor lee el delta y el tope vigentes (RNF-001).
+export interface OrderOption {
+    option_id: string;
+    group_id: string;
+    name: string;
+    price_delta: string;
+    is_active: boolean;
+    max_quantity: number;
+}
+
 export interface NewOrder {
     store_id: string;
     order_number: number;
@@ -44,7 +65,13 @@ export interface NewOrder {
 
 export interface NewOrderItem {
     line_number: number;
-    product_id: string;
+    // product = padre, option = hija elegida; combo_child queda reservado para F6.
+    line_type: 'product' | 'option' | 'combo_child';
+    parent_line_number: number | null;
+    group_id: string | null;
+    group_name: string | null;
+    option_id: string | null;
+    product_id: string | null;
     product_name: string;
     unit_price: string;
     quantity: number;
@@ -59,6 +86,9 @@ export interface IOrderTransaction {
     // Precios condicionados y sus franjas por lote, dentro de la transaccion del pedido.
     findProductPrices(tenantId: string, productIds: string[]): Promise<OrderProductPrice[]>;
     findProductPriceSlots(tenantId: string, priceIds: string[]): Promise<OrderPriceSlot[]>;
+    // Grupos y opciones por lote, dentro de la transaccion del pedido (sin N+1).
+    findProductOptionGroups(tenantId: string, productIds: string[]): Promise<OrderProductOptionGroup[]>;
+    findOptions(tenantId: string, groupIds: string[]): Promise<OrderOption[]>;
     isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean>;
     nextOrderNumber(tenantId: string): Promise<number>;
     insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }>;
@@ -102,6 +132,10 @@ export interface MercadoPagoChargeSummary {
 export interface OrderDetail extends OrderSummary {
     items: {
         line_number: number;
+        line_type: 'product' | 'option' | 'combo_child';
+        parent_line_number: number | null;
+        group_name: string | null;
+        option_id: string | null;
         product_id: string | null;
         product_name: string;
         unit_price: string;

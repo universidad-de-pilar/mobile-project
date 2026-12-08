@@ -10,6 +10,8 @@ describe('CreateBackofficeOrderUseCase', () => {
     findCategorySlots: jest.fn(),
     findProductPrices: jest.fn(),
     findProductPriceSlots: jest.fn(),
+    findProductOptionGroups: jest.fn(),
+    findOptions: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -36,6 +38,8 @@ describe('CreateBackofficeOrderUseCase', () => {
     tx.findCategorySlots.mockResolvedValue([]);
     tx.findProductPrices.mockResolvedValue([]);
     tx.findProductPriceSlots.mockResolvedValue([]);
+    tx.findProductOptionGroups.mockResolvedValue([]);
+    tx.findOptions.mockResolvedValue([]);
     tx.nextOrderNumber.mockResolvedValue(124);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: createdAt });
     tx.insertItems.mockResolvedValue(undefined);
@@ -93,8 +97,8 @@ describe('CreateBackofficeOrderUseCase', () => {
       total: '11500.00', payment_method: null, payment_status: 'pendiente', created_by: 'u1',
     });
     expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', [
-      { line_number: 1, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
-      { line_number: 2, product_id: 'p2', product_name: 'Sándwich', unit_price: '8500.00', quantity: 1 },
+      { line_number: 1, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
+      { line_number: 2, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p2', product_name: 'Sándwich', unit_price: '8500.00', quantity: 1 },
     ]);
     expect(result).toMatchObject({
       order_id: 'o1', order_number: 124, status: 'generada', store: { name: 'Palermo', slug: 'palermo' },

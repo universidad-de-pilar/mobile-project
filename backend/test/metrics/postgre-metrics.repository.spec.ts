@@ -57,6 +57,11 @@ describe('PostgreMetricsRepository', () => {
     expect(sql).toContain('LIMIT 10');
   });
 
+  it('top_products solo cuenta lineas de producto (las opciones no aparecen ni inflan revenue)', async () => {
+    const { sql } = await call(() => repository.topProducts('t1', range));
+    expect(sql).toContain("oi.line_type = 'product'");
+  });
+
   it('top_products desempata de forma determinista por nombre de producto', async () => {
     const { sql } = await call(() => repository.topProducts('t1', range));
     expect(sql).toContain('ORDER BY SUM(oi.quantity) DESC, SUM(oi.line_total) DESC, oi.product_name');

@@ -57,7 +57,9 @@ describe('buildWhatsappParts', () => {
   });
 
   it('debe dividir en partes de a lo sumo 1500 caracteres sin cortar lineas de item', () => {
-    const lines = Array.from({ length: 40 }, (_, i) => line(`Producto numero ${i + 1} ${'x'.repeat(50)}`, 1, '100.00', '100.00'));
+    const lines = Array.from({ length: 40 }, (_, i) =>
+      line(`Producto numero ${i + 1} ${'x'.repeat(50)}`, 1, '100.00', '100.00'),
+    );
 
     const parts = buildWhatsappParts(store, order({ total: '4000.00' }), lines);
 
@@ -87,5 +89,32 @@ describe('buildWhatsappParts', () => {
     expect(parts[0].text).not.toContain('Total:');
     expect(parts[parts.length - 1].text).toContain('Total: $100,00');
     parts.forEach((p) => expect(p.text.length).toBeLessThanOrEqual(WHATSAPP_MAX_PART_CHARS));
+  });
+
+  it('debe indentar las hijas: "+" con cantidad si tiene recargo y "·" si es de recargo 0 (F5-N2)', () => {
+    const lines = [
+      { ...line('Pizza', 2, '1500.00', '3000.00'), line_type: 'product' as const, parent_line_number: null },
+      { ...line('Grande', 2, '500.00', '1000.00'), line_type: 'option' as const, parent_line_number: 1 },
+      { ...line('Sin cebolla', 2, '0.00', '0.00'), line_type: 'option' as const, parent_line_number: 1 },
+    ];
+
+    const [part] = buildWhatsappParts(store, order({ total: '4000.00' }), lines);
+
+    expect(part.text).toContain('2 x Pizza — $3.000,00\n  + Grande ×2 — $1.000,00\n  · Sin cebolla — $0,00');
+  });
+
+  it('debe dividir en partes conservando la indentacion de las hijas', () => {
+    const pizza = { ...line('Pizza', 1, '100.00', '100.00'), line_type: 'product' as const, parent_line_number: null };
+    const extras = Array.from({ length: 60 }, () => ({
+      ...line(`Extra ${'x'.repeat(60)}`, 1, '100.00', '100.00'), line_type: 'option' as const, parent_line_number: 1,
+    }));
+
+    const parts = buildWhatsappParts(store, order({ total: '6100.00' }), [pizza, ...extras]);
+
+    expect(parts.length).toBeGreaterThan(1);
+    parts.forEach((p) => expect(p.text.length).toBeLessThanOrEqual(WHATSAPP_MAX_PART_CHARS));
+    const childLines = parts.flatMap((p) => p.text.split('\n').filter((l) => l.startsWith('  + ')));
+    expect(childLines).toHaveLength(60);
+    expect(childLines[0]).toMatch(/^ {2}\+ Extra x+ ×1 — \$100,00$/);
   });
 });

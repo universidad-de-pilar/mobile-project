@@ -70,4 +70,23 @@ describe('DTOs de PATCH con null explícito', () => {
     expect(Object.keys(new CreateProductDto())).not.toContain('gluten_free');
     expect(Object.keys(new UpdateProductDto())).not.toContain('gluten_free');
   });
+
+  it('rechaza null en option_groups del PATCH y acepta arreglos de uuids de hasta 10', () => {
+    const id = '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b';
+    const many = Array.from({ length: 11 }, (_, i) => `3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a${String(i).padStart(2, '0')}`);
+
+    expect(errorsOf(UpdateProductDto, { option_groups: null })).toEqual(['option_groups']);
+    expect(errorsOf(UpdateProductDto, { option_groups: 'x' })).toEqual(['option_groups']);
+    expect(errorsOf(UpdateProductDto, { option_groups: ['no-uuid'] })).toEqual(['option_groups']);
+    expect(errorsOf(UpdateProductDto, { option_groups: many })).toEqual(['option_groups']);
+    expect(errorsOf(UpdateProductDto, { option_groups: [] })).toEqual([]);
+    expect(errorsOf(UpdateProductDto, { option_groups: [id] })).toEqual([]);
+  });
+
+  it('en el alta option_groups null equivale a ausente', () => {
+    const base = { category_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', name: 'Agua', price: '10', sku: 'A1' };
+
+    expect(errorsOf(CreateProductDto, { ...base, option_groups: null })).toEqual([]);
+    expect(errorsOf(CreateProductDto, { ...base, option_groups: ['no-uuid'] })).toEqual(['option_groups']);
+  });
 });

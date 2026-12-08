@@ -1,0 +1,237 @@
+# Prerrequisitos: correr 01-admin, 05-categories, 06-products y 14-menus.
+# Este archivo usa el primer producto de GET /products y el primer local de GET /stores.
+# Para el pedido publico el local debe tener un menu con el producto asignado (14-menus).
+
+@baseUrl = http://localhost:3000
+@tenant = local3
+@email = dueno@local3.test
+@password = Dueno-dev-2026!
+@token = {{login.response.body.$.access_token}}
+@storeId = {{stores.response.body.$[0].store_id}}
+@storeSlug = {{stores.response.body.$[0].slug}}
+@productId = {{products.response.body.$[0].product_id}}
+@categoryId = {{products.response.body.$[0].category_id}}
+@groupId = {{newGroup.response.body.$.group_id}}
+@variantId = {{newGroup.response.body.$.options[1].option_id}}
+
+### Login (guarda el token)
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+### Local del tenant (guarda storeId y storeSlug)
+# @name stores
+GET {{baseUrl}}/stores
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Producto del tenant (guarda productId y categoryId)
+# @name products
+GET {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Listar grupos (con sus opciones)
+GET {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Crear grupo de variantes (guarda groupId y el option_id de la segunda opcion en variantId)
+# @name newGroup
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Tamaño F5", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
+  "options": [
+    { "name": "Chica", "price_delta": "0.00", "is_default": true, "max_quantity": 1 },
+    { "name": "Grande", "price_delta": "500.00", "is_default": false, "max_quantity": 1 }
+  ] }
+
+### Detalle del grupo
+GET {{baseUrl}}/option-groups/{{groupId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Reemplazo del grupo conservando la identidad de las opciones (F5-N6)
+# Cada option_id existente se actualiza; sin option_id se crea una nueva; la que no viene se borra.
+# El orden del arreglo es el sort_order. Aca se conservan Chica y Grande (Grande pasa a 600.00)
+# y se agrega Enorme; variantId sigue apuntando a Grande.
+PATCH {{baseUrl}}/option-groups/{{groupId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Tamaño F5", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
+  "options": [
+    { "option_id": "{{newGroup.response.body.$.options[0].option_id}}", "name": "Chica", "price_delta": "0.00", "is_default": true, "max_quantity": 1 },
+    { "option_id": "{{newGroup.response.body.$.options[1].option_id}}", "name": "Grande", "price_delta": "600.00", "is_default": false, "max_quantity": 1 },
+    { "name": "Enorme", "price_delta": "900.00", "is_default": false, "max_quantity": 1 }
+  ] }
+
+### Un option_id que no pertenece al grupo -> 400 sin code (F5-N6)
+PATCH {{baseUrl}}/option-groups/{{groupId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Tamaño F5", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
+  "options": [
+    { "option_id": "00000000-0000-4000-8000-000000000000", "name": "Fantasma", "price_delta": "0.00" }
+  ] }
+
+### Grupo modificador reutilizable (el orden del arreglo es el sort_order)
+# @name extrasGroup
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Extras F5", "kind": "modifier", "selection_type": "multiple", "min_select": 0, "max_select": 3,
+  "options": [
+    { "name": "Queso extra", "price_delta": "150.00", "is_default": false, "max_quantity": 2 },
+    { "name": "Sin cebolla", "price_delta": "0.00", "is_default": false, "max_quantity": 1 }
+  ] }
+
+### Asignar ambos grupos al producto (el orden del arreglo es el sort_order)
+PATCH {{baseUrl}}/products/{{productId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "option_groups": ["{{groupId}}", "{{extrasGroup.response.body.$.group_id}}"] }
+
+### El producto devuelve option_groups completos con sus opciones
+GET {{baseUrl}}/products/{{productId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Catalogo publico con los grupos inline (solo opciones activas)
+GET {{baseUrl}}/public/stores/{{storeSlug}}/catalog
+X-Tenant-Slug: {{tenant}}
+
+### Pedido publico con opciones (el precio y el delta los calcula el servidor)
+# variantId es la segunda opcion del grupo (Grande, delta 600.00 tras el PATCH) y Queso extra va x2:
+# con 2 productos, la hija de Grande tiene cantidad 2 y la de Queso extra cantidad 4.
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "customer_name": "Ana",
+  "items": [
+    { "product_id": "{{productId}}", "quantity": 2,
+      "options": [ { "option_id": "{{variantId}}", "quantity": 1 },
+                   { "option_id": "{{extrasGroup.response.body.$.options[0].option_id}}", "quantity": 2 } ] }
+  ] }
+
+### Opcion inexistente (UUID valido) -> 400 INVALID_OPTIONS reason option_not_found
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{productId}}", "quantity": 1,
+      "options": [ { "option_id": "{{variantId}}" }, { "option_id": "00000000-0000-4000-8000-000000000000" } ] }
+  ] }
+
+### Mismo producto repetido con opciones distintas (permitido)
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{productId}}", "quantity": 1, "options": [ { "option_id": "{{variantId}}" } ] },
+    { "product_id": "{{productId}}", "quantity": 2, "options": [ { "option_id": "{{newGroup.response.body.$.options[0].option_id}}" } ] }
+  ] }
+
+### Duplicado exacto (misma configuracion) -> 400 INVALID_OPTIONS
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{productId}}", "quantity": 1, "options": [ { "option_id": "{{variantId}}" } ] },
+    { "product_id": "{{productId}}", "quantity": 2, "options": [ { "option_id": "{{variantId}}" } ] }
+  ] }
+
+### Grupo reglas invalidas: min > max -> 422 INVALID_OPTION_GROUP
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Roto", "kind": "modifier", "selection_type": "multiple", "min_select": 3, "max_select": 2, "options": [] }
+
+### Variante con seleccion multiple -> 422 INVALID_OPTION_GROUP
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Variante rota", "kind": "variant", "selection_type": "multiple", "min_select": 1, "max_select": 2, "options": [] }
+
+### Mas de una opcion por defecto -> 422 INVALID_OPTION_GROUP
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Dos defaults", "kind": "modifier", "selection_type": "single", "min_select": 0, "max_select": 1,
+  "options": [ { "name": "A", "is_default": true }, { "name": "B", "is_default": true } ] }
+
+### Forma invalida: max_quantity fuera de 1..10 -> 400 sin code
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Cantidad rota", "kind": "modifier", "selection_type": "multiple", "min_select": 0, "max_select": 2,
+  "options": [ { "name": "Doble", "max_quantity": 11 } ] }
+
+### Grupo de otro tenant o inexistente -> 404 OPTION_GROUP_NOT_FOUND
+GET {{baseUrl}}/option-groups/00000000-0000-4000-8000-000000000000
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Otro grupo de variantes (guarda su id para el caso siguiente)
+# @name bisGroup
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Tamaño F5 bis", "kind": "variant", "selection_type": "single", "min_select": 1, "max_select": 1,
+  "options": [ { "name": "Unica", "price_delta": "0.00" } ] }
+
+### Segundo grupo variante en un producto -> 422 VARIANT_GROUP_ALREADY_ASSIGNED
+PATCH {{baseUrl}}/products/{{productId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "option_groups": ["{{groupId}}", "{{bisGroup.response.body.$.group_id}}"] }
+
+### Borrar un grupo en uso -> 409 OPTION_GROUP_IN_USE (desasignarlo primero)
+DELETE {{baseUrl}}/option-groups/{{groupId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Desasignar todos los grupos del producto
+PATCH {{baseUrl}}/products/{{productId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "option_groups": [] }
+
+### Borrar los grupos (204). Correr al final.
+DELETE {{baseUrl}}/option-groups/{{groupId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+DELETE {{baseUrl}}/option-groups/{{extrasGroup.response.body.$.group_id}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}

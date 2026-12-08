@@ -1,3 +1,4 @@
+import type { ProductOptionGroupLink, ProductOptionLink } from "src/option-groups/domain/option-group.entity";
 import type { ConditionalPrice } from "src/shared/domain/pricing";
 import type { AvailabilitySlot } from "src/shared/domain/schedule";
 import { Product } from "./product.entity";
@@ -23,6 +24,8 @@ export interface CreateProductData {
     slots?: AvailabilitySlot[];
     // Precios ya validados; ausente equivale a [] en el alta.
     prices?: ConditionalPrice[];
+    // Ids ya validados; el orden del arreglo es el sort_order del producto. Ausente equivale a [].
+    option_group_ids?: string[];
 }
 
 export interface UpdateProductData {
@@ -37,6 +40,8 @@ export interface UpdateProductData {
     slots?: AvailabilitySlot[];
     // undefined = sin cambios; [] = dejar el producto solo con el precio base.
     prices?: ConditionalPrice[];
+    // undefined = sin cambios; [] = quitar todos los grupos.
+    option_group_ids?: string[];
     // Set only by the image use cases, never by the PATCH DTO.
     image_path?: string | null;
 }
@@ -105,4 +110,10 @@ export interface IProductRepository{
     // Precios condicionados por lote (sin N+1); valid_from/valid_to como YYYY-MM-DD.
     findPricesByProductIds(tenantId:string, productIds:string[]):Promise<ProductPriceLink[]>;
     findPriceSlotsByPriceIds(tenantId:string, priceIds:string[]):Promise<ProductPriceSlotLink[]>;
+    // Asignaciones producto -> grupo por lote, en el orden del producto (sin N+1).
+    findOptionGroupsByProductIds(tenantId:string, productIds:string[]):Promise<ProductOptionGroupLink[]>;
+    // Opciones de un lote de grupos (activas e inactivas); el consumidor decide que exponer.
+    findOptionsByGroupIds(tenantId:string, groupIds:string[]):Promise<ProductOptionLink[]>;
+    // Existencia y tipo de los grupos del tenant, para validar la asignacion.
+    findOwnedOptionGroups(tenantId:string, groupIds:string[]):Promise<{ group_id: string; kind: string }[]>;
 }

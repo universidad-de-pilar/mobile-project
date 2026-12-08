@@ -29,6 +29,7 @@ describe('GetPublicCatalogUseCase', () => {
     findCatalog: jest.fn(), listTags: jest.fn(), findTagsByProductIds: jest.fn(),
     findSlotsByProductIds: jest.fn(), findSlotsByCategoryIds: jest.fn(),
     findPricesByProductIds: jest.fn(), findPriceSlotsByPriceIds: jest.fn(),
+    findOptionGroupsByProductIds: jest.fn(), findOptionsByGroupIds: jest.fn(),
   };
   const tenantRepository = { findActiveStoreBySlug: jest.fn() };
   const themeRepository = { find: jest.fn() };
@@ -46,6 +47,8 @@ describe('GetPublicCatalogUseCase', () => {
     productRepository.findSlotsByCategoryIds.mockResolvedValue([]);
     productRepository.findPricesByProductIds.mockResolvedValue([]);
     productRepository.findPriceSlotsByPriceIds.mockResolvedValue([]);
+    productRepository.findOptionGroupsByProductIds.mockResolvedValue([]);
+    productRepository.findOptionsByGroupIds.mockResolvedValue([]);
     themeRepository.find.mockResolvedValue(null);
   });
 
@@ -119,10 +122,10 @@ describe('GetPublicCatalogUseCase', () => {
     const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
 
     expect(products[0]).toEqual({
-      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [], prices: [],
+      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [], prices: [], option_groups: [],
     });
     expect(products[1]).toEqual({
-      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [], prices: [],
+      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [], prices: [], option_groups: [],
     });
   });
 
@@ -160,6 +163,8 @@ describe('GetPublicCatalogUseCase', () => {
     expect(productRepository.findSlotsByCategoryIds).not.toHaveBeenCalled();
     expect(productRepository.findPricesByProductIds).not.toHaveBeenCalled();
     expect(productRepository.findPriceSlotsByPriceIds).not.toHaveBeenCalled();
+    expect(productRepository.findOptionGroupsByProductIds).not.toHaveBeenCalled();
+    expect(productRepository.findOptionsByGroupIds).not.toHaveBeenCalled();
   });
 
   it('debe exponer los precios condicionados por producto en orden canonico, incluidos los vencidos', async () => {
@@ -234,5 +239,67 @@ describe('GetPublicCatalogUseCase', () => {
 
     expect(result.categories[0].products[0].tags).toEqual(['retirada']);
     expect(result.tags).toEqual({ retirada: { label: 'Retirada', icon: 'sparkles', color: 'accent' } });
+  });
+
+  it('debe exponer los grupos inline en orden canonico y solo con opciones activas', async () => {
+    productRepository.findCatalog.mockResolvedValue([
+      line({ product_id: 'p1', name: 'Pizza' }),
+      line({ product_id: 'p2', name: 'Agua' }),
+    ]);
+    // Llegan en el orden del repositorio (sort_order): el caso de uso no los reordena.
+    productRepository.findOptionGroupsByProductIds.mockResolvedValue([
+      { product_id: 'p1', group_id: 'g1', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+      { product_id: 'p1', group_id: 'g2', name: 'Quitar ingredientes', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 3 },
+    ]);
+    productRepository.findOptionsByGroupIds.mockResolvedValue([
+      { group_id: 'g1', option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, is_active: true, sort_order: 0 },
+      { group_id: 'g1', option_id: 'o2', name: 'Mediana', price_delta: '0.00', is_default: false, max_quantity: 1, is_active: true, sort_order: 1 },
+      { group_id: 'g1', option_id: 'o3', name: 'Retirada', price_delta: '0.00', is_default: false, max_quantity: 1, is_active: false, sort_order: 2 },
+      { group_id: 'g2', option_id: 'o4', name: 'Sin cebolla', price_delta: '0.00', is_default: false, max_quantity: 1, is_active: true, sort_order: 0 },
+    ]);
+
+    const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
+
+    expect(productRepository.findOptionGroupsByProductIds).toHaveBeenCalledWith('t1', ['p1', 'p2']);
+    expect(productRepository.findOptionsByGroupIds).toHaveBeenCalledWith('t1', ['g1', 'g2']);
+    expect(products[0].option_groups).toEqual([
+      {
+        group_id: 'g1', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1,
+        options: [
+          { option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, sort_order: 0 },
+          { option_id: 'o2', name: 'Mediana', price_delta: '0.00', is_default: false, max_quantity: 1, sort_order: 1 },
+        ],
+      },
+      {
+        group_id: 'g2', name: 'Quitar ingredientes', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 3,
+        options: [{ option_id: 'o4', name: 'Sin cebolla', price_delta: '0.00', is_default: false, max_quantity: 1, sort_order: 0 }],
+      },
+    ]);
+    // El producto sin grupos viaja con [].
+    expect(products[1].option_groups).toEqual([]);
+  });
+
+  it('los grupos no agregan campos de tiempo: el cuerpo es estable al avanzar el reloj', async () => {
+    productRepository.findCatalog.mockResolvedValue([line({ product_id: 'p1', name: 'Pizza' })]);
+    productRepository.findOptionGroupsByProductIds.mockResolvedValue([
+      { product_id: 'p1', group_id: 'g1', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+    ]);
+    productRepository.findOptionsByGroupIds.mockResolvedValue([
+      { group_id: 'g1', option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, is_active: true, sort_order: 0 },
+    ]);
+
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+      const first = await useCase.execute(tenant, 'palermo');
+      jest.setSystemTime(new Date('2026-12-07T23:30:00Z'));
+      const second = await useCase.execute(tenant, 'palermo');
+
+      expect(second).toEqual(first);
+      expect(JSON.stringify(second)).not.toContain('is_active');
+      expect(JSON.stringify(second)).not.toContain('created_at');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

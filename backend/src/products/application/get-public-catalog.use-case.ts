@@ -1,6 +1,9 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { CATALOG_THEME_REPOSITORY, type ICatalogThemeRepository } from "src/catalog-theme/domain/catalog-theme.repository";
 import { toPublicTheme } from "src/catalog-theme/domain/theme";
+import {
+    groupProductOptionGroups, type OptionGroupKind, type OptionGroupSelectionType,
+} from "src/option-groups/domain/option-group.entity";
 import { groupPricesByProduct, type ConditionalPrice } from "src/shared/domain/pricing";
 import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import type { Tenant } from "src/tenants/domain/tenant.entity";
@@ -8,10 +11,22 @@ import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/te
 import { PRODUCT_REPOSITORY, type CatalogLine, type IProductRepository } from "../domain/product.repository";
 import type { Tag, TagColor } from "../domain/product-tag";
 
+// Grupo inline del catalogo publico: sin is_active ni campos de tiempo, para que el ETag sea estable.
+export interface PublicOption {
+    option_id: string; name: string; price_delta: string; is_default: boolean; max_quantity: number; sort_order: number;
+}
+
+export interface PublicOptionGroup {
+    group_id: string; name: string; kind: OptionGroupKind; selection_type: OptionGroupSelectionType;
+    min_select: number; max_select: number; options: PublicOption[];
+}
+
 export interface PublicProduct {
     product_id: string; name: string; description: string | null; price: string; image_url: string | null; tags: string[]; slots: AvailabilitySlot[];
     // Condicionados sin campos de tiempo: el cliente evalua el vigente con su reloj.
     prices: ConditionalPrice[];
+    // Solo opciones activas, en orden canonico determinista; [] = producto sin grupos.
+    option_groups: PublicOptionGroup[];
 }
 
 export interface PublicTagMeta {
@@ -45,11 +60,12 @@ export class GetPublicCatalogUseCase {
             this.productRepository.listTags(),
         ]);
 
-        const [tagsByProduct, productSlots, categorySlots, pricesByProduct] = await Promise.all([
+        const [tagsByProduct, productSlots, categorySlots, pricesByProduct, optionGroupsByProduct] = await Promise.all([
             this.tagsByProduct(tenantId, lines, tags),
             this.slotsByProduct(tenantId, lines),
             this.slotsByCategory(tenantId, lines),
             this.pricesByProduct(tenantId, lines),
+            this.optionGroupsByProduct(tenantId, lines),
         ]);
 
         // Lines arrive ordered by category then product, so a Map keeps both orders.
@@ -74,6 +90,7 @@ export class GetPublicCatalogUseCase {
                 tags: productTags,
                 slots: productSlots.get(line.product_id) ?? [],
                 prices: pricesByProduct.get(line.product_id) ?? [],
+                option_groups: optionGroupsByProduct.get(line.product_id) ?? [],
             });
         }
 
@@ -158,6 +175,39 @@ export class GetPublicCatalogUseCase {
         const priceLinks = await this.productRepository.findPricesByProductIds(tenantId, productIds);
         const slotLinks = await this.productRepository.findPriceSlotsByPriceIds(tenantId, priceLinks.map((price) => price.price_id));
         return groupPricesByProduct(priceLinks, slotLinks);
+    }
+
+    // Dos consultas por lote (asignaciones y opciones); solo se exponen las opciones activas.
+    private async optionGroupsByProduct(tenantId: string, lines: CatalogLine[]): Promise<Map<string, PublicOptionGroup[]>> {
+        const byProduct = new Map<string, PublicOptionGroup[]>();
+        const productIds = [...new Set(lines.map((line) => line.product_id))];
+        if (productIds.length === 0){
+            return byProduct;
+        }
+        const groupLinks = await this.productRepository.findOptionGroupsByProductIds(tenantId, productIds);
+        const optionLinks = await this.productRepository.findOptionsByGroupIds(
+            tenantId,
+            [...new Set(groupLinks.map((group) => group.group_id))],
+        );
+        for (const [productId, groups] of groupProductOptionGroups(groupLinks, optionLinks)){
+            byProduct.set(productId, groups.map((group) => ({
+                group_id: group.group_id,
+                name: group.name,
+                kind: group.kind,
+                selection_type: group.selection_type,
+                min_select: group.min_select,
+                max_select: group.max_select,
+                options: group.options.filter((option) => option.is_active).map((option) => ({
+                    option_id: option.option_id,
+                    name: option.name,
+                    price_delta: option.price_delta,
+                    is_default: option.is_default,
+                    max_quantity: option.max_quantity,
+                    sort_order: option.sort_order,
+                })),
+            })));
+        }
+        return byProduct;
     }
 
     private toTagMeta(tags: Tag[], usedCodes: Set<string>): Record<string, PublicTagMeta> {

@@ -113,6 +113,28 @@ describe('public catalog caching', () => {
     expect(res.body.categories[0].products[0].prices[0].amount).toBe('950.00');
   });
 
+  it('keeps the ETag stable with option groups and changes it when only a group option changes', async () => {
+    const optionGroup = {
+      group_id: 'g1', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1,
+      options: [{ option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, sort_order: 0 }],
+    };
+    const product = { product_id: 'p1', name: 'Pizza', price: '1500.00', option_groups: [optionGroup] };
+    const body = { ...catalog, categories: [{ category_id: 'c1', name: 'Pizzas', products: [product] }] };
+    execute.mockResolvedValue(body);
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+    const second = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+
+    expect(JSON.stringify(second.body)).not.toContain('is_active');
+    expect(second.headers.etag).toBe(first.headers.etag);
+
+    const changed = { ...optionGroup, options: [{ ...optionGroup.options[0], price_delta: '600.00' }] };
+    execute.mockResolvedValue({ ...body, categories: [{ ...body.categories[0], products: [{ ...product, option_groups: [changed] }] }] });
+    const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
+
+    expect(res.headers.etag).not.toBe(first.headers.etag);
+    expect(res.body.categories[0].products[0].option_groups[0].options[0].price_delta).toBe('600.00');
+  });
+
   it('changes the ETag when the published theme changes', async () => {
     const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
     execute.mockResolvedValue({ ...catalog, theme: { ...theme, palette: 'ocean' } });

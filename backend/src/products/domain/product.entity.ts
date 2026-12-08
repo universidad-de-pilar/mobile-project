@@ -1,3 +1,4 @@
+import type { ProductOptionGroup } from "src/option-groups/domain/option-group.entity";
 import type { ConditionalPrice } from "src/shared/domain/pricing";
 import type { AvailabilitySlot } from "src/shared/domain/schedule";
 
@@ -15,6 +16,8 @@ export class Product {
     slots: AvailabilitySlot[];
     // Precios condicionados en orden canonico; [] = solo el base.
     prices: ConditionalPrice[];
+    // Grupos de opciones asignados, en el orden del producto; [] = sin grupos.
+    option_groups: ProductOptionGroup[];
     // Estado por local: solo viaja en los listados consultados con store_id.
     sold_out?: boolean;
     created_at: Date;
@@ -22,7 +25,7 @@ export class Product {
 }
 
 // Cada precio viaja siempre con from/to y slots definidos (null/[] = abierto). sold_out solo si aplica.
-export const toProductResponse = ({ image_path, slots, prices, sold_out, ...product }: Product) => ({
+export const toProductResponse = ({ image_path, slots, prices, option_groups, sold_out, ...product }: Product) => ({
     ...product,
     slots: slots ?? [],
     prices: (prices ?? []).map((price) => ({
@@ -31,6 +34,7 @@ export const toProductResponse = ({ image_path, slots, prices, sold_out, ...prod
         to: price.to ?? null,
         slots: price.slots ?? [],
     })),
+    option_groups: option_groups ?? [],
     ...(sold_out === undefined ? {} : { sold_out }),
     image_url: image_path ? `/media/${image_path}` : null,
 });

@@ -38,6 +38,7 @@ describe('Products use cases', () => {
   const productRepository = {
     findAll: jest.fn(), findOne: jest.fn(), isCategoryOfTenant: jest.fn(), skuTaken: jest.fn(),
     create: jest.fn(), update: jest.fn(), delete: jest.fn(), listTags: jest.fn(), setSoldOut: jest.fn(),
+    findOwnedOptionGroups: jest.fn(),
   };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
   const input = { category_id: 'c1', name: 'Agua', price: '1500.00', sku: 'AG-1' };
@@ -51,6 +52,7 @@ describe('Products use cases', () => {
     productRepository.skuTaken.mockResolvedValue(false);
     productRepository.listTags.mockResolvedValue(TAGS);
     productRepository.findOne.mockResolvedValue(row());
+    productRepository.findOwnedOptionGroups.mockResolvedValue([]);
   });
 
   describe('toProductResponse', () => {
@@ -185,7 +187,7 @@ describe('Products use cases', () => {
 
       expect(productRepository.create).toHaveBeenCalledWith('t1', {
         category_id: 'c1', name: 'Agua', description: null,
-        price: '1500.00', sku: 'AG-1', tag_codes: [], slots: [], prices: [],
+        price: '1500.00', sku: 'AG-1', tag_codes: [], slots: [], prices: [], option_group_ids: [],
       });
       expect(productRepository.skuTaken).toHaveBeenCalledWith('t1', 'AG-1');
     });

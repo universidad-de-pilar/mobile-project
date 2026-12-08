@@ -49,7 +49,7 @@ const TOP_PRODUCTS_SQL = `
     SELECT oi.product_name, SUM(oi.quantity)::int AS quantity, ROUND(SUM(oi.line_total), 2)::text AS revenue
     FROM orders o
     JOIN order_items oi ON oi.order_id = o.order_id AND oi.tenant_id = o.tenant_id
-    WHERE ${RANGE_WHERE} AND ${SALES_ONLY}
+    WHERE ${RANGE_WHERE} AND ${SALES_ONLY} AND oi.line_type = 'product'
     GROUP BY oi.product_name
     ORDER BY SUM(oi.quantity) DESC, SUM(oi.line_total) DESC, oi.product_name
     LIMIT 10`;

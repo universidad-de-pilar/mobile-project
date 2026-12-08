@@ -243,6 +243,8 @@ describe('PostgreProductRepository franjas', () => {
       jest.spyOn(repo, 'findSlotsByProductIds').mockResolvedValue([]);
       jest.spyOn(repo, 'findPricesByProductIds').mockResolvedValue([]);
       jest.spyOn(repo, 'findPriceSlotsByPriceIds').mockResolvedValue([]);
+      jest.spyOn(repo, 'findOptionGroupsByProductIds').mockResolvedValue([]);
+      jest.spyOn(repo, 'findOptionsByGroupIds').mockResolvedValue([]);
     });
 
     it('sin store_id lista por tenant con find y ordena por nombre', async () => {
@@ -360,6 +362,8 @@ describe('PostgreProductRepository franjas', () => {
       jest.spyOn(detailed, 'findTagsByProductIds').mockResolvedValue([]);
       jest.spyOn(detailed, 'listTags').mockResolvedValue([]);
       jest.spyOn(detailed, 'findSlotsByProductIds').mockResolvedValue([]);
+      jest.spyOn(detailed, 'findOptionGroupsByProductIds').mockResolvedValue([]);
+      jest.spyOn(detailed, 'findOptionsByGroupIds').mockResolvedValue([]);
       db2.find.mockResolvedValue([{ product_id: 'p1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, sku: 'A1', created_at: new Date(), updated_at: new Date() }]);
     });
 
@@ -384,6 +388,109 @@ describe('PostgreProductRepository franjas', () => {
         ] },
         { amount: '1200.00', from: '2026-12-01', to: '2026-12-31', slots: [] },
       ]);
+    });
+
+    it('debe cargar los grupos de opciones por lote y devolverlos con sus opciones', async () => {
+      jest.spyOn(detailed, 'findPricesByProductIds').mockResolvedValue([]);
+      jest.spyOn(detailed, 'findPriceSlotsByPriceIds').mockResolvedValue([]);
+      jest.spyOn(detailed, 'findOptionGroupsByProductIds').mockResolvedValue([
+        { product_id: 'p1', group_id: 'g1', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+        { product_id: 'p1', group_id: 'g2', name: 'Extras', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2 },
+      ]);
+      jest.spyOn(detailed, 'findOptionsByGroupIds').mockResolvedValue([
+        { group_id: 'g1', option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, is_active: true, sort_order: 0 },
+        { group_id: 'g2', option_id: 'o2', name: 'Queso', price_delta: '150.00', is_default: false, max_quantity: 2, is_active: false, sort_order: 0 },
+      ]);
+
+      const [product] = await detailed.findAll('t1', {});
+
+      expect(detailed.findOptionGroupsByProductIds).toHaveBeenCalledWith('t1', ['p1']);
+      expect(detailed.findOptionsByGroupIds).toHaveBeenCalledWith('t1', ['g1', 'g2']);
+      expect(product.option_groups).toEqual([
+        {
+          group_id: 'g1', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1,
+          options: [{ option_id: 'o1', name: 'Grande', price_delta: '500.00', is_default: true, max_quantity: 1, is_active: true, sort_order: 0 }],
+        },
+        {
+          group_id: 'g2', name: 'Extras', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2,
+          options: [{ option_id: 'o2', name: 'Queso', price_delta: '150.00', is_default: false, max_quantity: 2, is_active: false, sort_order: 0 }],
+        },
+      ]);
+    });
+  });
+
+  describe('lecturas y reemplazo de grupos de opciones', () => {
+    const db2 = { manager: { query: jest.fn() } };
+    const repository2 = new PostgreProductRepository(db2 as any);
+
+    beforeEach(() => jest.clearAllMocks());
+
+    it('findOptionGroupsByProductIds filtra por tenant y lote, con el orden del producto', async () => {
+      db2.manager.query.mockResolvedValue([]);
+
+      await repository2.findOptionGroupsByProductIds('t1', ['p1', 'p2']);
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM product_option_groups pog');
+      expect(sql).toContain('JOIN option_groups og');
+      expect(sql).toContain('pog.tenant_id = $1');
+      expect(sql).toContain('pog.product_id = ANY($2::uuid[])');
+      expect(sql).toContain('ORDER BY pog.product_id, pog.sort_order, pog.group_id');
+      expect(params).toEqual(['t1', ['p1', 'p2']]);
+    });
+
+    it('findOptionsByGroupIds filtra por tenant y lote y ordena por sort_order, option_id', async () => {
+      db2.manager.query.mockResolvedValue([]);
+
+      await repository2.findOptionsByGroupIds('t1', ['g1']);
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM options');
+      expect(sql).toContain('group_id = ANY($2::uuid[])');
+      expect(sql).toContain('ORDER BY group_id, sort_order, option_id');
+      expect(params).toEqual(['t1', ['g1']]);
+    });
+
+    it('findOwnedOptionGroups solo devuelve grupos del tenant', async () => {
+      db2.manager.query.mockResolvedValue([{ group_id: 'g1', kind: 'variant' }]);
+
+      await expect(repository2.findOwnedOptionGroups('t1', ['g1'])).resolves.toEqual([{ group_id: 'g1', kind: 'variant' }]);
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM option_groups');
+      expect(sql).toContain('tenant_id = $1');
+      expect(params).toEqual(['t1', ['g1']]);
+    });
+
+    it('sin ids no consulta ningun lote', async () => {
+      await expect(repository2.findOptionGroupsByProductIds('t1', [])).resolves.toEqual([]);
+      await expect(repository2.findOptionsByGroupIds('t1', [])).resolves.toEqual([]);
+      await expect(repository2.findOwnedOptionGroups('t1', [])).resolves.toEqual([]);
+      expect(db2.manager.query).not.toHaveBeenCalled();
+    });
+
+    it('replaceProductOptionGroups borra e inserta el conjunto con el orden del arreglo', async () => {
+      const manager = { query: jest.fn().mockResolvedValue([]) };
+
+      await (repository2 as any).replaceProductOptionGroups(manager, 't1', 'p1', ['g2', 'g1']);
+
+      const [delSql, delParams] = manager.query.mock.calls[0];
+      expect(delSql).toContain('DELETE FROM product_option_groups');
+      expect(delParams).toEqual(['p1', 't1']);
+
+      const [insSql, insParams] = manager.query.mock.calls[1];
+      expect(insSql).toContain('INSERT INTO product_option_groups');
+      expect(insSql).toContain('unnest($3::uuid[]) WITH ORDINALITY AS g(group_id, position)');
+      expect(insParams).toEqual(['p1', 't1', ['g2', 'g1']]);
+    });
+
+    it('replaceProductOptionGroups con [] borra y no inserta', async () => {
+      const manager = { query: jest.fn().mockResolvedValue([]) };
+
+      await (repository2 as any).replaceProductOptionGroups(manager, 't1', 'p1', []);
+
+      expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(manager.query.mock.calls[0][0]).toContain('DELETE FROM product_option_groups');
     });
   });
 });

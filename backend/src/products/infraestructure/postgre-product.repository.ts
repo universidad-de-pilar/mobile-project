@@ -1,6 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { EntityManager, Repository } from "typeorm";
+import {
+    groupProductOptionGroups, type ProductOptionGroup, type ProductOptionGroupLink, type ProductOptionLink,
+} from "src/option-groups/domain/option-group.entity";
 import { groupPricesByProduct, type ConditionalPrice } from "src/shared/domain/pricing";
 import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import { CatalogLine, CategorySlotLink, CreateProductData, IProductRepository, ProductFilters, ProductPriceLink, ProductPriceSlotLink, ProductSlotLink, ProductTagLink, UpdateProductData } from "../domain/product.repository";
@@ -12,7 +15,13 @@ import { ProductOrmEntity } from "./product.orm-entity";
 const UNIQUE_VIOLATION = '23505';
 const pgCode = (error: any): string | undefined => error?.driverError?.code ?? error?.code;
 
-const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlot[], prices: ConditionalPrice[]): Product => ({
+const toProduct = (
+    row: ProductOrmEntity,
+    tags: string[],
+    slots: AvailabilitySlot[],
+    prices: ConditionalPrice[],
+    optionGroups: ProductOptionGroup[],
+): Product => ({
     product_id: row.product_id,
     category_id: row.category_id,
     name: row.name,
@@ -23,6 +32,7 @@ const toProduct = (row: ProductOrmEntity, tags: string[], slots: AvailabilitySlo
     tags,
     slots,
     prices,
+    option_groups: optionGroups,
     created_at: row.created_at,
     updated_at: row.updated_at,
 });
@@ -185,15 +195,54 @@ export class PostgreProductRepository implements IProductRepository{
         }));
     }
 
+    // Asignaciones producto -> grupo por lote (sin N+1), en el orden del producto.
+    findOptionGroupsByProductIds(tenantId: string, productIds: string[]): Promise<ProductOptionGroupLink[]> {
+        if (productIds.length === 0) {
+            return Promise.resolve([]);
+        }
+        return this.productDb.manager.query<ProductOptionGroupLink[]>(
+            `SELECT pog.product_id, og.group_id, og.name, og.kind, og.selection_type, og.min_select, og.max_select
+             FROM product_option_groups pog
+             JOIN option_groups og ON og.group_id = pog.group_id AND og.tenant_id = pog.tenant_id
+             WHERE pog.tenant_id = $1 AND pog.product_id = ANY($2::uuid[])
+             ORDER BY pog.product_id, pog.sort_order, pog.group_id`,
+            [tenantId, productIds],
+        );
+    }
+
+    // Opciones de un lote de grupos (sin N+1); el catalogo publico filtra las inactivas.
+    findOptionsByGroupIds(tenantId: string, groupIds: string[]): Promise<ProductOptionLink[]> {
+        if (groupIds.length === 0) {
+            return Promise.resolve([]);
+        }
+        return this.productDb.manager.query<ProductOptionLink[]>(
+            `SELECT group_id, option_id, name, price_delta, is_default, max_quantity, is_active, sort_order
+             FROM options WHERE tenant_id = $1 AND group_id = ANY($2::uuid[])
+             ORDER BY group_id, sort_order, option_id`,
+            [tenantId, groupIds],
+        );
+    }
+
+    findOwnedOptionGroups(tenantId: string, groupIds: string[]): Promise<{ group_id: string; kind: string }[]> {
+        if (groupIds.length === 0) {
+            return Promise.resolve([]);
+        }
+        return this.productDb.manager.query<{ group_id: string; kind: string }[]>(
+            'SELECT group_id, kind FROM option_groups WHERE tenant_id = $1 AND group_id = ANY($2::uuid[])',
+            [tenantId, groupIds],
+        );
+    }
+
     async create(tenantId: string, data: CreateProductData): Promise<Product> {
-        const { tag_codes, slots, prices, ...fields } = data;
-        // El producto, sus etiquetas, sus franjas y sus precios se persisten o se revierten juntos.
+        const { tag_codes, slots, prices, option_group_ids, ...fields } = data;
+        // El producto, sus etiquetas, sus franjas, sus precios y sus grupos se persisten o se revierten juntos.
         const productId = await this.productDb.manager.transaction(async (manager) => {
             const repo = manager.getRepository(ProductOrmEntity);
             const saved = await repo.save(repo.create({ ...fields, tenant_id: tenantId })).catch(this.mapSkuConflict);
             await this.replaceTags(manager, tenantId, saved.product_id, tag_codes ?? []);
             await this.replaceSlots(manager, tenantId, saved.product_id, slots ?? []);
             await this.replacePrices(manager, tenantId, saved.product_id, prices ?? []);
+            await this.replaceProductOptionGroups(manager, tenantId, saved.product_id, option_group_ids ?? []);
             return saved.product_id;
         });
         // Reload so price comes back as NUMERIC(12,2) text ("1500" -> "1500.00").
@@ -201,7 +250,7 @@ export class PostgreProductRepository implements IProductRepository{
     }
 
     async update(tenantId: string, productId: string, data: UpdateProductData): Promise<Product | null> {
-        const { tag_codes, slots, prices, ...rest } = data;
+        const { tag_codes, slots, prices, option_group_ids, ...rest } = data;
         // TypeORM binds undefined keys as NULL; drop them. null (e.g. description) is kept.
         const changes = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
 
@@ -229,6 +278,9 @@ export class PostgreProductRepository implements IProductRepository{
             }
             if (prices !== undefined) {
                 await this.replacePrices(manager, tenantId, productId, prices);
+            }
+            if (option_group_ids !== undefined) {
+                await this.replaceProductOptionGroups(manager, tenantId, productId, option_group_ids);
             }
             return true;
         });
@@ -283,19 +335,38 @@ export class PostgreProductRepository implements IProductRepository{
         }
     }
 
-    // Etiquetas, franjas y precios en un lote; el orden de las franjas es days, start, end.
+    // Reemplazo atomico del conjunto de grupos; el orden del arreglo es el sort_order del producto.
+    private async replaceProductOptionGroups(manager: EntityManager, tenantId: string, productId: string, groupIds: string[]): Promise<void> {
+        await manager.query('DELETE FROM product_option_groups WHERE product_id = $1 AND tenant_id = $2', [productId, tenantId]);
+        if (groupIds.length === 0) {
+            return;
+        }
+        await manager.query(
+            `INSERT INTO product_option_groups (product_id, group_id, tenant_id, sort_order)
+             SELECT $1, g.group_id, $2, (g.position - 1)::int
+             FROM unnest($3::uuid[]) WITH ORDINALITY AS g(group_id, position)`,
+            [productId, tenantId, groupIds],
+        );
+    }
+
+    // Etiquetas, franjas, precios y grupos de opciones en un lote; el orden de las franjas es days, start, end.
     private async withDetails(tenantId: string, rows: ProductOrmEntity[]): Promise<Product[]> {
         if (rows.length === 0) {
             return [];
         }
         const ids = rows.map((row) => row.product_id);
-        const [links, tags, slotLinks, priceLinks] = await Promise.all([
+        const [links, tags, slotLinks, priceLinks, optionGroupLinks] = await Promise.all([
             this.findTagsByProductIds(tenantId, ids),
             this.listTags(),
             this.findSlotsByProductIds(tenantId, ids),
             this.findPricesByProductIds(tenantId, ids),
+            this.findOptionGroupsByProductIds(tenantId, ids),
         ]);
         const priceSlotLinks = await this.findPriceSlotsByPriceIds(tenantId, priceLinks.map((price) => price.price_id));
+        const optionLinks = await this.findOptionsByGroupIds(
+            tenantId,
+            [...new Set(optionGroupLinks.map((group) => group.group_id))],
+        );
         const order = new Map(tags.map((tag, index) => [tag.code, index]));
         const tagsByProduct = new Map<string, string[]>();
         for (const link of links) {
@@ -313,12 +384,14 @@ export class PostgreProductRepository implements IProductRepository{
             slotsByProduct.set(link.product_id, slots);
         }
         const pricesByProduct = groupPricesByProduct(priceLinks, priceSlotLinks);
+        const optionGroupsByProduct = groupProductOptionGroups(optionGroupLinks, optionLinks);
         return rows.map((row) =>
             toProduct(
                 row,
                 (tagsByProduct.get(row.product_id) ?? []).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)),
                 (slotsByProduct.get(row.product_id) ?? []).sort(compareSlots),
                 pricesByProduct.get(row.product_id) ?? [],
+                optionGroupsByProduct.get(row.product_id) ?? [],
             ),
         );
     }

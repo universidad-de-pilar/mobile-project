@@ -16,6 +16,8 @@ describe('placeOrder con reloj fijo', () => {
     findCategorySlots: jest.fn(),
     findProductPrices: jest.fn(),
     findProductPriceSlots: jest.fn(),
+    findProductOptionGroups: jest.fn(),
+    findOptions: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -31,6 +33,8 @@ describe('placeOrder con reloj fijo', () => {
     tx.findCategorySlots.mockResolvedValue([]);
     tx.findProductPrices.mockResolvedValue([]);
     tx.findProductPriceSlots.mockResolvedValue([]);
+    tx.findProductOptionGroups.mockResolvedValue([]);
+    tx.findOptions.mockResolvedValue([]);
     tx.isActiveScreen.mockResolvedValue(true);
     tx.nextOrderNumber.mockResolvedValue(50);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: new Date('2026-12-07T12:00:00Z') });
@@ -193,6 +197,159 @@ describe('placeOrder con reloj fijo', () => {
 
       expect(result.total).toBe('1800.00');
       expect(unitPrice()).toBe('900.00');
+    });
+  });
+
+  describe('opciones y variantes', () => {
+    const variant = { product_id: 'p1', group_id: 'g1', group_name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 };
+    const extras = { product_id: 'p1', group_id: 'g2', group_name: 'Extras', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2 };
+    const option = (extra: object = {}) => ({
+      option_id: 'o1', group_id: 'g1', name: 'Grande', price_delta: '500.00', is_active: true, max_quantity: 1, ...extra,
+    });
+    const runWith = (items: object[], now = at('2026-12-07T12:00:00-03:00')) =>
+      placeOrder(orderRepository as any, 't1', store, { items } as any, null, now);
+    const invalidOf = async (items: object[]) => {
+      const error: any = await runWith(items).catch((e) => e);
+      expect(error.getResponse()).toMatchObject({ code: 'INVALID_OPTIONS' });
+      return error.getResponse().details as { reason: string }[];
+    };
+
+    beforeEach(() => {
+      tx.findProductOptionGroups.mockResolvedValue([variant]);
+      tx.findOptions.mockResolvedValue([option()]);
+    });
+
+    it('debe cobrar el padre vigente y cada hija como delta x (opcion x padre), en numeracion depth-first', async () => {
+      tx.findProductOptionGroups.mockResolvedValue([variant, extras]);
+      tx.findOptions.mockResolvedValue([
+        option(),
+        option({ option_id: 'o2', group_id: 'g2', name: 'Queso extra', price_delta: '150.00', max_quantity: 2 }),
+      ]);
+
+      const result: any = await runWith([
+        { product_id: 'p1', quantity: 2, options: [{ option_id: 'o1', quantity: 1 }, { option_id: 'o2', quantity: 2 }] },
+      ]);
+
+      expect(tx.findProductOptionGroups).toHaveBeenCalledWith('t1', ['p1']);
+      expect(tx.findOptions).toHaveBeenCalledWith('t1', ['g1', 'g2']);
+      expect(result.total).toBe('4600.00'); // 3000 + 500x2 + 150x4
+      expect(result.items).toEqual([
+        { line_number: 1, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p1', product_name: 'Agua', unit_price: '1500.00', quantity: 2, line_total: '3000.00' },
+        { line_number: 2, line_type: 'option', parent_line_number: 1, group_id: 'g1', group_name: 'Tamaño', option_id: 'o1', product_id: null, product_name: 'Grande', unit_price: '500.00', quantity: 2, line_total: '1000.00' },
+        { line_number: 3, line_type: 'option', parent_line_number: 1, group_id: 'g2', group_name: 'Extras', option_id: 'o2', product_id: null, product_name: 'Queso extra', unit_price: '150.00', quantity: 4, line_total: '600.00' },
+      ]);
+      expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', result.items.map(({ line_total, ...item }: any) => item));
+    });
+
+    it('debe numerar cada padre con sus hijas y permitir el mismo producto con opciones distintas', async () => {
+      tx.findProductOptionGroups.mockResolvedValue([{ ...extras, min_select: 0 }]);
+      tx.findOptions.mockResolvedValue([option({ group_id: 'g2' })]);
+
+      const result: any = await runWith([
+        { product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }] },
+        { product_id: 'p1', quantity: 1, options: [] },
+      ]);
+
+      expect(result.items.map((line: any) => [line.line_number, line.line_type, line.parent_line_number])).toEqual([
+        [1, 'product', null], [2, 'option', 1], [3, 'product', null],
+      ]);
+    });
+
+    it('debe rechazar el grupo obligatorio ausente con 400 INVALID_OPTIONS y no guardar', async () => {
+      const details = await invalidOf([{ product_id: 'p1', quantity: 1 }]);
+
+      expect(details).toEqual([{ line_index: 0, group_id: 'g1', reason: 'group_missing' }]);
+      expect(tx.nextOrderNumber).not.toHaveBeenCalled();
+      expect(tx.insertItems).not.toHaveBeenCalled();
+    });
+
+    it('debe rechazar min y max de seleccion de un grupo multiple', async () => {
+      tx.findProductOptionGroups.mockResolvedValue([{ ...extras, group_id: 'g2', min_select: 2, max_select: 3 }]);
+      tx.findOptions.mockResolvedValue([
+        option({ group_id: 'g2', option_id: 'o1' }),
+        option({ group_id: 'g2', option_id: 'o2' }),
+        option({ group_id: 'g2', option_id: 'o3' }),
+      ]);
+
+      expect(await invalidOf([{ product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }] }]))
+        .toContainEqual({ line_index: 0, group_id: 'g2', reason: 'selection_min' });
+
+      tx.findProductOptionGroups.mockResolvedValue([{ ...extras, group_id: 'g2', min_select: 0, max_select: 1 }]);
+      expect(await invalidOf([{ product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }, { option_id: 'o2' }] }]))
+        .toContainEqual({ line_index: 0, group_id: 'g2', reason: 'selection_max' });
+    });
+
+    it('debe rechazar la variante elegida dos veces y una opcion repetida en la linea', async () => {
+      tx.findProductOptionGroups.mockResolvedValue([{ ...variant, min_select: 0 }, { ...extras, max_select: 2 }]);
+      tx.findOptions.mockResolvedValue([option(), option({ option_id: 'o2', group_id: 'g2' })]);
+
+      expect(await invalidOf([{ product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }, { option_id: 'o1' }] }]))
+        .toEqual([{ line_index: 0, option_id: 'o1', reason: 'option_duplicated' }]);
+    });
+
+    it('debe distinguir option_not_found de option_not_assigned con la union de grupos del pedido', async () => {
+      const other = { product_id: 'p2', category_id: 'c1', name: 'Soda', price: '1800.00', sold_out: false };
+      tx.findProducts.mockResolvedValue([product(), other]);
+      tx.findProductOptionGroups.mockResolvedValue([variant, { ...extras, product_id: 'p2' }]);
+      tx.findOptions.mockResolvedValue([option(), option({ option_id: 'o2', group_id: 'g2', name: 'Queso' })]);
+
+      const details = await invalidOf([
+        { product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }, { option_id: 'o2' }] },
+        { product_id: 'p2', quantity: 1, options: [{ option_id: 'nope' }] },
+      ]);
+
+      expect(details).toEqual([
+        { line_index: 0, option_id: 'o2', reason: 'option_not_assigned' },
+        { line_index: 1, option_id: 'nope', reason: 'option_not_found' },
+      ]);
+    });
+
+    it('debe rechazar una cantidad de opcion fuera de 1..max_quantity', async () => {
+      tx.findProductOptionGroups.mockResolvedValue([{ ...extras, min_select: 0 }]);
+      tx.findOptions.mockResolvedValue([option({ group_id: 'g2', max_quantity: 2 })]);
+
+      expect(await invalidOf([{ product_id: 'p1', quantity: 1, options: [{ option_id: 'o1', quantity: 3 }] }]))
+        .toEqual([{ line_index: 0, option_id: 'o1', reason: 'quantity_range' }]);
+    });
+
+    it('debe rechazar dos lineas con la misma configuracion (duplicado exacto)', async () => {
+      tx.findProductOptionGroups.mockResolvedValue([{ ...variant, min_select: 0 }]);
+
+      expect(await invalidOf([
+        { product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }] },
+        { product_id: 'p1', quantity: 2, options: [{ option_id: 'o1' }] },
+      ])).toContainEqual({ line_index: 1, reason: 'line_duplicated' });
+    });
+
+    it('debe rechazar mas de 500 lineas totales', async () => {
+      const tenOptions = Array.from({ length: 10 }, (_, i) => option({ option_id: `o${i}`, group_id: 'g2' }));
+      tx.findProductOptionGroups.mockResolvedValue([{ ...variant, min_select: 0 }, { ...extras, max_select: 10 }]);
+      tx.findOptions.mockResolvedValue(tenOptions);
+
+      const items = Array.from({ length: 50 }, () => ({
+        product_id: 'p1', quantity: 1, options: tenOptions.map((o) => ({ option_id: o.option_id })),
+      }));
+
+      expect(await invalidOf(items)).toContainEqual({ reason: 'lines_limit' });
+    });
+
+    it('debe responder 409 option_unavailable si una opcion se desactivo', async () => {
+      tx.findOptions.mockResolvedValue([option({ is_active: false })]);
+
+      const error: any = await runWith([{ product_id: 'p1', quantity: 1, options: [{ option_id: 'o1' }] }]).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({
+        code: 'PRODUCTS_UNAVAILABLE',
+        details: [{ product_id: 'p1', name: 'Agua', reason: 'option_unavailable', option_id: 'o1' }],
+      });
+      expect(tx.nextOrderNumber).not.toHaveBeenCalled();
+      expect(tx.insertItems).not.toHaveBeenCalled();
+    });
+
+    it('la cantidad ausente de la opcion equivale a 1', async () => {
+      const result: any = await runWith([{ product_id: 'p1', quantity: 3, options: [{ option_id: 'o1' }] }]);
+
+      expect(result.items[1]).toMatchObject({ quantity: 3, line_total: '1500.00' });
     });
   });
 });

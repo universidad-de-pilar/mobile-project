@@ -1,8 +1,22 @@
 import { Type } from "class-transformer";
 import {
-    ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
+    ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
 } from "class-validator";
+import { MAX_OPTION_QUANTITY } from "src/option-groups/domain/option-group.entity";
 import { PAYMENT_METHODS, type PaymentMethod } from "src/payments/domain/payment-status";
+
+// Opcion elegida de una linea; el grupo se infiere de la opcion y los precios del body se descartan.
+export class OrderItemOptionDto {
+    @IsUUID()
+    option_id: string;
+
+    // Ausente equivale a 1; el tope real (max_quantity) lo valida el servidor.
+    @IsOptional()
+    @IsInt()
+    @Min(1)
+    @Max(MAX_OPTION_QUANTITY)
+    quantity?: number;
+}
 
 export class OrderItemDto {
     @IsUUID()
@@ -12,6 +26,13 @@ export class OrderItemDto {
     @Min(1)
     @Max(50)
     quantity: number;
+
+    // Ausente equivale a []; el mismo producto puede repetirse con opciones distintas.
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => OrderItemOptionDto)
+    options?: OrderItemOptionDto[];
 }
 
 // Campos comunes del alta publica y del alta desde el backoffice.
@@ -20,7 +41,6 @@ class OrderBodyDto {
     @IsArray()
     @ArrayMinSize(1)
     @ArrayMaxSize(50)
-    @ArrayUnique((item: OrderItemDto) => item.product_id)
     @ValidateNested({ each: true })
     @Type(() => OrderItemDto)
     items: OrderItemDto[];
