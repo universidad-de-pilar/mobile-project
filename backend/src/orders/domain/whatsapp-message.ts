@@ -15,6 +15,7 @@ export interface WhatsappLine {
     // Las lineas llegan en orden depth-first: cada hija sigue a su padre.
     line_type?: 'product' | 'option' | 'combo_child';
     parent_line_number?: number | null;
+    line_number?: number;
 }
 export interface WhatsappPart { part: number; total: number; text: string; url: string }
 
@@ -47,14 +48,25 @@ function split(head: (i: number) => string, items: string[], totalLine: string):
     return parts;
 }
 
-// F5-N2: la hija con recargo se muestra con "+" y su cantidad; la de recargo 0 (quitar/incluida) con "·".
-function formatLine(l: WhatsappLine): string {
+// F5-N2 / F6-N2: el hijo del combo va indentado y sus opciones un nivel mas adentro.
+// La opcion con recargo se muestra con "+" y su cantidad; la de recargo 0 con "·".
+function formatLine(l: WhatsappLine, childDepth: boolean): string {
+    if (l.line_type === 'combo_child') {
+        return `  ${l.quantity} x ${l.product_name} — ${formatMoney(l.line_total)}`;
+    }
     if (l.line_type === 'option') {
+        const indent = childDepth ? '    ' : '  ';
         return Number(l.unit_price) > 0
-            ? `  + ${l.product_name} ×${l.quantity} — ${formatMoney(l.line_total)}`
-            : `  · ${l.product_name} — ${formatMoney(l.line_total)}`;
+            ? `${indent}+ ${l.product_name} ×${l.quantity} — ${formatMoney(l.line_total)}`
+            : `${indent}· ${l.product_name} — ${formatMoney(l.line_total)}`;
     }
     return `${l.quantity} x ${l.product_name} — ${formatMoney(l.line_total)}`;
+}
+
+// Una opcion es de segundo nivel cuando su padre (parent_line_number) es una linea combo_child.
+function isChildOption(l: WhatsappLine, typeByLine: Map<number, WhatsappLine['line_type']>): boolean {
+    return l.line_type === 'option' && l.parent_line_number != null
+        && typeByLine.get(l.parent_line_number) === 'combo_child';
 }
 
 export function buildWhatsappParts(store: WhatsappStore, order: WhatsappOrder, lines: WhatsappLine[]): WhatsappPart[] {
@@ -68,7 +80,11 @@ export function buildWhatsappParts(store: WhatsappStore, order: WhatsappOrder, l
         ...(order.note ? [`Nota: ${order.note}`] : []),
         ...(order.payment_method ? [`Pago: ${paymentMethodLabel(order.payment_method)}`] : []),
     ].join('\n');
-    const items = lines.map(formatLine);
+    const typeByLine = new Map<number, WhatsappLine['line_type']>();
+    for (const line of lines) {
+        if (line.line_number != null) typeByLine.set(line.line_number, line.line_type);
+    }
+    const items = lines.map((line) => formatLine(line, isChildOption(line, typeByLine)));
     const totalLine = `Total: ${formatMoney(order.total)}`;
     // Only the first part carries the store, customer and note lines.
     const headFor = (header: string) => (i: number) => (i === 0 ? `${header}\n${intro}` : header);

@@ -2,6 +2,7 @@ import type { ProductOptionGroupLink, ProductOptionLink } from "src/option-group
 import type { ConditionalPrice } from "src/shared/domain/pricing";
 import type { AvailabilitySlot } from "src/shared/domain/schedule";
 import { Product } from "./product.entity";
+import type { ComboStructure, ComboStructureRow, ProductType } from "./product-combo";
 import { Tag } from "./product-tag";
 
 export const PRODUCT_REPOSITORY = Symbol('PRODUCT_REPOSITORY')
@@ -18,6 +19,7 @@ export interface CreateProductData {
     description: string | null;
     price: string;
     sku: string;
+    product_type?: ProductType;
     // Codigos ya validados; el repositorio reemplaza el conjunto dentro de la misma transaccion.
     tag_codes?: string[];
     // Franjas ya validadas; ausente equivale a [] en el alta.
@@ -26,6 +28,8 @@ export interface CreateProductData {
     prices?: ConditionalPrice[];
     // Ids ya validados; el orden del arreglo es el sort_order del producto. Ausente equivale a [].
     option_group_ids?: string[];
+    // Estructura ya validada; ausente equivale a sin estructura en el alta.
+    combo?: ComboStructure;
 }
 
 export interface UpdateProductData {
@@ -34,6 +38,7 @@ export interface UpdateProductData {
     description?: string | null;
     price?: string;
     sku?: string;
+    product_type?: ProductType;
     // undefined = sin cambios; [] = dejar el producto sin etiquetas.
     tag_codes?: string[];
     // undefined = sin cambios; [] = dejar el producto sin franjas.
@@ -42,8 +47,20 @@ export interface UpdateProductData {
     prices?: ConditionalPrice[];
     // undefined = sin cambios; [] = quitar todos los grupos.
     option_group_ids?: string[];
+    // undefined = sin cambios; null = borrar la estructura (cambio a simple); [] = sin slots.
+    combo?: ComboStructure | null;
     // Set only by the image use cases, never by the PATCH DTO.
     image_path?: string | null;
+}
+
+// Hijos por id con agotado del local, sin JOIN al menu (un hijo puede no estar en el menu, D1).
+export interface ProductSummary {
+    product_id: string;
+    name: string;
+    image_path: string | null;
+    category_id: string;
+    product_type: ProductType;
+    sold_out: boolean;
 }
 
 export interface CatalogLine {
@@ -116,4 +133,10 @@ export interface IProductRepository{
     findOptionsByGroupIds(tenantId:string, groupIds:string[]):Promise<ProductOptionLink[]>;
     // Existencia y tipo de los grupos del tenant, para validar la asignacion.
     findOwnedOptionGroups(tenantId:string, groupIds:string[]):Promise<{ group_id: string; kind: string }[]>;
+    // Estructura de los combos por lote (slots + items + nombre del hijo), sin N+1.
+    findComboStructuresByProductIds(tenantId:string, productIds:string[]):Promise<ComboStructureRow[]>;
+    // Productos por id con agotado del local y sin JOIN al menu. storeId null = sin agotado.
+    findProductsByIds(tenantId:string, storeId:string | null, productIds:string[]):Promise<ProductSummary[]>;
+    // Cantidad de combos distintos que usan el producto como hijo (F6-N1 / borrado protegido).
+    countCombosUsingProduct(tenantId:string, productId:string):Promise<number>;
 }

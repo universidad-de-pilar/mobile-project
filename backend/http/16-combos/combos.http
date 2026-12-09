@@ -1,0 +1,440 @@
+# Prerrequisitos: correr 01-admin, 05-categories, 06-products y 14-menus.
+# Este archivo crea sus propios productos hijos y combos en el tenant, y usa el primer local
+# y la primera categoria de GET /products. Para el catalogo y los pedidos, el combo tiene que
+# estar en el menu del local: el paso "Reemplazar el menu" lo agrega (reemplaza TODO el menu).
+# Si el local usa otro menu, ajustar menuId con el id de GET /menus.
+
+@baseUrl = http://localhost:3000
+@tenant = local3
+@email = dueno@local3.test
+@password = Dueno-dev-2026!
+@token = {{login.response.body.$.access_token}}
+@storeId = {{stores.response.body.$[0].store_id}}
+@storeSlug = {{stores.response.body.$[0].slug}}
+@categoryId = {{products.response.body.$[0].category_id}}
+@menuId = {{menus.response.body.$[0].menu_id}}
+
+# Hijos del combo
+@childBurgerId = {{childBurger.response.body.$.product_id}}
+@childSmallId = {{childSmall.response.body.$.product_id}}
+@childLargeId = {{childLarge.response.body.$.product_id}}
+
+# Grupo de modificadores y sus dos opciones
+@groupId = {{group.response.body.$.group_id}}
+@childOptionId = {{group.response.body.$.options[0].option_id}}
+@comboOptionId = {{group.response.body.$.options[1].option_id}}
+
+# Combo y su estructura
+@comboId = {{combo.response.body.$.product_id}}
+@fixedSlotId = {{combo.response.body.$.combo.slots[0].slot_id}}
+@choiceSlotId = {{combo.response.body.$.combo.slots[1].slot_id}}
+@fixedItemId = {{combo.response.body.$.combo.slots[0].items[0].slot_item_id}}
+@choiceSmallItemId = {{combo.response.body.$.combo.slots[1].items[0].slot_item_id}}
+@choiceLargeItemId = {{combo.response.body.$.combo.slots[1].items[1].slot_item_id}}
+
+### Login (guarda el token)
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{ "email": "{{email}}", "password": "{{password}}" }
+
+### Local del tenant (guarda storeId y storeSlug)
+# @name stores
+GET {{baseUrl}}/stores
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Producto del tenant (guarda categoryId)
+# @name products
+GET {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Menu del local (guarda menuId)
+# @name menus
+GET {{baseUrl}}/menus
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Hijo fijo: hamburguesa (guarda childBurgerId)
+# @name childBurger
+POST {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "category_id": "{{categoryId}}", "name": "Hamburguesa F6", "price": "2200.00", "sku": "F6-HAMB-001" }
+
+### Item de eleccion incluido: papas medianas (guarda childSmallId)
+# @name childSmall
+POST {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "category_id": "{{categoryId}}", "name": "Papas F6 medianas", "price": "900.00", "sku": "F6-PAPAS-M-001" }
+
+### Item de eleccion con recargo: papas grandes (guarda childLargeId)
+# @name childLarge
+POST {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "category_id": "{{categoryId}}", "name": "Papas F6 grandes", "price": "1200.00", "sku": "F6-PAPAS-G-001" }
+
+### Grupo de modificadores reutilizable (guarda groupId y dos option_id)
+# @name group
+POST {{baseUrl}}/option-groups
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Aderezos F6", "kind": "modifier", "selection_type": "single", "min_select": 0, "max_select": 1,
+  "options": [
+    { "name": "Cheddar F6", "price_delta": "100.00", "is_default": false, "max_quantity": 1 },
+    { "name": "Bacon F6", "price_delta": "50.00", "is_default": false, "max_quantity": 1 }
+  ] }
+
+### Asignar el grupo al hijo fijo y al combo (los dos llevan modificadores propios)
+PATCH {{baseUrl}}/products/{{childBurgerId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "option_groups": ["{{groupId}}"] }
+
+### Crear el combo (guarda comboId, slot_id y slot_item_id de la estructura)
+# Slot fijo: hamburguesa incluida. Slot de eleccion: papas medianas (default) o grandes (+300).
+# @name combo
+POST {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "category_id": "{{categoryId}}", "name": "Combo Mediodia F6", "price": "4500.00", "sku": "F6-COMBO-001",
+  "product_type": "combo",
+  "combo": { "slots": [
+    { "kind": "fixed", "items": [ { "product_id": "{{childBurgerId}}", "quantity": 1, "price_delta": "0.00", "is_default": true } ] },
+    { "kind": "choice", "name": "Papas", "min_select": 1, "max_select": 1,
+      "items": [
+        { "product_id": "{{childSmallId}}", "quantity": 1, "price_delta": "0.00", "is_default": true },
+        { "product_id": "{{childLargeId}}", "quantity": 1, "price_delta": "300.00", "is_default": false }
+      ] }
+  ] } }
+
+### El combo lleva sus modificadores propios (el mismo grupo reutilizado)
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "option_groups": ["{{groupId}}"] }
+
+### Detalle del combo (product_type y combo completo con el nombre del hijo resuelto)
+GET {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Listado del tenant: los simples llevan combo null y product_type simple
+GET {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Editar la estructura conservando la identidad (F6-N5)
+# slot_id y slot_item_id existentes se actualizan; los ausentes se borran. El nombre del slot fijo
+# lo fija el servidor con el del hijo. Aca las papas grandes pasan a 350.00.
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "combo": { "slots": [
+    { "slot_id": "{{fixedSlotId}}",
+      "items": [ { "slot_item_id": "{{fixedItemId}}", "product_id": "{{childBurgerId}}", "quantity": 1, "price_delta": "0.00", "is_default": true } ] },
+    { "slot_id": "{{choiceSlotId}}", "name": "Papas", "kind": "choice", "min_select": 1, "max_select": 1,
+      "items": [
+        { "slot_item_id": "{{choiceSmallItemId}}", "product_id": "{{childSmallId}}", "quantity": 1, "price_delta": "0.00", "is_default": true },
+        { "slot_item_id": "{{choiceLargeItemId}}", "product_id": "{{childLargeId}}", "quantity": 1, "price_delta": "350.00", "is_default": false }
+      ] }
+  ] } }
+
+### Un slot_item_id que no pertenece al combo -> 400 sin code
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "combo": { "slots": [
+    { "slot_id": "{{fixedSlotId}}",
+      "items": [ { "slot_item_id": "00000000-0000-4000-8000-000000000000", "product_id": "{{childBurgerId}}", "quantity": 1, "price_delta": "0.00" } ] }
+  ] } }
+
+### Segundo combo para probar el hijo compuesto (guarda su id y el de su item)
+# @name comboB
+POST {{baseUrl}}/products
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "category_id": "{{categoryId}}", "name": "Combo Bis F6", "price": "2000.00", "sku": "F6-COMBO-002",
+  "product_type": "combo",
+  "combo": { "slots": [
+    { "kind": "fixed", "items": [ { "product_id": "{{childSmallId}}", "quantity": 1, "price_delta": "0.00", "is_default": true } ] }
+  ] } }
+
+### Un combo como hijo -> 422 INVALID_COMBO reason child_is_combo
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "combo": { "slots": [
+    { "kind": "fixed", "items": [ { "product_id": "{{comboB.response.body.$.product_id}}", "quantity": 1, "price_delta": "0.00" } ] }
+  ] } }
+
+### Auto-referencia -> 422 INVALID_COMBO reason self_reference
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "combo": { "slots": [
+    { "kind": "fixed", "items": [ { "product_id": "{{comboId}}", "quantity": 1, "price_delta": "0.00" } ] }
+  ] } }
+
+### Combo sin slots -> 422 INVALID_COMBO reason combo_without_slots
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "product_type": "combo", "combo": { "slots": [] } }
+
+### Hijo inexistente o de otro tenant -> 404 PRODUCT_NOT_FOUND
+PATCH {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "combo": { "slots": [
+    { "kind": "fixed", "items": [ { "product_id": "00000000-0000-4000-8000-000000000000", "quantity": 1, "price_delta": "0.00" } ] }
+  ] } }
+
+### Borrar un hijo en uso -> 409 PRODUCT_IN_COMBO_USE (con combo_count)
+DELETE {{baseUrl}}/products/{{childBurgerId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Pasar a combo un hijo en uso -> 409 PRODUCT_IN_COMBO_USE (F6-N1)
+PATCH {{baseUrl}}/products/{{childBurgerId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "product_type": "combo" }
+
+### Reemplazar el menu del local para ofrecer el combo (destructivo: borra el resto del menu)
+# Solo en un tenant de prueba. El combo debe quedar en el menu para poder pedirlo.
+PUT {{baseUrl}}/menus/{{menuId}}/items
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "categories": [
+    { "category_id": "{{categoryId}}", "product_ids": ["{{comboId}}"] }
+  ] }
+
+### Catalogo publico con el combo inline (slots, hijos, franjas y option_groups por hijo)
+GET {{baseUrl}}/public/stores/{{storeSlug}}/catalog
+X-Tenant-Slug: {{tenant}}
+
+### Pedido publico con hijos: hijo fijo con su modificador y papas grandes del slot de eleccion
+# El combo lleva su propio modificador en items[].options; las opciones de los hijos en children[].options.
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "customer_name": "Ana",
+  "items": [
+    { "product_id": "{{comboId}}", "quantity": 2,
+      "options": [ { "option_id": "{{comboOptionId}}", "quantity": 1 } ],
+      "children": [
+        { "slot_id": "{{fixedSlotId}}", "options": [ { "option_id": "{{childOptionId}}", "quantity": 1 } ] },
+        { "slot_item_id": "{{choiceLargeItemId}}" }
+      ] }
+  ] }
+
+### Pedido del backoffice con el mismo cuerpo (sin whatsapp_parts en la respuesta)
+POST {{baseUrl}}/orders
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "store_id": "{{storeId}}",
+  "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [
+        { "slot_item_id": "{{choiceSmallItemId}}" }
+      ] }
+  ] }
+
+### F6-N9: un campo extra (product_id) en children se descarta y el pedido se registra
+# El hijo sale de la estructura, no del body; solo se rechaza con ambos ids o con ninguno.
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [
+        { "slot_id": "{{fixedSlotId}}", "product_id": "{{childLargeId}}" },
+        { "slot_item_id": "{{choiceSmallItemId}}" }
+      ] }
+  ] }
+
+### slot_item_id inexistente -> 400 INVALID_OPTIONS reason slot_item_not_found
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [ { "slot_item_id": "00000000-0000-4000-8000-000000000000" } ] }
+  ] }
+
+### slot_item_id de otro combo -> 400 INVALID_OPTIONS reason slot_item_not_assigned
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [ { "slot_item_id": "{{comboB.response.body.$.combo.slots[0].items[0].slot_item_id}}" } ] }
+  ] }
+
+### Slot de eleccion obligatorio sin seleccion -> 400 INVALID_OPTIONS reason slot_missing
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1, "children": [] }
+  ] }
+
+### Entrada de hijo fijo repetida -> 400 INVALID_OPTIONS reason slot_duplicated
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [
+        { "slot_item_id": "{{choiceSmallItemId}}" },
+        { "slot_id": "{{fixedSlotId}}" },
+        { "slot_id": "{{fixedSlotId}}" }
+      ] }
+  ] }
+
+### Entrada con slot_item_id y slot_id a la vez -> 400 de forma (sin code)
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [ { "slot_item_id": "{{choiceSmallItemId}}", "slot_id": "{{fixedSlotId}}" } ] }
+  ] }
+
+### Dos lineas con la misma configuracion de hijos -> 400 INVALID_OPTIONS reason line_duplicated
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1, "children": [ { "slot_item_id": "{{choiceSmallItemId}}" } ] },
+    { "product_id": "{{comboId}}", "quantity": 2, "children": [ { "slot_item_id": "{{choiceSmallItemId}}" } ] }
+  ] }
+
+### Hijo fijo agotado en el local -> 409 PRODUCTS_UNAVAILABLE reason child_unavailable
+PUT {{baseUrl}}/products/{{childBurgerId}}/stores/{{storeId}}/availability
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "sold_out": true }
+
+### El combo bloqueado no se ofrece en el catalogo publico
+GET {{baseUrl}}/public/stores/{{storeSlug}}/catalog
+X-Tenant-Slug: {{tenant}}
+
+### Pedido con el hijo agotado -> 409 child_unavailable (carrito intacto, sin consumir numero)
+POST {{baseUrl}}/public/stores/{{storeSlug}}/orders
+X-Tenant-Slug: {{tenant}}
+Content-Type: application/json
+
+{ "items": [
+    { "product_id": "{{comboId}}", "quantity": 1,
+      "children": [ { "slot_item_id": "{{choiceSmallItemId}}" } ] }
+  ] }
+
+### Desmarcar el agotado del hijo (vuelve a ofrecerse)
+PUT {{baseUrl}}/products/{{childBurgerId}}/stores/{{storeId}}/availability
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "sold_out": false }
+
+### Cambiar el combo a simple borra la estructura en la misma transaccion
+PATCH {{baseUrl}}/products/{{comboB.response.body.$.product_id}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "product_type": "simple" }
+
+### El combo Bis ya no tiene estructura (combo null)
+GET {{baseUrl}}/products/{{comboB.response.body.$.product_id}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### Limpieza: borrar los combos, desasignar el grupo de los hijos y borrar hijos y grupo. Correr al final.
+# El menu del local queda vacio tras borrar el combo: volver a cargarlo con 14-menus.
+DELETE {{baseUrl}}/products/{{comboId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### (Limpieza) Borrar el segundo combo
+DELETE {{baseUrl}}/products/{{comboB.response.body.$.product_id}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### (Limpieza) Quitar el grupo de los hijos
+PATCH {{baseUrl}}/products/{{childBurgerId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "option_groups": [] }
+
+### (Limpieza) Borrar los hijos y el grupo
+DELETE {{baseUrl}}/products/{{childBurgerId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### (Limpieza) Borrar los otros hijos
+DELETE {{baseUrl}}/products/{{childSmallId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### (Limpieza) Borrar el ultimo hijo
+DELETE {{baseUrl}}/products/{{childLargeId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}
+
+### (Limpieza) Borrar el grupo de modificadores
+DELETE {{baseUrl}}/option-groups/{{groupId}}
+X-Tenant-Slug: {{tenant}}
+Authorization: Bearer {{token}}

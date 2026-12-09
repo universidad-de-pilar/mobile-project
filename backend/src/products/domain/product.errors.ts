@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, HttpException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import type { InvalidComboDetail } from "./product-combo";
 
 export const productNotFound = () =>
     new NotFoundException({ statusCode: 404, message: 'Product not found', error: 'Not Found', code: 'PRODUCT_NOT_FOUND' });
@@ -66,4 +67,18 @@ export const tooManyTags = (count: number, limit: number) =>
         error: 'Bad Request',
         code: 'TOO_MANY_TAGS',
         details: { limit, count },
+    });
+
+// F6-N6: una sola superficie (422) para las violaciones semanticas de la estructura de combo.
+export const invalidCombo = (details: InvalidComboDetail[]) =>
+    new UnprocessableEntityException({
+        statusCode: 422, message: 'The combo structure is invalid', error: 'Unprocessable Entity',
+        code: 'INVALID_COMBO', details,
+    });
+
+// F6-N1 / F6-D-8: un producto hijo en uso no se borra ni se cambia a combo.
+export const productInComboUse = (comboCount: number) =>
+    new ConflictException({
+        statusCode: 409, message: 'The product is part of one or more combos', error: 'Conflict',
+        code: 'PRODUCT_IN_COMBO_USE', details: { combo_count: comboCount },
     });

@@ -38,7 +38,7 @@ describe('Products use cases', () => {
   const productRepository = {
     findAll: jest.fn(), findOne: jest.fn(), isCategoryOfTenant: jest.fn(), skuTaken: jest.fn(),
     create: jest.fn(), update: jest.fn(), delete: jest.fn(), listTags: jest.fn(), setSoldOut: jest.fn(),
-    findOwnedOptionGroups: jest.fn(),
+    findOwnedOptionGroups: jest.fn(), findProductsByIds: jest.fn(), countCombosUsingProduct: jest.fn(),
   };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
   const input = { category_id: 'c1', name: 'Agua', price: '1500.00', sku: 'AG-1' };
@@ -53,6 +53,8 @@ describe('Products use cases', () => {
     productRepository.listTags.mockResolvedValue(TAGS);
     productRepository.findOne.mockResolvedValue(row());
     productRepository.findOwnedOptionGroups.mockResolvedValue([]);
+    productRepository.findProductsByIds.mockResolvedValue([]);
+    productRepository.countCombosUsingProduct.mockResolvedValue(0);
   });
 
   describe('toProductResponse', () => {
@@ -187,7 +189,7 @@ describe('Products use cases', () => {
 
       expect(productRepository.create).toHaveBeenCalledWith('t1', {
         category_id: 'c1', name: 'Agua', description: null,
-        price: '1500.00', sku: 'AG-1', tag_codes: [], slots: [], prices: [], option_group_ids: [],
+        price: '1500.00', sku: 'AG-1', product_type: 'simple', tag_codes: [], slots: [], prices: [], option_group_ids: [],
       });
       expect(productRepository.skuTaken).toHaveBeenCalledWith('t1', 'AG-1');
     });
@@ -581,6 +583,137 @@ describe('Products use cases', () => {
       productRepository.delete.mockResolvedValue(null);
 
       await expectCode(useCase().execute('t1', 'p1'), NotFoundException, 'PRODUCT_NOT_FOUND');
+    });
+  });
+
+  describe('combos', () => {
+    const child = (product_id: string, name: string, product_type = 'simple') => ({ product_id, name, product_type });
+    const comboInput = (extra: object = {}) => ({
+      product_type: 'combo' as const,
+      combo: {
+        slots: [
+          { kind: 'fixed' as const, name: 'ignorado', min_select: 1, max_select: 1, items: [{ product_id: 'h1' }] },
+          { kind: 'choice' as const, name: 'Bebida', min_select: 1, max_select: 1, items: [{ product_id: 'h2', price_delta: '300.00', is_default: true }] },
+        ],
+      },
+      ...extra,
+    });
+
+    it('el alta de combo valida los hijos y guarda la estructura con el nombre fijo del hijo', async () => {
+      productRepository.create.mockResolvedValue(row({ product_type: 'combo' }));
+      productRepository.findProductsByIds.mockResolvedValue([child('h1', 'Hamburguesa'), child('h2', 'Gaseosa')]);
+
+      await new CreateProductUseCase(productRepository as any).execute('t1', { ...input, ...comboInput() });
+
+      expect(productRepository.findProductsByIds).toHaveBeenCalledWith('t1', null, ['h1', 'h2']);
+      expect(productRepository.create).toHaveBeenCalledWith('t1', expect.objectContaining({
+        product_type: 'combo',
+        combo: {
+          slots: [
+            { name: 'Hamburguesa', kind: 'fixed', min_select: 1, max_select: 1, items: [{ product_id: 'h1', quantity: 1, price_delta: '0.00', is_default: false }] },
+            { name: 'Bebida', kind: 'choice', min_select: 1, max_select: 1, items: [{ product_id: 'h2', quantity: 1, price_delta: '300.00', is_default: true }] },
+          ],
+        },
+      }));
+    });
+
+    it('el alta falla con 422 si product_type es combo y no hay estructura', async () => {
+      await expectCode(new CreateProductUseCase(productRepository as any).execute('t1', { ...input, product_type: 'combo' }), UnprocessableEntityException, 'INVALID_COMBO');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('el alta falla con 400 si es simple y trae estructura', async () => {
+      await expectCode(new CreateProductUseCase(productRepository as any).execute('t1', {
+        ...input, product_type: 'simple', combo: { slots: [{ kind: 'fixed', items: [{ product_id: 'h1' }] }] },
+      }), BadRequestException);
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('el alta falla con 404 si un hijo no existe o es de otro tenant', async () => {
+      productRepository.findProductsByIds.mockResolvedValue([child('h1', 'Hamburguesa')]);
+
+      await expectCode(new CreateProductUseCase(productRepository as any).execute('t1', { ...input, ...comboInput() }), NotFoundException, 'PRODUCT_NOT_FOUND');
+      expect(productRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('cambiar a simple borra la estructura en el mismo PATCH', async () => {
+      productRepository.findOne.mockResolvedValue(row({ product_type: 'combo', combo: { slots: [] } }));
+      productRepository.update.mockResolvedValue(row({ product_type: 'simple' }));
+
+      await new UpdateProductUseCase(productRepository as any).execute('t1', 'p1', { product_type: 'simple' });
+
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', { product_type: 'simple', combo: null });
+    });
+
+    it('quitar los slots sin pasar a simple falla con 422', async () => {
+      productRepository.findOne.mockResolvedValue(row({ product_type: 'combo', combo: { slots: [] } }));
+
+      await expectCode(new UpdateProductUseCase(productRepository as any).execute('t1', 'p1', { combo: { slots: [] } }), UnprocessableEntityException, 'INVALID_COMBO');
+      expect(productRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('el PATCH reemplaza la estructura y valida los hijos', async () => {
+      productRepository.findOne.mockResolvedValue(row({ product_type: 'combo' }));
+      productRepository.update.mockResolvedValue(row({ product_type: 'combo' }));
+      productRepository.findProductsByIds.mockResolvedValue([child('h2', 'Gaseosa')]);
+
+      await new UpdateProductUseCase(productRepository as any).execute('t1', 'p1', {
+        combo: {
+          slots: [{ kind: 'choice', name: 'Bebida', min_select: 1, max_select: 2, items: [{ product_id: 'h2', is_default: true }] }],
+        },
+      });
+
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', {
+        product_type: 'combo',
+        combo: {
+          slots: [{ name: 'Bebida', kind: 'choice', min_select: 1, max_select: 2, items: [{ product_id: 'h2', quantity: 1, price_delta: '0.00', is_default: true }] }],
+        },
+      });
+    });
+
+    it('el PATCH puede cambiar el hijo de un slot_item existente conservando su id', async () => {
+      productRepository.findOne.mockResolvedValue(row({ product_type: 'combo' }));
+      productRepository.update.mockResolvedValue(row({ product_type: 'combo' }));
+      productRepository.findProductsByIds.mockResolvedValue([child('h-new', 'Gaseosa nueva')]);
+
+      await new UpdateProductUseCase(productRepository as any).execute('t1', 'p1', {
+        combo: {
+          slots: [{ kind: 'choice', name: 'Bebida', min_select: 1, max_select: 1, items: [
+            { slot_item_id: 'si1', product_id: 'h-new', is_default: true },
+          ] }],
+        },
+      });
+
+      expect(productRepository.update).toHaveBeenCalledWith('t1', 'p1', {
+        product_type: 'combo',
+        combo: {
+          slots: [{ name: 'Bebida', kind: 'choice', min_select: 1, max_select: 1, items: [
+            { slot_item_id: 'si1', product_id: 'h-new', quantity: 1, price_delta: '0.00', is_default: true },
+          ] }],
+        },
+      });
+    });
+
+    it('combo vacio sobre un combo con estructura falla con 422 combo_without_slots', async () => {
+      productRepository.findOne.mockResolvedValue(row({
+        product_type: 'combo',
+        combo: { slots: [{ slot_id: 's1', name: 'Bebida', kind: 'choice', min_select: 0, max_select: 1, sort_order: 0, items: [] }] },
+      }));
+
+      await expectCode(new UpdateProductUseCase(productRepository as any).execute('t1', 'p1', { combo: { slots: [] } }), UnprocessableEntityException, 'INVALID_COMBO');
+      expect(productRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('cambiar a combo un hijo en uso responde 409 PRODUCT_IN_COMBO_USE (F6-N1)', async () => {
+      productRepository.findOne.mockResolvedValue(row({ product_type: 'simple', combo: null }));
+      productRepository.countCombosUsingProduct.mockResolvedValue(2);
+
+      await expectCode(
+        new UpdateProductUseCase(productRepository as any).execute('t1', 'p1', { product_type: 'combo' }),
+        ConflictException, 'PRODUCT_IN_COMBO_USE',
+      );
+      expect(productRepository.countCombosUsingProduct).toHaveBeenCalledWith('t1', 'p1');
+      expect(productRepository.update).not.toHaveBeenCalled();
     });
   });
 });

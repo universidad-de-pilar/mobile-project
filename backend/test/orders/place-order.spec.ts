@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { placeOrder } from 'src/orders/application/place-order';
 
 const BA = 'America/Argentina/Buenos_Aires';
@@ -18,6 +18,9 @@ describe('placeOrder con reloj fijo', () => {
     findProductPriceSlots: jest.fn(),
     findProductOptionGroups: jest.fn(),
     findOptions: jest.fn(),
+    findComboStructures: jest.fn(),
+    findComboSlotItems: jest.fn(),
+    findProductsByIds: jest.fn(),
     isActiveScreen: jest.fn(),
     nextOrderNumber: jest.fn(),
     insertOrder: jest.fn(),
@@ -35,6 +38,9 @@ describe('placeOrder con reloj fijo', () => {
     tx.findProductPriceSlots.mockResolvedValue([]);
     tx.findProductOptionGroups.mockResolvedValue([]);
     tx.findOptions.mockResolvedValue([]);
+    tx.findComboStructures.mockResolvedValue([]);
+    tx.findComboSlotItems.mockResolvedValue([]);
+    tx.findProductsByIds.mockResolvedValue([]);
     tx.isActiveScreen.mockResolvedValue(true);
     tx.nextOrderNumber.mockResolvedValue(50);
     tx.insertOrder.mockResolvedValue({ order_id: 'o1', created_at: new Date('2026-12-07T12:00:00Z') });
@@ -372,6 +378,359 @@ describe('placeOrder con reloj fijo', () => {
       const result: any = await runWith([{ product_id: 'p1', quantity: 3, options: [{ option_id: 'o1' }] }]);
 
       expect(result.items[1]).toMatchObject({ quantity: 3, line_total: '1500.00' });
+    });
+  });
+
+  describe('combos', () => {
+    const runWith = (items: object[], now = at('2026-12-07T12:00:00-03:00')) =>
+      placeOrder(orderRepository as any, 't1', store, { items } as any, null, now);
+    const child = (product_id: string, name: string, extra: object = {}) =>
+      ({ product_id, name, category_id: 'cc', sold_out: false, product_type: 'simple', ...extra });
+    const comboProduct = { product_id: 'c1', category_id: 'cat', name: 'Combo Mediodía', price: '4500.00', sold_out: false };
+    const fixedSlot = (extra: object = {}) => ({
+      slot_id: 's-burger', name: 'Hamburguesa', kind: 'fixed', min_select: 1, max_select: 1, sort_order: 0,
+      items: [{ slot_item_id: 'si-burger', product_id: 'p-burger', quantity: 1, price_delta: '0.00', is_default: true, sort_order: 0 }],
+      ...extra,
+    });
+    const choiceSlot = (extra: object = {}) => ({
+      slot_id: 's-papas', name: 'Papas', kind: 'choice', min_select: 0, max_select: 1, sort_order: 1,
+      items: [
+        { slot_item_id: 'si-small', product_id: 'p-small', quantity: 1, price_delta: '0.00', is_default: true, sort_order: 0 },
+        { slot_item_id: 'si-large', product_id: 'p-large', quantity: 1, price_delta: '300.00', is_default: false, sort_order: 1 },
+      ],
+      ...extra,
+    });
+    const structure = (slots: object[] = [fixedSlot(), choiceSlot()]) => ({ combo_id: 'c1', slots });
+    const childGroups = () => [
+      { product_id: 'c1', group_id: 'g-combo', group_name: 'Extras', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2 },
+      { product_id: 'p-large', group_id: 'g-cheese', group_name: 'Aderezos', kind: 'modifier', selection_type: 'single', min_select: 0, max_select: 1 },
+    ];
+    const childOptions = () => [
+      { option_id: 'o-bacon', group_id: 'g-combo', name: 'Bacon', price_delta: '50.00', is_active: true, max_quantity: 1 },
+      { option_id: 'o-cheddar', group_id: 'g-cheese', name: 'Cheddar', price_delta: '100.00', is_active: true, max_quantity: 1 },
+    ];
+    const setup = (children: object[] = [child('p-burger', 'Hamburguesa'), child('p-small', 'Papas medianas'), child('p-large', 'Papas grandes')]) => {
+      tx.findProducts.mockResolvedValue([comboProduct]);
+      tx.findComboStructures.mockResolvedValue([structure()]);
+      tx.findProductsByIds.mockResolvedValue(children);
+      tx.findProductOptionGroups.mockResolvedValue(childGroups());
+      tx.findOptions.mockResolvedValue(childOptions());
+    };
+    const invalidOf = async (items: object[]) => {
+      const error: any = await runWith(items).catch((e) => e);
+      expect(error.getResponse()).toMatchObject({ code: 'INVALID_OPTIONS' });
+      return error.getResponse().details as { reason: string }[];
+    };
+
+    it('debe expandir los fijos, resolver la eleccion y numerar depth-first con las opciones de cada nivel', async () => {
+      setup();
+
+      const result: any = await runWith([{
+        product_id: 'c1', quantity: 2,
+        options: [{ option_id: 'o-bacon' }],
+        children: [{ slot_item_id: 'si-large', options: [{ option_id: 'o-cheddar' }] }],
+      }]);
+
+      expect(tx.findComboStructures).toHaveBeenCalledWith('t1', ['c1']);
+      expect(tx.findProductsByIds).toHaveBeenCalledWith('t1', 's1', ['p-burger', 'p-small', 'p-large']);
+      expect(tx.findProductSlots).toHaveBeenCalledWith('t1', ['c1', 'p-burger', 'p-small', 'p-large']);
+      expect(result.total).toBe('9900.00'); // 9000 + 600 + 200 + 100
+      expect(result.items.map((line: any) => [line.line_number, line.line_type, line.parent_line_number, line.product_name, line.unit_price, line.quantity, line.line_total])).toEqual([
+        [1, 'product', null, 'Combo Mediodía', '4500.00', 2, '9000.00'],
+        [2, 'combo_child', 1, 'Hamburguesa', '0.00', 2, '0.00'],
+        [3, 'combo_child', 1, 'Papas grandes', '300.00', 2, '600.00'],
+        [4, 'option', 3, 'Cheddar', '100.00', 2, '200.00'],
+        [5, 'option', 1, 'Bacon', '50.00', 2, '100.00'],
+      ]);
+    });
+
+    it('un combo solo de fijos se expande sin children en el body', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([fixedSlot()])]);
+
+      const result: any = await runWith([{ product_id: 'c1', quantity: 1 }]);
+
+      expect(result.total).toBe('4500.00');
+      expect(result.items.map((line: any) => [line.line_type, line.product_name, line.quantity])).toEqual([
+        ['product', 'Combo Mediodía', 1],
+        ['combo_child', 'Hamburguesa', 1],
+      ]);
+    });
+
+    it('debe aceptar opciones del hijo fijo con una entrada { slot_id }', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([fixedSlot()])]);
+      tx.findProductOptionGroups.mockResolvedValue([
+        { product_id: 'p-burger', group_id: 'g-burger', group_name: 'Quitar', kind: 'modifier', selection_type: 'single', min_select: 0, max_select: 1 },
+      ]);
+      tx.findOptions.mockResolvedValue([
+        { option_id: 'o-onion', group_id: 'g-burger', name: 'Sin cebolla', price_delta: '0.00', is_active: true, max_quantity: 1 },
+      ]);
+
+      const result: any = await runWith([{
+        product_id: 'c1', quantity: 1,
+        children: [{ slot_id: 's-burger', options: [{ option_id: 'o-onion' }] }],
+      }]);
+
+      expect(result.items.map((line: any) => [line.line_type, line.parent_line_number, line.product_name])).toEqual([
+        ['product', null, 'Combo Mediodía'],
+        ['combo_child', 1, 'Hamburguesa'],
+        ['option', 2, 'Sin cebolla'],
+      ]);
+    });
+
+    it('debe cobrar y multiplicar las opciones del hijo por item y por cantidad del combo', async () => {
+      setup();
+      tx.findProductOptionGroups.mockResolvedValue([
+        { product_id: 'p-large', group_id: 'g-cheese', group_name: 'Aderezos', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2 },
+      ]);
+      tx.findOptions.mockResolvedValue([
+        { option_id: 'o-cheddar', group_id: 'g-cheese', name: 'Cheddar', price_delta: '0.00', is_active: true, max_quantity: 2 },
+      ]);
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot()])]);
+
+      const result: any = await runWith([{
+        product_id: 'c1', quantity: 3,
+        children: [{ slot_item_id: 'si-large', options: [{ option_id: 'o-cheddar', quantity: 2 }] }],
+      }]);
+
+      // opcion = 2 x (item 1 x combo 3) = 6
+      expect(result.items[2]).toMatchObject({ line_type: 'option', quantity: 6, line_total: '0.00' });
+    });
+
+    it('debe rechazar un slot_item_id inexistente', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot()])]);
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'nope' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 0, slot_item_id: 'nope', reason: 'slot_item_not_found' });
+    });
+
+    it('debe distinguir un item de otro slot de su combo (not_assigned)', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([fixedSlot(), choiceSlot()])]);
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-burger' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 0, slot_id: 's-burger', slot_item_id: 'si-burger', reason: 'slot_item_not_assigned' });
+    });
+
+    it('debe rechazar un slot obligatorio sin seleccion y los minimos y maximos', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 1 })])]);
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1 }]))
+        .toContainEqual({ line_index: 0, slot_id: 's-papas', reason: 'slot_missing' });
+
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 2, max_select: 2 })])]);
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large' }] }]))
+        .toContainEqual({ line_index: 0, slot_id: 's-papas', reason: 'slot_selection_min' });
+
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 0, max_select: 1 })])]);
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-small' }, { slot_item_id: 'si-large' }] }]))
+        .toContainEqual({ line_index: 0, slot_id: 's-papas', reason: 'slot_selection_max' });
+    });
+
+    it('debe rechazar el item de eleccion repetido', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 1 })])]);
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large' }, { slot_item_id: 'si-large' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 1, slot_id: 's-papas', slot_item_id: 'si-large', reason: 'slot_item_duplicated' });
+    });
+
+    it('debe rechazar un slot_id inexistente y una entrada de hijo fijo repetida', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([fixedSlot()])]);
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_id: 'nope' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 0, slot_id: 'nope', reason: 'slot_not_found' });
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_id: 's-burger' }, { slot_id: 's-burger' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 1, slot_id: 's-burger', reason: 'slot_duplicated' });
+    });
+
+    it('debe exigir la entrada del hijo fijo con grupo obligatorio', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([fixedSlot()])]);
+      tx.findProductOptionGroups.mockResolvedValue([
+        { product_id: 'p-burger', group_id: 'g-burger', group_name: 'Punto', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+      ]);
+      tx.findOptions.mockResolvedValue([
+        { option_id: 'o-point', group_id: 'g-burger', name: 'Jugosa', price_delta: '0.00', is_active: true, max_quantity: 1 },
+      ]);
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1 }]))
+        .toContainEqual({ line_index: 0, slot_id: 's-burger', reason: 'group_missing' });
+    });
+
+    it('debe identificar las opciones invalidas del hijo con child_index y slot_id', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 1 })])]);
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large', options: [{ option_id: 'nope' }] }] }]))
+        .toContainEqual({
+          line_index: 0, child_index: 0, slot_id: 's-papas', slot_item_id: 'si-large', option_id: 'nope', reason: 'option_not_found',
+        });
+    });
+
+    it('debe rechazar dos lineas con la misma configuracion de hijos', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 1 })])]);
+      const line = { product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large' }] };
+
+      expect(await invalidOf([line, { ...line, quantity: 2 }]))
+        .toContainEqual({ line_index: 1, reason: 'line_duplicated' });
+    });
+
+    it('debe rechazar children en un producto simple', async () => {
+      tx.findProducts.mockResolvedValue([product()]);
+
+      expect(await invalidOf([{ product_id: 'p1', quantity: 1, children: [{ slot_id: 's1' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 0, slot_id: 's1', reason: 'slot_not_found' });
+    });
+
+    it('debe contar la expansion de hijos y opciones para el tope de 500 lineas', async () => {
+      const combos = Array.from({ length: 50 }, (_, i) => ({
+        combo_id: `c${i}`,
+        slots: [{
+          slot_id: `s${i}`, name: 'Fijo', kind: 'fixed', min_select: 1, max_select: 1, sort_order: 0,
+          items: [{ slot_item_id: `si${i}`, product_id: `p${i}`, quantity: 1, price_delta: '0.00', is_default: true, sort_order: 0 }],
+        }],
+      }));
+      const nineOptions = Array.from({ length: 9 }, (_, i) => ({
+        option_id: `o${i}`, group_id: 'g', name: `Opcion ${i}`, price_delta: '0.00', is_active: true, max_quantity: 1,
+      }));
+      tx.findProducts.mockResolvedValue(combos.map((_, i) => ({
+        product_id: `c${i}`, category_id: 'cat', name: `Combo ${i}`, price: '100.00', sold_out: false,
+      })));
+      tx.findComboStructures.mockResolvedValue(combos);
+      tx.findProductsByIds.mockResolvedValue(combos.map((_, i) => child(`p${i}`, `Hijo ${i}`)));
+      tx.findProductOptionGroups.mockResolvedValue(combos.map((_, i) => ({
+        product_id: `p${i}`, group_id: 'g', group_name: 'Extras', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 9,
+      })));
+      tx.findOptions.mockResolvedValue(nineOptions);
+
+      const items = combos.map((combo, i) => ({
+        product_id: `c${i}`, quantity: 1,
+        children: [{ slot_id: `s${i}`, options: nineOptions.map((option) => ({ option_id: option.option_id })) }],
+      }));
+
+      expect(await invalidOf(items)).toContainEqual({ reason: 'lines_limit' });
+      expect(tx.insertItems).not.toHaveBeenCalled();
+    });
+
+    it('debe responder 409 child_unavailable si un hijo fijo esta agotado', async () => {
+      setup([child('p-burger', 'Hamburguesa', { sold_out: true }), child('p-small', 'Papas medianas'), child('p-large', 'Papas grandes')]);
+
+      const error: any = await runWith([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-small' }] }]).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({
+        code: 'PRODUCTS_UNAVAILABLE',
+        details: [{
+          product_id: 'c1', name: 'Combo Mediodía', reason: 'child_unavailable',
+          child_product_id: 'p-burger', child_name: 'Hamburguesa',
+        }],
+      });
+      expect(tx.nextOrderNumber).not.toHaveBeenCalled();
+      expect(tx.insertItems).not.toHaveBeenCalled();
+    });
+
+    it('debe responder 409 child_unavailable si un hijo fijo esta fuera de sus franjas', async () => {
+      setup();
+      // Martes 08:00-12:00: el lunes 12:00 del reloj fijo queda afuera.
+      tx.findProductSlots.mockResolvedValue([{ product_id: 'p-burger', days: 2, start: '08:00', end: '12:00' }]);
+
+      const error: any = await runWith([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-small' }] }]).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({
+        details: [{ product_id: 'c1', reason: 'child_unavailable', child_product_id: 'p-burger' }],
+      });
+    });
+
+    it('debe responder 409 option_unavailable si una opcion del hijo se desactivo', async () => {
+      setup();
+      tx.findOptions.mockResolvedValue([
+        { option_id: 'o-bacon', group_id: 'g-combo', name: 'Bacon', price_delta: '50.00', is_active: true, max_quantity: 1 },
+        { option_id: 'o-cheddar', group_id: 'g-cheese', name: 'Cheddar', price_delta: '100.00', is_active: false, max_quantity: 1 },
+      ]);
+
+      const error: any = await runWith([{
+        product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large', options: [{ option_id: 'o-cheddar' }] }],
+      }]).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({
+        code: 'PRODUCTS_UNAVAILABLE',
+        details: [{ product_id: 'c1', reason: 'option_unavailable', option_id: 'o-cheddar' }],
+      });
+    });
+
+    it('debe distinguir un slot_item de otro combo del tenant (not_assigned)', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 0 })])]);
+      tx.findComboSlotItems.mockResolvedValue([{ slot_item_id: 'si-other', slot_id: 's-other', combo_id: 'c2' }]);
+
+      expect(await invalidOf([{ product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-other' }] }]))
+        .toContainEqual({ line_index: 0, child_index: 0, slot_item_id: 'si-other', reason: 'slot_item_not_assigned' });
+    });
+
+    it('debe aceptar un slot choice con max_select > 1 y dos items elegidos', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 2, max_select: 2 })])]);
+
+      const result: any = await runWith([{
+        product_id: 'c1', quantity: 1,
+        children: [{ slot_item_id: 'si-small' }, { slot_item_id: 'si-large' }],
+      }]);
+
+      expect(result.total).toBe('4800.00'); // combo 4500 + papas medianas 0 + papas grandes 300
+      expect(result.items.map((line: any) => [line.line_type, line.product_name, line.quantity])).toEqual([
+        ['product', 'Combo Mediodía', 1],
+        ['combo_child', 'Papas medianas', 1],
+        ['combo_child', 'Papas grandes', 1],
+      ]);
+    });
+
+    it('debe rechazar una entrada de hijo con ambos ids o con ninguno (400 de forma)', async () => {
+      setup();
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot()])]);
+
+      const both: any = await runWith([{
+        product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large', slot_id: 's-papas' }],
+      }]).catch((e) => e);
+      expect(both).toBeInstanceOf(BadRequestException);
+      expect(both.getResponse()).toMatchObject({ statusCode: 400 });
+      expect(both.getResponse()).not.toHaveProperty('code');
+
+      const neither: any = await runWith([{
+        product_id: 'c1', quantity: 1, children: [{}],
+      }]).catch((e) => e);
+      expect(neither).toBeInstanceOf(BadRequestException);
+      expect(neither.getResponse()).toMatchObject({ statusCode: 400 });
+    });
+
+    it('debe responder 409 child_unavailable si el slot no alcanza min_select por items agotados', async () => {
+      setup([child('p-burger', 'Hamburguesa'), child('p-small', 'Papas medianas', { sold_out: true }), child('p-large', 'Papas grandes')]);
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 2, max_select: 2 })])]);
+
+      const error: any = await runWith([{
+        product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-small' }, { slot_item_id: 'si-large' }],
+      }]).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({
+        code: 'PRODUCTS_UNAVAILABLE',
+        details: [{ product_id: 'c1', reason: 'child_unavailable', child_product_id: 'p-small' }],
+      });
+    });
+
+    it('debe responder 409 child_unavailable si el item elegido esta agotado', async () => {
+      setup([child('p-burger', 'Hamburguesa'), child('p-small', 'Papas medianas'), child('p-large', 'Papas grandes', { sold_out: true })]);
+      tx.findComboStructures.mockResolvedValue([structure([choiceSlot({ min_select: 1, max_select: 2 })])]);
+
+      const error: any = await runWith([{
+        product_id: 'c1', quantity: 1, children: [{ slot_item_id: 'si-large' }],
+      }]).catch((e) => e);
+
+      expect(error.getResponse()).toMatchObject({
+        details: [{ product_id: 'c1', reason: 'child_unavailable', child_product_id: 'p-large' }],
+      });
     });
   });
 });

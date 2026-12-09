@@ -48,6 +48,47 @@ export interface OrderOption {
     max_quantity: number;
 }
 
+// Estructura vigente de un combo del pedido, en orden canonico (F6).
+export interface OrderComboSlotItem {
+    slot_item_id: string;
+    product_id: string;
+    quantity: number;
+    price_delta: string;
+    is_default: boolean;
+    sort_order: number;
+}
+
+export interface OrderComboSlot {
+    slot_id: string;
+    name: string;
+    kind: 'fixed' | 'choice';
+    min_select: number;
+    max_select: number;
+    sort_order: number;
+    items: OrderComboSlotItem[];
+}
+
+export interface OrderCombo {
+    combo_id: string;
+    slots: OrderComboSlot[];
+}
+
+// Hijo por id con agotado del local, sin JOIN al menu (puede no venderse suelto, D1).
+export interface OrderChildProduct {
+    product_id: string;
+    name: string;
+    category_id: string;
+    sold_out: boolean;
+    product_type: 'simple' | 'combo';
+}
+
+// Asignacion de un slot item del tenant, para distinguir not_found de not_assigned.
+export interface OrderSlotItemAssignment {
+    slot_item_id: string;
+    slot_id: string;
+    combo_id: string;
+}
+
 export interface NewOrder {
     store_id: string;
     order_number: number;
@@ -65,7 +106,7 @@ export interface NewOrder {
 
 export interface NewOrderItem {
     line_number: number;
-    // product = padre, option = hija elegida; combo_child queda reservado para F6.
+    // product = padre, option = hija elegida, combo_child = hijo de combo (F6).
     line_type: 'product' | 'option' | 'combo_child';
     parent_line_number: number | null;
     group_id: string | null;
@@ -89,6 +130,11 @@ export interface IOrderTransaction {
     // Grupos y opciones por lote, dentro de la transaccion del pedido (sin N+1).
     findProductOptionGroups(tenantId: string, productIds: string[]): Promise<OrderProductOptionGroup[]>;
     findOptions(tenantId: string, groupIds: string[]): Promise<OrderOption[]>;
+    // Estructura de los combos del pedido (slots + items) y asignaciones para validar los children (F6).
+    findComboStructures(tenantId: string, productIds: string[]): Promise<OrderCombo[]>;
+    findComboSlotItems(tenantId: string, slotItemIds: string[]): Promise<OrderSlotItemAssignment[]>;
+    // Hijos por id con agotado del local, sin JOIN al menu.
+    findProductsByIds(tenantId: string, storeId: string, productIds: string[]): Promise<OrderChildProduct[]>;
     isActiveScreen(tenantId: string, storeId: string, screenId: string): Promise<boolean>;
     nextOrderNumber(tenantId: string): Promise<number>;
     insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }>;

@@ -18,6 +18,25 @@ export class OrderItemOptionDto {
     quantity?: number;
 }
 
+// Hijo de un combo: item de un slot de eleccion ({ slot_item_id }) o entrada de un hijo fijo ({ slot_id }),
+// con sus modificadores F5. Exactamente uno de los dos ids es obligatorio (lo valida placeOrder).
+export class OrderItemChildDto {
+    @IsOptional()
+    @IsUUID()
+    slot_item_id?: string;
+
+    @IsOptional()
+    @IsUUID()
+    slot_id?: string;
+
+    // Ausente equivale a []; son los modificadores del hijo, no del combo.
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => OrderItemOptionDto)
+    options?: OrderItemOptionDto[];
+}
+
 export class OrderItemDto {
     @IsUUID()
     product_id: string;
@@ -33,6 +52,13 @@ export class OrderItemDto {
     @ValidateNested({ each: true })
     @Type(() => OrderItemOptionDto)
     options?: OrderItemOptionDto[];
+
+    // Ausente equivale a []; hijos de un combo (F6).
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => OrderItemChildDto)
+    children?: OrderItemChildDto[];
 }
 
 // Campos comunes del alta publica y del alta desde el backoffice.

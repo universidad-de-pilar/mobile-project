@@ -117,4 +117,40 @@ describe('buildWhatsappParts', () => {
     expect(childLines).toHaveLength(60);
     expect(childLines[0]).toMatch(/^ {2}\+ Extra x+ ×1 — \$100,00$/);
   });
+
+  it('debe indentar el hijo del combo y sus opciones un nivel mas adentro (F6-N2)', () => {
+    const lines = [
+      { ...line('Combo Mediodía', 1, '4900.00', '4900.00'), line_type: 'product' as const, parent_line_number: null, line_number: 1 },
+      { ...line('Hamburguesa', 1, '0.00', '0.00'), line_type: 'combo_child' as const, parent_line_number: 1, line_number: 2 },
+      { ...line('Papas grandes', 1, '300.00', '300.00'), line_type: 'combo_child' as const, parent_line_number: 1, line_number: 3 },
+      { ...line('Cheddar', 1, '0.00', '0.00'), line_type: 'option' as const, parent_line_number: 3, line_number: 4 },
+      { ...line('Gaseosa', 1, '100.00', '100.00'), line_type: 'combo_child' as const, parent_line_number: 1, line_number: 5 },
+      { ...line('Bacon', 1, '50.00', '50.00'), line_type: 'option' as const, parent_line_number: 1, line_number: 6 },
+    ];
+
+    const [part] = buildWhatsappParts(store, order({ total: '5350.00' }), lines);
+
+    expect(part.text).toContain(
+      '1 x Combo Mediodía — $4.900,00\n'
+      + '  1 x Hamburguesa — $0,00\n'
+      + '  1 x Papas grandes — $300,00\n'
+      + '    · Cheddar — $0,00\n'
+      + '  1 x Gaseosa — $100,00\n'
+      + '  + Bacon ×1 — $50,00',
+    );
+  });
+
+  it('debe dividir en partes conservando la indentacion del hijo y de su opcion', () => {
+    const combo = { ...line('Combo', 1, '100.00', '100.00'), line_type: 'product' as const, parent_line_number: null, line_number: 1 };
+    const children = Array.from({ length: 60 }, (_, i) => ({
+      ...line(`Hijo ${'x'.repeat(60)}`, 1, '0.00', '0.00'), line_type: 'combo_child' as const, parent_line_number: 1, line_number: i + 2,
+    }));
+
+    const parts = buildWhatsappParts(store, order({ total: '100.00' }), [combo, ...children]);
+
+    expect(parts.length).toBeGreaterThan(1);
+    parts.forEach((p) => expect(p.text.length).toBeLessThanOrEqual(WHATSAPP_MAX_PART_CHARS));
+    const childLines = parts.flatMap((p) => p.text.split('\n').filter((l) => l.startsWith('  1 x ')));
+    expect(childLines).toHaveLength(60);
+  });
 });

@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { EntityManager, Repository } from "typeorm";
 import {
@@ -6,13 +6,17 @@ import {
 } from "src/option-groups/domain/option-group.entity";
 import { groupPricesByProduct, type ConditionalPrice } from "src/shared/domain/pricing";
 import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
-import { CatalogLine, CategorySlotLink, CreateProductData, IProductRepository, ProductFilters, ProductPriceLink, ProductPriceSlotLink, ProductSlotLink, ProductTagLink, UpdateProductData } from "../domain/product.repository";
+import {
+    groupComboStructures, type ComboStructure, type ComboStructureRow, type ProductCombo,
+} from "../domain/product-combo";
+import { CatalogLine, CategorySlotLink, CreateProductData, IProductRepository, ProductFilters, ProductPriceLink, ProductPriceSlotLink, ProductSlotLink, ProductSummary, ProductTagLink, UpdateProductData } from "../domain/product.repository";
 import { Product } from "../domain/product.entity";
-import { skuAlreadyExists } from "../domain/product.errors";
+import { productInComboUse, skuAlreadyExists } from "../domain/product.errors";
 import { Tag } from "../domain/product-tag";
 import { ProductOrmEntity } from "./product.orm-entity";
 
 const UNIQUE_VIOLATION = '23505';
+const FK_VIOLATION = '23503';
 const pgCode = (error: any): string | undefined => error?.driverError?.code ?? error?.code;
 
 const toProduct = (
@@ -21,6 +25,7 @@ const toProduct = (
     slots: AvailabilitySlot[],
     prices: ConditionalPrice[],
     optionGroups: ProductOptionGroup[],
+    combo: ProductCombo | null,
 ): Product => ({
     product_id: row.product_id,
     category_id: row.category_id,
@@ -29,10 +34,12 @@ const toProduct = (
     price: row.price,
     image_path: row.image_path,
     sku: row.sku,
+    product_type: row.product_type ?? 'simple',
     tags,
     slots,
     prices,
     option_groups: optionGroups,
+    combo,
     created_at: row.created_at,
     updated_at: row.updated_at,
 });
@@ -233,9 +240,58 @@ export class PostgreProductRepository implements IProductRepository{
         );
     }
 
+    // Una sola consulta por lote (LEFT JOIN para conservar slots sin items); orden canonico.
+    findComboStructuresByProductIds(tenantId: string, productIds: string[]): Promise<ComboStructureRow[]> {
+        if (productIds.length === 0) {
+            return Promise.resolve([]);
+        }
+        return this.productDb.manager.query<ComboStructureRow[]>(
+            `SELECT s.combo_id, s.slot_id, s.name AS slot_name, s.kind, s.min_select, s.max_select, s.sort_order AS slot_sort_order,
+                    i.slot_item_id, i.product_id, p.name AS item_name, i.quantity, i.price_delta, i.is_default, i.sort_order AS item_sort_order
+             FROM combo_slots s
+             LEFT JOIN combo_slot_items i ON i.slot_id = s.slot_id AND i.tenant_id = s.tenant_id
+             LEFT JOIN products p ON p.product_id = i.product_id AND p.tenant_id = i.tenant_id
+             WHERE s.tenant_id = $1 AND s.combo_id = ANY($2::uuid[])
+             ORDER BY s.combo_id, s.sort_order, s.slot_id, i.sort_order, i.slot_item_id`,
+            [tenantId, productIds],
+        );
+    }
+
+    // Sin JOIN al menu: el hijo de un combo puede no venderse suelto (D1). storeId null = sin agotado.
+    findProductsByIds(tenantId: string, storeId: string | null, productIds: string[]): Promise<ProductSummary[]> {
+        if (productIds.length === 0) {
+            return Promise.resolve([]);
+        }
+        return this.productDb.manager.query<ProductSummary[]>(
+            `SELECT p.product_id, p.name, p.image_path, p.category_id, p.product_type,
+                    (so.product_id IS NOT NULL) AS sold_out
+             FROM products p
+             LEFT JOIN product_store_sold_out so
+                    ON so.product_id = p.product_id AND so.store_id = $2::uuid AND so.tenant_id = p.tenant_id
+             WHERE p.tenant_id = $1 AND p.product_id = ANY($3::uuid[])
+             ORDER BY p.name, p.product_id`,
+            [tenantId, storeId, productIds],
+        );
+    }
+
+    async countCombosUsingProduct(tenantId: string, productId: string): Promise<number> {
+        return this.countCombosUsingProductIn(this.productDb.manager, tenantId, productId);
+    }
+
+    private async countCombosUsingProductIn(manager: EntityManager, tenantId: string, productId: string): Promise<number> {
+        const rows = await manager.query(
+            `SELECT count(DISTINCT s.combo_id)::int AS count
+             FROM combo_slot_items i
+             JOIN combo_slots s ON s.slot_id = i.slot_id AND s.tenant_id = i.tenant_id
+             WHERE i.tenant_id = $1 AND i.product_id = $2 AND s.combo_id <> $2`,
+            [tenantId, productId],
+        );
+        return rows[0]?.count ?? 0;
+    }
+
     async create(tenantId: string, data: CreateProductData): Promise<Product> {
-        const { tag_codes, slots, prices, option_group_ids, ...fields } = data;
-        // El producto, sus etiquetas, sus franjas, sus precios y sus grupos se persisten o se revierten juntos.
+        const { tag_codes, slots, prices, option_group_ids, combo, ...fields } = data;
+        // El producto, sus etiquetas, sus franjas, sus precios, sus grupos y su estructura se persisten o se revierten juntos.
         const productId = await this.productDb.manager.transaction(async (manager) => {
             const repo = manager.getRepository(ProductOrmEntity);
             const saved = await repo.save(repo.create({ ...fields, tenant_id: tenantId })).catch(this.mapSkuConflict);
@@ -243,6 +299,7 @@ export class PostgreProductRepository implements IProductRepository{
             await this.replaceSlots(manager, tenantId, saved.product_id, slots ?? []);
             await this.replacePrices(manager, tenantId, saved.product_id, prices ?? []);
             await this.replaceProductOptionGroups(manager, tenantId, saved.product_id, option_group_ids ?? []);
+            await this.replaceCombo(manager, tenantId, saved.product_id, combo ?? { slots: [] });
             return saved.product_id;
         });
         // Reload so price comes back as NUMERIC(12,2) text ("1500" -> "1500.00").
@@ -250,7 +307,7 @@ export class PostgreProductRepository implements IProductRepository{
     }
 
     async update(tenantId: string, productId: string, data: UpdateProductData): Promise<Product | null> {
-        const { tag_codes, slots, prices, option_group_ids, ...rest } = data;
+        const { tag_codes, slots, prices, option_group_ids, combo, ...rest } = data;
         // TypeORM binds undefined keys as NULL; drop them. null (e.g. description) is kept.
         const changes = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
 
@@ -262,6 +319,11 @@ export class PostgreProductRepository implements IProductRepository{
             );
             if (locked.length === 0) {
                 return false;
+            }
+            // F6-N1: un hijo en uso no puede pasar a combo (romperia la profundidad maxima 2).
+            if (changes.product_type === 'combo') {
+                const usage = await this.countCombosUsingProductIn(manager, tenantId, productId);
+                if (usage > 0) throw productInComboUse(usage);
             }
             const repo = manager.getRepository(ProductOrmEntity);
             if (Object.keys(changes).length > 0) {
@@ -281,6 +343,10 @@ export class PostgreProductRepository implements IProductRepository{
             }
             if (option_group_ids !== undefined) {
                 await this.replaceProductOptionGroups(manager, tenantId, productId, option_group_ids);
+            }
+            if (combo !== undefined) {
+                // null = quitar la estructura (cambio a simple).
+                await this.replaceCombo(manager, tenantId, productId, combo ?? { slots: [] });
             }
             return true;
         });
@@ -349,18 +415,101 @@ export class PostgreProductRepository implements IProductRepository{
         );
     }
 
-    // Etiquetas, franjas, precios y grupos de opciones en un lote; el orden de las franjas es days, start, end.
+    // F6-N5: reemplazo por identidad. Con id existente se actualiza, sin id se crea y el ausente se borra.
+    // Un id ajeno al combo o a su slot es 400 (forma); el orden del arreglo es el sort_order.
+    private async replaceCombo(manager: EntityManager, tenantId: string, productId: string, combo: ComboStructure): Promise<void> {
+        const slotRows: { slot_id: string }[] = await manager.query(
+            'SELECT slot_id FROM combo_slots WHERE combo_id = $1 AND tenant_id = $2',
+            [productId, tenantId],
+        );
+        const existingSlotIds = new Set(slotRows.map((row) => row.slot_id));
+        const itemRows: { slot_id: string; slot_item_id: string }[] = slotRows.length === 0 ? [] : await manager.query(
+            'SELECT slot_id, slot_item_id FROM combo_slot_items WHERE tenant_id = $1 AND slot_id = ANY($2::uuid[])',
+            [tenantId, [...existingSlotIds]],
+        );
+        const itemOwner = new Map(itemRows.map((row) => [row.slot_item_id, row.slot_id]));
+
+        const keptSlotIds: string[] = [];
+        const keptItemIds: string[] = [];
+        for (const slot of combo.slots) {
+            if (slot.slot_id !== undefined) {
+                if (!existingSlotIds.has(slot.slot_id)) {
+                    throw new BadRequestException({ statusCode: 400, message: 'slot_id does not belong to the combo', error: 'Bad Request' });
+                }
+                keptSlotIds.push(slot.slot_id);
+            }
+            for (const item of slot.items) {
+                if (item.slot_item_id === undefined) {
+                    continue;
+                }
+                // El item debe pertenecer al mismo slot: mover un item entre slots rompe la identidad.
+                if (slot.slot_id === undefined || itemOwner.get(item.slot_item_id) !== slot.slot_id) {
+                    throw new BadRequestException({ statusCode: 400, message: 'slot_item_id does not belong to the slot', error: 'Bad Request' });
+                }
+                keptItemIds.push(item.slot_item_id);
+            }
+        }
+
+        // Borrar slots ausentes (sus items caen por CASCADE) y luego los items ausentes de los slots que quedan.
+        await manager.query(
+            'DELETE FROM combo_slots WHERE combo_id = $1 AND tenant_id = $2 AND NOT (slot_id = ANY($3::uuid[]))',
+            [productId, tenantId, keptSlotIds],
+        );
+        if (keptSlotIds.length > 0) {
+            await manager.query(
+                'DELETE FROM combo_slot_items WHERE tenant_id = $1 AND slot_id = ANY($2::uuid[]) AND NOT (slot_item_id = ANY($3::uuid[]))',
+                [tenantId, keptSlotIds, keptItemIds],
+            );
+        }
+
+        for (const [slotIndex, slot] of combo.slots.entries()) {
+            let slotId = slot.slot_id;
+            if (slotId !== undefined) {
+                await manager.query(
+                    `UPDATE combo_slots SET name = $3, kind = $4, min_select = $5, max_select = $6, sort_order = $7, updated_at = now()
+                     WHERE slot_id = $1 AND combo_id = $2 AND tenant_id = $8`,
+                    [slotId, productId, slot.name, slot.kind, slot.min_select, slot.max_select, slotIndex, tenantId],
+                );
+            } else {
+                const inserted = await manager.query(
+                    `INSERT INTO combo_slots (combo_id, tenant_id, name, kind, min_select, max_select, sort_order)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING slot_id`,
+                    [productId, tenantId, slot.name, slot.kind, slot.min_select, slot.max_select, slotIndex],
+                );
+                slotId = inserted[0].slot_id;
+            }
+
+            for (const [itemIndex, item] of slot.items.entries()) {
+                if (item.slot_item_id !== undefined) {
+                    await manager.query(
+                        `UPDATE combo_slot_items SET product_id = $3, quantity = $4, price_delta = $5, is_default = $6, sort_order = $7, updated_at = now()
+                         WHERE slot_item_id = $1 AND slot_id = $2 AND tenant_id = $8`,
+                        [item.slot_item_id, slotId, item.product_id, item.quantity, item.price_delta, item.is_default, itemIndex, tenantId],
+                    );
+                } else {
+                    await manager.query(
+                        `INSERT INTO combo_slot_items (slot_id, tenant_id, product_id, quantity, price_delta, is_default, sort_order)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                        [slotId, tenantId, item.product_id, item.quantity, item.price_delta, item.is_default, itemIndex],
+                    );
+                }
+            }
+        }
+    }
+
+    // Etiquetas, franjas, precios, grupos y estructura de combo en un lote; el orden de las franjas es days, start, end.
     private async withDetails(tenantId: string, rows: ProductOrmEntity[]): Promise<Product[]> {
         if (rows.length === 0) {
             return [];
         }
         const ids = rows.map((row) => row.product_id);
-        const [links, tags, slotLinks, priceLinks, optionGroupLinks] = await Promise.all([
+        const [links, tags, slotLinks, priceLinks, optionGroupLinks, comboRows] = await Promise.all([
             this.findTagsByProductIds(tenantId, ids),
             this.listTags(),
             this.findSlotsByProductIds(tenantId, ids),
             this.findPricesByProductIds(tenantId, ids),
             this.findOptionGroupsByProductIds(tenantId, ids),
+            this.findComboStructuresByProductIds(tenantId, ids),
         ]);
         const priceSlotLinks = await this.findPriceSlotsByPriceIds(tenantId, priceLinks.map((price) => price.price_id));
         const optionLinks = await this.findOptionsByGroupIds(
@@ -385,6 +534,7 @@ export class PostgreProductRepository implements IProductRepository{
         }
         const pricesByProduct = groupPricesByProduct(priceLinks, priceSlotLinks);
         const optionGroupsByProduct = groupProductOptionGroups(optionGroupLinks, optionLinks);
+        const combosByProduct = groupComboStructures(comboRows);
         return rows.map((row) =>
             toProduct(
                 row,
@@ -392,6 +542,7 @@ export class PostgreProductRepository implements IProductRepository{
                 (slotsByProduct.get(row.product_id) ?? []).sort(compareSlots),
                 pricesByProduct.get(row.product_id) ?? [],
                 optionGroupsByProduct.get(row.product_id) ?? [],
+                combosByProduct.get(row.product_id) ?? null,
             ),
         );
     }
@@ -401,8 +552,21 @@ export class PostgreProductRepository implements IProductRepository{
         if (!product) {
             return null;
         }
-        const result = await this.productDb.delete({ product_id: productId, tenant_id: tenantId });
-        return result.affected === 0 ? null : product;
+        // F6-D-8: la FK RESTRICT de combo_slot_items protege al hijo en uso; se traduce a 409 con la cantidad.
+        const usage = await this.countCombosUsingProduct(tenantId, productId);
+        if (usage > 0) {
+            throw productInComboUse(usage);
+        }
+        try {
+            const result = await this.productDb.delete({ product_id: productId, tenant_id: tenantId });
+            return result.affected === 0 ? null : product;
+        } catch (error) {
+            // Carrera: otro combo lo asigno entre la comprobacion y el borrado.
+            if (pgCode(error) === FK_VIOLATION) {
+                throw productInComboUse(await this.countCombosUsingProduct(tenantId, productId));
+            }
+            throw error;
+        }
     }
 
     // Idempotente: marcar agotado inserta una sola vez; desmarcar borra si existe.

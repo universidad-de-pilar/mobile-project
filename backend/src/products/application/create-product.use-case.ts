@@ -1,9 +1,12 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { normalizePrices, validatePrices, type ConditionalPriceInput } from "src/shared/domain/pricing";
 import { validateSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
+import {
+    normalizeComboStructure, resolveComboChildren, type ComboChildProduct, type ComboStructure, type ComboStructureInput,
+} from "../domain/product-combo";
 import { PRODUCT_REPOSITORY, type IProductRepository } from "../domain/product.repository";
 import { toProductResponse } from "../domain/product.entity";
-import { assertPositivePrice, categoryNotFound, skuAlreadyExists } from "../domain/product.errors";
+import { assertPositivePrice, categoryNotFound, invalidCombo, productNotFound, skuAlreadyExists } from "../domain/product.errors";
 import { assertOptionGroupAssignment, assertOwnedOptionGroups } from "../domain/product-option-groups";
 import { validateTagCodes } from "../domain/product-tag";
 
@@ -19,6 +22,7 @@ export class CreateProductUseCase {
         category_id: string; name: string; description?: string;
         price: string; sku: string; tags?: string[]; slots?: AvailabilitySlot[];
         prices?: ConditionalPriceInput[]; option_groups?: string[];
+        product_type?: 'simple' | 'combo'; combo?: ComboStructureInput;
     }){
 
         assertPositivePrice(data.price);
@@ -51,6 +55,22 @@ export class CreateProductUseCase {
             assertOwnedOptionGroups(optionGroupIds, await this.productRepository.findOwnedOptionGroups(tenantId, optionGroupIds));
         }
 
+        // F6-D-1: la estructura presente y no vacia implica combo; product_type manda si viaja.
+        const hasStructure = data.combo !== undefined && data.combo !== null && data.combo.slots.length > 0;
+        const productType = data.product_type ?? (hasStructure ? 'combo' : 'simple');
+        if (productType === 'simple' && hasStructure){
+            throw new BadRequestException({
+                statusCode: 400, message: 'product_type simple cannot include a combo structure', error: 'Bad Request',
+            });
+        }
+        if (productType === 'combo' && !hasStructure){
+            throw invalidCombo([{ reason: 'combo_without_slots' }]);
+        }
+
+        const combo = productType === 'combo' && data.combo
+            ? await this.validateCombo(tenantId, null, data.combo)
+            : null;
+
         // El tope de 200 pasa a ser por menu (PUT /menus/:id/items); el alta ya no lo aplica.
         const product = await this.productRepository.create(tenantId, {
             category_id: data.category_id,
@@ -58,12 +78,27 @@ export class CreateProductUseCase {
             description: data.description ?? null,
             price: data.price,
             sku,
+            product_type: productType,
             tag_codes,
             slots,
             prices,
             option_group_ids: optionGroupIds,
+            ...(combo ? { combo } : {}),
         });
 
         return toProductResponse(product);
+    }
+
+    // Forma y topes (400) y reglas que necesitan los hijos (404/422 INVALID_COMBO).
+    private async validateCombo(tenantId: string, productId: string | null, structure: ComboStructureInput): Promise<ComboStructure> {
+        const normalized = normalizeComboStructure(productId, structure);
+        const childIds = [...new Set(normalized.slots.flatMap((slot) => slot.items.map((item) => item.product_id)))];
+        const children: ComboChildProduct[] = childIds.length === 0
+            ? []
+            : await this.productRepository.findProductsByIds(tenantId, null, childIds);
+        if (children.length !== childIds.length){
+            throw productNotFound();
+        }
+        return resolveComboChildren(normalized, children);
     }
 }

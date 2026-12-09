@@ -90,4 +90,27 @@ describe('DTOs de PATCH con null explícito', () => {
     expect(errorsOf(CreateProductDto, { ...base, option_groups: null })).toEqual([]);
     expect(errorsOf(CreateProductDto, { ...base, option_groups: ['no-uuid'] })).toEqual(['option_groups']);
   });
+
+  it('rechaza null y tipos invalidos en product_type y combo del PATCH', () => {
+    expect(errorsOf(UpdateProductDto, { product_type: null })).toEqual(['product_type']);
+    expect(errorsOf(UpdateProductDto, { product_type: 'menu' })).toEqual(['product_type']);
+    expect(errorsOf(UpdateProductDto, { product_type: 'combo' })).toEqual([]);
+    expect(errorsOf(UpdateProductDto, { combo: null })).toEqual(['combo']);
+    expect(errorsOf(UpdateProductDto, { combo: 'x' })).toEqual(['combo']);
+    expect(errorsOf(UpdateProductDto, { combo: { slots: [] } })).toEqual([]);
+  });
+
+  it('valida la forma anidada de la estructura del combo', () => {
+    const slot = (extra: object = {}) => ({
+      kind: 'fixed', name: 'Hamburguesa',
+      items: [{ product_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b' }], ...extra,
+    });
+
+    expect(errorsOf(UpdateProductDto, { combo: { slots: [slot()] } })).toEqual([]);
+    expect(errorsOf(UpdateProductDto, { combo: { slots: [slot({ kind: 'otro' })] } })).toEqual(['combo']);
+    expect(errorsOf(UpdateProductDto, { combo: { slots: [slot({ items: [{ product_id: 'no-uuid' }] })] } })).toEqual(['combo']);
+    expect(errorsOf(UpdateProductDto, { combo: { slots: [slot({ items: [{ product_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', quantity: 11 }] })] } })).toEqual(['combo']);
+    expect(errorsOf(UpdateProductDto, { combo: { slots: [slot({ items: [{ product_id: '3f2b8c1e-5d4a-4b6e-8f7a-1c2d3e4f5a6b', price_delta: 'x' }] })] } })).toEqual(['combo']);
+    expect(errorsOf(UpdateProductDto, { combo: { slots: Array.from({ length: 9 }, () => slot()) } })).toEqual(['combo']);
+  });
 });

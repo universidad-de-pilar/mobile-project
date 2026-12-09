@@ -26,6 +26,9 @@ export class ProductOrmEntity {
     @Column({type: 'varchar', length: 64, nullable: true})
     sku: string | null;
 
+    @Column({type: 'varchar', length: 10, default: 'simple'})
+    product_type: 'simple' | 'combo';
+
     @CreateDateColumn({type: 'timestamptz', name: 'created_at'})
     created_at: Date;
 

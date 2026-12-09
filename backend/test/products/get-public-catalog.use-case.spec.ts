@@ -30,6 +30,7 @@ describe('GetPublicCatalogUseCase', () => {
     findSlotsByProductIds: jest.fn(), findSlotsByCategoryIds: jest.fn(),
     findPricesByProductIds: jest.fn(), findPriceSlotsByPriceIds: jest.fn(),
     findOptionGroupsByProductIds: jest.fn(), findOptionsByGroupIds: jest.fn(),
+    findComboStructuresByProductIds: jest.fn(), findProductsByIds: jest.fn(),
   };
   const tenantRepository = { findActiveStoreBySlug: jest.fn() };
   const themeRepository = { find: jest.fn() };
@@ -49,6 +50,8 @@ describe('GetPublicCatalogUseCase', () => {
     productRepository.findPriceSlotsByPriceIds.mockResolvedValue([]);
     productRepository.findOptionGroupsByProductIds.mockResolvedValue([]);
     productRepository.findOptionsByGroupIds.mockResolvedValue([]);
+    productRepository.findComboStructuresByProductIds.mockResolvedValue([]);
+    productRepository.findProductsByIds.mockResolvedValue([]);
     themeRepository.find.mockResolvedValue(null);
   });
 
@@ -122,10 +125,10 @@ describe('GetPublicCatalogUseCase', () => {
     const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
 
     expect(products[0]).toEqual({
-      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [], prices: [], option_groups: [],
+      product_id: 'p1', name: 'Agua', description: 'Sin gas', price: '1500.00', image_url: '/media/c1/products/a.webp', tags: [], slots: [], prices: [], option_groups: [], combo: null,
     });
     expect(products[1]).toEqual({
-      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [], prices: [], option_groups: [],
+      product_id: 'p2', name: 'Soda', description: null, price: '1500.00', image_url: null, tags: [], slots: [], prices: [], option_groups: [], combo: null,
     });
   });
 
@@ -301,5 +304,150 @@ describe('GetPublicCatalogUseCase', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe('combos inline', () => {
+    const comboLine = (extra: object = {}) => line({ product_id: 'c1', name: 'Combo Mediodía', category_id: 'c1', ...extra });
+    const structureRows = () => [
+      { combo_id: 'c1', slot_id: 's1', slot_name: 'Hamburguesa', kind: 'fixed', min_select: 1, max_select: 1, slot_sort_order: 0,
+        slot_item_id: 'si1', product_id: 'p1', item_name: 'Hamburguesa', quantity: 1, price_delta: '0.00', is_default: true, item_sort_order: 0 },
+      { combo_id: 'c1', slot_id: 's2', slot_name: 'Bebida', kind: 'choice', min_select: 1, max_select: 1, slot_sort_order: 1,
+        slot_item_id: 'si2', product_id: 'p2', item_name: 'Gaseosa', quantity: 1, price_delta: '0.00', is_default: true, item_sort_order: 0 },
+      { combo_id: 'c1', slot_id: 's2', slot_name: 'Bebida', kind: 'choice', min_select: 1, max_select: 1, slot_sort_order: 1,
+        slot_item_id: 'si3', product_id: 'p3', item_name: 'Limonada', quantity: 1, price_delta: '300.00', is_default: false, item_sort_order: 1 },
+    ];
+    const children = () => [
+      { product_id: 'p1', name: 'Hamburguesa', image_path: 'x.webp', category_id: 'cc', product_type: 'simple', sold_out: false },
+      { product_id: 'p2', name: 'Gaseosa', image_path: null, category_id: 'cc', product_type: 'simple', sold_out: false },
+      { product_id: 'p3', name: 'Limonada', image_path: null, category_id: 'cc', product_type: 'simple', sold_out: false },
+    ];
+
+    it('debe exponer el combo inline con nombre, imagen y franjas del hijo en orden canonico', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue(structureRows());
+      productRepository.findProductsByIds.mockResolvedValue(children());
+      productRepository.findSlotsByProductIds.mockResolvedValue([{ product_id: 'p2', days: 64, start: '20:00', end: '24:00' }]);
+      productRepository.findSlotsByCategoryIds.mockResolvedValue([{ category_id: 'cc', days: 127, start: '08:00', end: '23:00' }]);
+
+      const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
+
+      expect(productRepository.findComboStructuresByProductIds).toHaveBeenCalledWith('t1', ['c1']);
+      expect(productRepository.findProductsByIds).toHaveBeenCalledWith('t1', 's1', ['p1', 'p2', 'p3']);
+      expect(products[0].combo).toEqual({
+        slots: [
+          { slot_id: 's1', name: 'Hamburguesa', kind: 'fixed', min_select: 1, max_select: 1, sort_order: 0, items: [
+            { slot_item_id: 'si1', product_id: 'p1', name: 'Hamburguesa', image_url: '/media/x.webp', quantity: 1, price_delta: '0.00',
+              is_default: true, sort_order: 0, slots: [], category_slots: [{ days: 127, start: '08:00', end: '23:00' }], option_groups: [] },
+          ] },
+          { slot_id: 's2', name: 'Bebida', kind: 'choice', min_select: 1, max_select: 1, sort_order: 1, items: [
+            { slot_item_id: 'si2', product_id: 'p2', name: 'Gaseosa', image_url: null, quantity: 1, price_delta: '0.00',
+              is_default: true, sort_order: 0, slots: [{ days: 64, start: '20:00', end: '24:00' }], category_slots: [{ days: 127, start: '08:00', end: '23:00' }], option_groups: [] },
+            { slot_item_id: 'si3', product_id: 'p3', name: 'Limonada', image_url: null, quantity: 1, price_delta: '300.00',
+              is_default: false, sort_order: 1, slots: [], category_slots: [{ days: 127, start: '08:00', end: '23:00' }], option_groups: [] },
+          ] },
+        ],
+      });
+    });
+
+    it('debe excluir el combo si un hijo fijo esta agotado', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue(structureRows());
+      productRepository.findProductsByIds.mockResolvedValue(
+        children().map((child) => ({ ...child, sold_out: child.product_id === 'p1' })),
+      );
+
+      const result = await useCase.execute(tenant, 'palermo');
+
+      expect(result.categories).toEqual([]);
+    });
+
+    it('debe excluir el combo si un slot de eleccion no alcanza min_select', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue([
+        { combo_id: 'c1', slot_id: 's1', slot_name: 'Bebida', kind: 'choice', min_select: 2, max_select: 2, slot_sort_order: 0,
+          slot_item_id: 'si2', product_id: 'p2', item_name: 'Gaseosa', quantity: 1, price_delta: '0.00', is_default: true, item_sort_order: 0 },
+      ]);
+      productRepository.findProductsByIds.mockResolvedValue(children());
+
+      expect((await useCase.execute(tenant, 'palermo')).categories).toEqual([]);
+    });
+
+    it('debe excluir el combo si un hijo fijo tiene un grupo obligatorio sin opciones activas', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue([structureRows()[0]]);
+      productRepository.findProductsByIds.mockResolvedValue(children());
+      productRepository.findOptionGroupsByProductIds.mockResolvedValue([
+        { product_id: 'p1', group_id: 'g1', name: 'Punto', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+      ]);
+      productRepository.findOptionsByGroupIds.mockResolvedValue([
+        { group_id: 'g1', option_id: 'o1', name: 'Jugosa', price_delta: '0.00', is_default: true, max_quantity: 1, is_active: false, sort_order: 0 },
+      ]);
+
+      expect((await useCase.execute(tenant, 'palermo')).categories).toEqual([]);
+    });
+
+    it('el cuerpo con combos sigue siendo estable al avanzar el reloj', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue(structureRows());
+      productRepository.findProductsByIds.mockResolvedValue(children());
+
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+        const first = await useCase.execute(tenant, 'palermo');
+        jest.setSystemTime(new Date('2026-12-07T23:30:00Z'));
+        expect(await useCase.execute(tenant, 'palermo')).toEqual(first);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('debe filtrar los items agotados y mantener el combo visible si alcanza min_select', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue(structureRows());
+      productRepository.findProductsByIds.mockResolvedValue(
+        children().map((child) => ({ ...child, sold_out: child.product_id === 'p3' })),
+      );
+
+      const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
+
+      expect(products).toHaveLength(1);
+      expect(products[0].combo?.slots[0].items.map((item) => item.product_id)).toEqual(['p1']);
+      expect(products[0].combo?.slots[1].items.map((item) => item.product_id)).toEqual(['p2']);
+    });
+
+    it('debe exponer los grupos F5 del hijo con la forma del producto y filtrar opciones inactivas (F6-N8)', async () => {
+      productRepository.findCatalog.mockResolvedValue([comboLine()]);
+      productRepository.findComboStructuresByProductIds.mockResolvedValue(structureRows());
+      productRepository.findProductsByIds.mockResolvedValue(children());
+      productRepository.findOptionGroupsByProductIds.mockResolvedValue([
+        { product_id: 'p2', group_id: 'g1', name: 'Aderezos', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2 },
+        { product_id: 'p2', group_id: 'g2', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1 },
+      ]);
+      productRepository.findOptionsByGroupIds.mockResolvedValue([
+        { group_id: 'g1', option_id: 'o1', name: 'Cheddar', price_delta: '100.00', is_default: false, max_quantity: 1, is_active: true, sort_order: 0 },
+        { group_id: 'g1', option_id: 'o2', name: 'Retirada', price_delta: '0.00', is_default: false, max_quantity: 1, is_active: false, sort_order: 1 },
+        { group_id: 'g2', option_id: 'o3', name: 'Grande', price_delta: '0.00', is_default: true, max_quantity: 1, is_active: true, sort_order: 0 },
+      ]);
+
+      const [{ products }] = (await useCase.execute(tenant, 'palermo')).categories;
+      const items = products[0].combo?.slots[1].items ?? [];
+
+      // Lectura por lote: una consulta de asignaciones para todos los hijos y otra de opciones para todos sus grupos.
+      expect(productRepository.findOptionGroupsByProductIds).toHaveBeenCalledWith('t1', ['p1', 'p2', 'p3']);
+      expect(productRepository.findOptionsByGroupIds).toHaveBeenCalledWith('t1', ['g1', 'g2']);
+      expect(items[0].option_groups).toEqual([
+        {
+          group_id: 'g1', name: 'Aderezos', kind: 'modifier', selection_type: 'multiple', min_select: 0, max_select: 2,
+          options: [{ option_id: 'o1', name: 'Cheddar', price_delta: '100.00', is_default: false, max_quantity: 1, sort_order: 0 }],
+        },
+        {
+          group_id: 'g2', name: 'Tamaño', kind: 'variant', selection_type: 'single', min_select: 1, max_select: 1,
+          options: [{ option_id: 'o3', name: 'Grande', price_delta: '0.00', is_default: true, max_quantity: 1, sort_order: 0 }],
+        },
+      ]);
+      // El hijo sin grupos viaja con [].
+      expect(items[1].option_groups).toEqual([]);
+    });
   });
 });

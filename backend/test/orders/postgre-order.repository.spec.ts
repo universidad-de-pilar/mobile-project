@@ -335,4 +335,66 @@ describe('PostgreOrderRepository', () => {
       expect(sql).toContain('ORDER BY line_number');
     });
   });
+
+  describe('estructura de combos y hijos', () => {
+    it('findComboStructures agrupa slots e items con LEFT JOIN y orden canonico', async () => {
+      manager.query.mockResolvedValue([
+        { combo_id: 'c1', slot_id: 's1', slot_name: 'Fijo', kind: 'fixed', min_select: 1, max_select: 1, slot_sort_order: 0,
+          slot_item_id: 'si1', product_id: 'p1', quantity: 1, price_delta: '0.00', is_default: true, item_sort_order: 0 },
+        { combo_id: 'c1', slot_id: 's2', slot_name: 'Elegir', kind: 'choice', min_select: 0, max_select: 2, slot_sort_order: 1,
+          slot_item_id: null, product_id: null, quantity: null, price_delta: null, is_default: null, item_sort_order: null },
+      ]);
+
+      const combos = await repository.transaction((tx) => tx.findComboStructures('t1', ['c1']));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('FROM combo_slots s');
+      expect(sql).toContain('LEFT JOIN combo_slot_items i');
+      expect(sql).toContain('s.combo_id = ANY($2::uuid[])');
+      expect(sql).toContain('ORDER BY s.combo_id, s.sort_order, s.slot_id, i.sort_order, i.slot_item_id');
+      expect(params).toEqual(['t1', ['c1']]);
+      expect(combos).toEqual([{
+        combo_id: 'c1',
+        slots: [
+          { slot_id: 's1', name: 'Fijo', kind: 'fixed', min_select: 1, max_select: 1, sort_order: 0,
+            items: [{ slot_item_id: 'si1', product_id: 'p1', quantity: 1, price_delta: '0.00', is_default: true, sort_order: 0 }] },
+          { slot_id: 's2', name: 'Elegir', kind: 'choice', min_select: 0, max_select: 2, sort_order: 1, items: [] },
+        ],
+      }]);
+    });
+
+    it('findComboStructures sin combos no consulta', async () => {
+      await expect(repository.transaction((tx) => tx.findComboStructures('t1', []))).resolves.toEqual([]);
+      expect(manager.query).not.toHaveBeenCalled();
+    });
+
+    it('findComboSlotItems devuelve la asignacion del tenant para distinguir not_found de not_assigned', async () => {
+      manager.query.mockResolvedValue([{ slot_item_id: 'si1', slot_id: 's1', combo_id: 'c1' }]);
+
+      const rows = await repository.transaction((tx) => tx.findComboSlotItems('t1', ['si1']));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('FROM combo_slot_items i');
+      expect(sql).toContain('i.slot_item_id = ANY($2::uuid[])');
+      expect(params).toEqual(['t1', ['si1']]);
+      expect(rows).toEqual([{ slot_item_id: 'si1', slot_id: 's1', combo_id: 'c1' }]);
+      await expect(repository.transaction((tx) => tx.findComboSlotItems('t1', []))).resolves.toEqual([]);
+    });
+
+    it('findProductsByIds lee los hijos sin JOIN al menu y con agotado por local', async () => {
+      manager.query.mockResolvedValue([
+        { product_id: 'p1', name: 'Hamburguesa', category_id: 'c1', product_type: 'simple', sold_out: false },
+      ]);
+
+      const rows = await repository.transaction((tx) => tx.findProductsByIds('t1', 's1', ['p1']));
+
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('FROM products p');
+      expect(sql).not.toContain('menu_items');
+      expect(sql).toContain('product_store_sold_out');
+      expect(params).toEqual(['t1', 's1', ['p1']]);
+      expect(rows).toEqual([{ product_id: 'p1', name: 'Hamburguesa', category_id: 'c1', product_type: 'simple', sold_out: false }]);
+      await expect(repository.transaction((tx) => tx.findProductsByIds('t1', 's1', []))).resolves.toEqual([]);
+    });
+  });
 });

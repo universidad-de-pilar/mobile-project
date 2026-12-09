@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { OrderStatus } from "../domain/order-status";
 import {
-    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderDetail, OrderListFilter, OrderOption, OrderPriceSlot, OrderProduct, OrderProductOptionGroup, OrderProductPrice, OrderProductSlot, OrderStore, OrderSummary,
+    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderChildProduct, OrderCombo, OrderDetail, OrderListFilter, OrderOption, OrderPriceSlot, OrderProduct, OrderProductOptionGroup, OrderProductPrice, OrderProductSlot, OrderSlotItemAssignment, OrderStore, OrderSummary,
 } from "../domain/order.repository";
 
 class PostgreOrderTransaction implements IOrderTransaction {
@@ -88,6 +88,69 @@ class PostgreOrderTransaction implements IOrderTransaction {
              FROM options WHERE tenant_id = $1 AND group_id = ANY($2::uuid[])
              ORDER BY group_id, sort_order, option_id`,
             [tenantId, groupIds],
+        );
+    }
+
+    // Estructura de los combos del pedido (LEFT JOIN para conservar un slot choice sin items), orden canonico.
+    async findComboStructures(tenantId: string, productIds: string[]): Promise<OrderCombo[]> {
+        if (productIds.length === 0) return [];
+        const rows = await this.manager.query(
+            `SELECT s.combo_id, s.slot_id, s.name AS slot_name, s.kind, s.min_select, s.max_select, s.sort_order AS slot_sort_order,
+                    i.slot_item_id, i.product_id, i.quantity, i.price_delta, i.is_default, i.sort_order AS item_sort_order
+             FROM combo_slots s
+             LEFT JOIN combo_slot_items i ON i.slot_id = s.slot_id AND i.tenant_id = s.tenant_id
+             WHERE s.tenant_id = $1 AND s.combo_id = ANY($2::uuid[])
+             ORDER BY s.combo_id, s.sort_order, s.slot_id, i.sort_order, i.slot_item_id`,
+            [tenantId, productIds],
+        );
+        const byCombo = new Map<string, OrderCombo>();
+        for (const row of rows){
+            let combo = byCombo.get(row.combo_id);
+            if (!combo){
+                combo = { combo_id: row.combo_id, slots: [] };
+                byCombo.set(row.combo_id, combo);
+            }
+            let slot = combo.slots[combo.slots.length - 1];
+            if (!slot || slot.slot_id !== row.slot_id){
+                slot = {
+                    slot_id: row.slot_id, name: row.slot_name, kind: row.kind, min_select: row.min_select,
+                    max_select: row.max_select, sort_order: row.slot_sort_order, items: [],
+                };
+                combo.slots.push(slot);
+            }
+            if (row.slot_item_id !== null && row.product_id !== null){
+                slot.items.push({
+                    slot_item_id: row.slot_item_id, product_id: row.product_id, quantity: row.quantity,
+                    price_delta: row.price_delta, is_default: row.is_default, sort_order: row.item_sort_order,
+                });
+            }
+        }
+        return [...byCombo.values()];
+    }
+
+    // Asignacion de slot items del tenant: distingue slot_item_not_found de slot_item_not_assigned.
+    findComboSlotItems(tenantId: string, slotItemIds: string[]): Promise<OrderSlotItemAssignment[]> {
+        if (slotItemIds.length === 0) return Promise.resolve([]);
+        return this.manager.query<OrderSlotItemAssignment[]>(
+            `SELECT i.slot_item_id, i.slot_id, s.combo_id
+             FROM combo_slot_items i
+             JOIN combo_slots s ON s.slot_id = i.slot_id AND s.tenant_id = i.tenant_id
+             WHERE i.tenant_id = $1 AND i.slot_item_id = ANY($2::uuid[])`,
+            [tenantId, slotItemIds],
+        );
+    }
+
+    // Hijos por id con agotado del local, sin JOIN al menu (pueden no venderse sueltos, D1).
+    findProductsByIds(tenantId: string, storeId: string, productIds: string[]): Promise<OrderChildProduct[]> {
+        if (productIds.length === 0) return Promise.resolve([]);
+        return this.manager.query<OrderChildProduct[]>(
+            `SELECT p.product_id, p.name, p.category_id, p.product_type,
+                    (so.product_id IS NOT NULL) AS sold_out
+             FROM products p
+             LEFT JOIN product_store_sold_out so
+                    ON so.product_id = p.product_id AND so.store_id = $2 AND so.tenant_id = p.tenant_id
+             WHERE p.tenant_id = $1 AND p.product_id = ANY($3::uuid[])`,
+            [tenantId, storeId, productIds],
         );
     }
 

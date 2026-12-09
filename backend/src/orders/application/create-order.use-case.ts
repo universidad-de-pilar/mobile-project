@@ -9,7 +9,11 @@ import { ORDER_REPOSITORY, type IOrderRepository } from "../domain/order.reposit
 import { placeOrder } from "./place-order";
 
 export interface CreateOrderInput {
-    items: { product_id: string; quantity: number; options?: { option_id: string; quantity?: number }[] }[];
+    items: {
+        product_id: string; quantity: number;
+        options?: { option_id: string; quantity?: number }[];
+        children?: { slot_item_id?: string; slot_id?: string; options?: { option_id: string; quantity?: number }[] }[];
+    }[];
     customer_name?: string | null;
     note?: string | null;
     source_screen_id?: string | null;

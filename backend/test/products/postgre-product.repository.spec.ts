@@ -245,6 +245,7 @@ describe('PostgreProductRepository franjas', () => {
       jest.spyOn(repo, 'findPriceSlotsByPriceIds').mockResolvedValue([]);
       jest.spyOn(repo, 'findOptionGroupsByProductIds').mockResolvedValue([]);
       jest.spyOn(repo, 'findOptionsByGroupIds').mockResolvedValue([]);
+      jest.spyOn(repo, 'findComboStructuresByProductIds').mockResolvedValue([]);
     });
 
     it('sin store_id lista por tenant con find y ordena por nombre', async () => {
@@ -364,6 +365,7 @@ describe('PostgreProductRepository franjas', () => {
       jest.spyOn(detailed, 'findSlotsByProductIds').mockResolvedValue([]);
       jest.spyOn(detailed, 'findOptionGroupsByProductIds').mockResolvedValue([]);
       jest.spyOn(detailed, 'findOptionsByGroupIds').mockResolvedValue([]);
+      jest.spyOn(detailed, 'findComboStructuresByProductIds').mockResolvedValue([]);
       db2.find.mockResolvedValue([{ product_id: 'p1', category_id: 'c1', name: 'Agua', description: null, price: '1500.00', image_path: null, sku: 'A1', created_at: new Date(), updated_at: new Date() }]);
     });
 
@@ -491,6 +493,141 @@ describe('PostgreProductRepository franjas', () => {
 
       expect(manager.query).toHaveBeenCalledTimes(1);
       expect(manager.query.mock.calls[0][0]).toContain('DELETE FROM product_option_groups');
+    });
+  });
+
+  describe('combos', () => {
+    const db2 = { manager: { query: jest.fn() } };
+    const repo = new PostgreProductRepository(db2 as any);
+
+    beforeEach(() => jest.clearAllMocks());
+
+    it('findComboStructuresByProductIds filtra por tenant y lote con LEFT JOIN y orden canonico', async () => {
+      db2.manager.query.mockResolvedValue([]);
+
+      await repo.findComboStructuresByProductIds('t1', ['c1']);
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM combo_slots s');
+      expect(sql).toContain('LEFT JOIN combo_slot_items i');
+      expect(sql).toContain('LEFT JOIN products p');
+      expect(sql).toContain('s.combo_id = ANY($2::uuid[])');
+      expect(sql).toContain('ORDER BY s.combo_id, s.sort_order, s.slot_id, i.sort_order, i.slot_item_id');
+      expect(params).toEqual(['t1', ['c1']]);
+      await expect(repo.findComboStructuresByProductIds('t1', [])).resolves.toEqual([]);
+    });
+
+    it('findProductsByIds no hace JOIN al menu y resuelve el agotado por local', async () => {
+      db2.manager.query.mockResolvedValue([]);
+
+      await repo.findProductsByIds('t1', 's1', ['p1']);
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('FROM products p');
+      expect(sql).not.toContain('menu_items');
+      expect(sql).toContain('product_store_sold_out');
+      expect(params).toEqual(['t1', 's1', ['p1']]);
+      await expect(repo.findProductsByIds('t1', null, [])).resolves.toEqual([]);
+    });
+
+    it('countCombosUsingProduct devuelve la cantidad de combos distintos', async () => {
+      db2.manager.query.mockResolvedValue([{ count: 2 }]);
+
+      await expect(repo.countCombosUsingProduct('t1', 'p1')).resolves.toBe(2);
+
+      const [sql, params] = db2.manager.query.mock.calls[0];
+      expect(sql).toContain('count(DISTINCT s.combo_id)');
+      expect(params).toEqual(['t1', 'p1']);
+    });
+
+    describe('replaceCombo', () => {
+      const manager = { query: jest.fn() };
+      const replace = (combo: any) => (repo as any).replaceCombo(manager, 't1', 'c1', combo);
+
+      beforeEach(() => {
+        manager.query.mockReset();
+        manager.query.mockImplementation(async (sql: string) => {
+          if (sql.includes('FROM combo_slots')) return [{ slot_id: 's1' }];
+          if (sql.includes('FROM combo_slot_items')) return [{ slot_id: 's1', slot_item_id: 'si1' }];
+          if (sql.includes('RETURNING slot_id')) return [{ slot_id: 's2' }];
+          return [];
+        });
+      });
+
+      it('debe actualizar por identidad, crear los nuevos y borrar los ausentes con el orden del arreglo', async () => {
+        await replace({ slots: [
+          { slot_id: 's1', name: 'Elegir', kind: 'choice', min_select: 0, max_select: 2, items: [
+            { slot_item_id: 'si1', product_id: 'p1', quantity: 2, price_delta: '100.00', is_default: false },
+            { product_id: 'p2', quantity: 1, price_delta: '0.00', is_default: false },
+          ] },
+          { name: 'Nuevo', kind: 'choice', min_select: 0, max_select: 1, items: [{ product_id: 'p3', quantity: 1, price_delta: '0.00', is_default: false }] },
+        ] });
+
+        const sqls = manager.query.mock.calls.map(([sql]: [string]) => sql);
+        expect(sqls[0]).toContain('FROM combo_slots');
+        expect(sqls.some((sql) => sql.includes('DELETE FROM combo_slots'))).toBe(true);
+        expect(sqls.some((sql) => sql.includes('DELETE FROM combo_slot_items'))).toBe(true);
+        expect(sqls.some((sql) => sql.includes('UPDATE combo_slots SET'))).toBe(true);
+        expect(sqls.some((sql) => sql.includes('INSERT INTO combo_slots'))).toBe(true);
+        expect(sqls.some((sql) => sql.includes('UPDATE combo_slot_items SET'))).toBe(true);
+        expect(sqls.some((sql) => sql.includes('INSERT INTO combo_slot_items'))).toBe(true);
+      });
+
+      it('debe persistir el product_id al actualizar un slot_item existente (DEF-1)', async () => {
+        await replace({ slots: [
+          { slot_id: 's1', name: 'Elegir', kind: 'choice', min_select: 0, max_select: 2, items: [
+            { slot_item_id: 'si1', product_id: 'p-new', quantity: 2, price_delta: '100.00', is_default: false },
+          ] },
+        ] });
+
+        const updateCall = manager.query.mock.calls.find(([sql]: [string]) => sql.includes('UPDATE combo_slot_items SET'));
+        const [sql, params] = updateCall as [string, unknown[]];
+        expect(sql).toContain('product_id = $3');
+        expect(params).toEqual(['si1', 's1', 'p-new', 2, '100.00', false, 0, 't1']);
+      });
+
+      it('con [] borra todos los slots y no inserta', async () => {
+        await replace({ slots: [] });
+
+        const sqls = manager.query.mock.calls.map(([sql]: [string]) => sql);
+        expect(sqls).toContain('DELETE FROM combo_slots WHERE combo_id = $1 AND tenant_id = $2 AND NOT (slot_id = ANY($3::uuid[]))');
+        expect(sqls.some((sql) => sql.includes('INSERT INTO combo_slots'))).toBe(false);
+      });
+
+      it('debe rechazar un slot_id de otro combo con 400', async () => {
+        await expect(replace({ slots: [{ slot_id: 'ajeno', name: 'X', kind: 'choice', min_select: 0, max_select: 1, items: [] }] }))
+          .rejects.toMatchObject({ status: 400 });
+      });
+
+      it('debe rechazar un slot_item_id de otro slot con 400', async () => {
+        await expect(replace({ slots: [{ slot_id: 's1', name: 'X', kind: 'choice', min_select: 0, max_select: 1, items: [
+          { slot_item_id: 'ajeno', product_id: 'p1', quantity: 1, price_delta: '0.00', is_default: false },
+        ] }] })).rejects.toMatchObject({ status: 400 });
+      });
+    });
+
+    it('update a combo rechaza con 409 si el producto ya es hijo de otro combo (F6-N1)', async () => {
+      const manager = {
+        query: jest.fn(async (sql: string) => {
+          if (sql.includes('FOR UPDATE')) return [{ product_id: 'p1' }];
+          if (sql.includes('count(DISTINCT s.combo_id)')) return [{ count: 2 }];
+          return [];
+        }),
+        getRepository: jest.fn(() => ({ update: jest.fn() })),
+      };
+      const db3 = { manager: { transaction: jest.fn((work: any) => work(manager)) } };
+      const locking = new PostgreProductRepository(db3 as any);
+
+      await expect(locking.update('t1', 'p1', { product_type: 'combo' }))
+        .rejects.toMatchObject({ status: 409, response: { code: 'PRODUCT_IN_COMBO_USE', details: { combo_count: 2 } } });
+    });
+
+    it('delete de un hijo en uso responde 409 PRODUCT_IN_COMBO_USE con la cantidad de combos', async () => {
+      jest.spyOn(repo, 'findOne').mockResolvedValue({ product_id: 'p1' } as any);
+      db2.manager.query.mockResolvedValue([{ count: 3 }]);
+
+      await expect(repo.delete('t1', 'p1'))
+        .rejects.toMatchObject({ status: 409, response: { code: 'PRODUCT_IN_COMBO_USE', details: { combo_count: 3 } } });
     });
   });
 });

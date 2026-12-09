@@ -66,6 +66,27 @@ describe('CreateOrderDto', () => {
 
     expect(dto.payment_method).toBeUndefined();
   });
+
+  it('debe aceptar children con slot_item_id o slot_id y sus opciones, y descartar montos', async () => {
+    const dto: any = await validate({ items: [{
+      ...item(1, 2),
+      children: [
+        { slot_item_id: id(9), options: [{ option_id: id(10), quantity: 2, price_delta: '999.00' }], price_delta: '1' },
+        { slot_id: id(8), options: [] },
+      ],
+    }] });
+
+    expect(dto.items[0].children).toEqual([
+      { slot_item_id: id(9), options: [{ option_id: id(10), quantity: 2 }] },
+      { slot_id: id(8), options: [] },
+    ]);
+  });
+
+  it('debe rechazar ids de children que no son uuid', async () => {
+    await expect(validate({ items: [{ ...item(1), children: [{ slot_item_id: 'x' }] }] })).rejects.toMatchObject({ status: 400 });
+    await expect(validate({ items: [{ ...item(1), children: [{ slot_id: 'x' }] }] })).rejects.toMatchObject({ status: 400 });
+    await expect(validate({ items: [{ ...item(1), children: [{ options: [{ option_id: 'x' }] }] }] })).rejects.toMatchObject({ status: 400 });
+  });
 });
 
 describe('CreateBackofficeOrderDto', () => {

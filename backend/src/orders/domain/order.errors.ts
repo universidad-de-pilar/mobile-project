@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 
 // Razones de una linea hija; out_of_schedule: el producto esta disponible pero fuera de sus franjas (o las de su categoria).
-export type UnavailableReason = 'unavailable' | 'not_found' | 'out_of_schedule' | 'option_unavailable';
+// child_unavailable (F6-D-5): un hijo de combo agotado o fuera de franja (o un slot choice bajo min_select).
+export type UnavailableReason = 'unavailable' | 'not_found' | 'out_of_schedule' | 'option_unavailable' | 'child_unavailable';
 
 export interface UnavailableProduct {
     product_id: string;
@@ -9,6 +10,9 @@ export interface UnavailableProduct {
     reason: UnavailableReason;
     // Solo en option_unavailable: la opcion que se desactivo entre el catalogo y la confirmacion.
     option_id?: string;
+    // Solo en child_unavailable: el hijo del combo que bloquea la linea.
+    child_product_id?: string;
+    child_name?: string;
 }
 
 // Violaciones estructurales de la seleccion: 400 INVALID_OPTIONS con un detalle por linea.
@@ -21,13 +25,26 @@ export type InvalidOptionReason =
     | 'quantity_range'
     | 'option_duplicated'
     | 'line_duplicated'
-    | 'lines_limit';
+    | 'lines_limit'
+    // Hijos de combo (F6): items de slots de eleccion y entradas de hijos fijos.
+    | 'slot_item_not_found'
+    | 'slot_item_not_assigned'
+    | 'slot_missing'
+    | 'slot_selection_min'
+    | 'slot_selection_max'
+    | 'slot_item_duplicated'
+    | 'slot_not_found'
+    | 'slot_duplicated';
 
 export interface InvalidOptionDetail {
     // Indice de la linea del body (0-based); ausente en los errores del pedido completo.
     line_index?: number;
+    // Indice de la entrada de children[] (0-based); ausente en errores del combo o de la linea.
+    child_index?: number;
     option_id?: string;
     group_id?: string;
+    slot_id?: string;
+    slot_item_id?: string;
     reason: InvalidOptionReason;
 }
 
