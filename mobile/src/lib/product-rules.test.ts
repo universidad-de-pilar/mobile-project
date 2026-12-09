@@ -123,6 +123,23 @@ describe('server error messages', () => {
     );
     expect(productErrorMessage(new ApiError(422, 'INVALID_OPTION_GROUP', 'x'))).toContain('Revisá las reglas del grupo');
   });
+  it('explica los errores de combos (F6)', () => {
+    expect(productErrorMessage(new ApiError(409, 'PRODUCT_IN_COMBO_USE', 'x'))).toBe(
+      'El producto es parte de uno o más combos: quitalo de esos combos antes de borrarlo o convertirlo en combo.',
+    );
+    expect(productErrorMessage(new ApiError(422, 'INVALID_COMBO', 'x'))).toBe('Revisá la estructura del combo.');
+    expect(
+      productErrorMessage(
+        new ApiError(422, 'INVALID_COMBO', 'x', [], [], [{ reason: 'child_is_combo', slot_index: 1 }]),
+      ),
+    ).toBe('Revisá el combo. Slot 2: un hijo no puede ser a su vez un combo.');
+    expect(
+      productErrorMessage(new ApiError(422, 'INVALID_COMBO', 'x', [], [], [{ reason: 'combo_without_slots' }])),
+    ).toBe('Revisá el combo: el combo necesita al menos un hijo.');
+    expect(
+      productErrorMessage(new ApiError(422, 'INVALID_COMBO', 'x', [], [], [{ reason: 'una_razon_nueva', slot_index: 0 }])),
+    ).toBe('Revisá el combo. Slot 1: hay una regla que no se cumple.');
+  });
   it('maps category codes', () => {
     expect(categoryErrorMessage(new ApiError(409, 'CATEGORY_NAME_TAKEN', 'x'))).toBe('Ya existe una categoría con ese nombre.');
     expect(categoryErrorMessage(new ApiError(422, 'INVALID_SLOT', 'x'))).toBe('El fin de cada horario debe ser posterior al inicio.');
@@ -134,7 +151,7 @@ describe('server error messages', () => {
 describe('filterAdminProducts', () => {
   const make = (id: string, over: Partial<Product & { in_menu?: boolean }> = {}): Product & { in_menu?: boolean } => ({
     product_id: id, category_id: 'c1', name: id, description: null, price: '1.00',
-    image_url: null, sku: null, tags: [], slots: [], prices: [], option_groups: [], ...over,
+    image_url: null, sku: null, product_type: 'simple', tags: [], slots: [], prices: [], option_groups: [], combo: null, ...over,
   });
   const list = [
     make('Café', { sku: 'CAF-01' }),

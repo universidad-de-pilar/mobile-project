@@ -21,15 +21,18 @@ type SearchSelectProps = {
   noneLabel?: string;
   disabled?: boolean;
   error?: string;
+  /** Etiqueta accesible que distingue el campo cuando hay varios iguales (p. ej. por fila). */
+  accessibilityLabel?: string;
 };
 
 /** Lista desplegable con buscador; pensada para listas largas (cientos o miles de opciones). */
-export function SearchSelect({ label, value, options, onChange, placeholder = 'Elegir', noneLabel, disabled = false, error }: SearchSelectProps) {
+export function SearchSelect({ label, value, options, onChange, placeholder = 'Elegir', noneLabel, disabled = false, error, accessibilityLabel }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const { focusProps, ringStyle } = useFocusRing();
   const selected = value ? options.find((o) => o.id === value)?.label : noneLabel;
   const { visible, hidden } = filterOptions(options, query, MAX_VISIBLE);
+  const fieldLabel = accessibilityLabel ?? label;
 
   function pick(id: string | null) {
     onChange(id);
@@ -42,7 +45,7 @@ export function SearchSelect({ label, value, options, onChange, placeholder = 'E
       <Text style={styles.label}>{label}</Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${label}: ${selected ?? placeholder}`}
+        accessibilityLabel={`${fieldLabel}: ${selected ?? placeholder}`}
         accessibilityState={{ expanded: open, disabled }}
         disabled={disabled}
         onPress={() => setOpen((v) => !v)}
@@ -62,7 +65,7 @@ export function SearchSelect({ label, value, options, onChange, placeholder = 'E
               onChangeText={setQuery}
               placeholder="Buscar"
               placeholderTextColor={Colors.muted}
-              accessibilityLabel={`Buscar en ${label}`}
+              accessibilityLabel={`Buscar en ${fieldLabel}`}
               autoCapitalize="none"
               autoCorrect={false}
               style={styles.searchInput}

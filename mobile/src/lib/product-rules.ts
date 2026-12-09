@@ -54,12 +54,34 @@ export function uploadErrorMessage(error: unknown): string {
   return 'No se pudo subir la imagen.';
 }
 
+const INVALID_COMBO_REASONS: Record<string, string> = {
+  child_is_combo: 'un hijo no puede ser a su vez un combo',
+  self_reference: 'un combo no puede incluirse a sí mismo',
+  combo_without_slots: 'el combo necesita al menos un hijo',
+  fixed_slot_items: 'cada hijo fijo tiene que tener un solo producto',
+  fixed_slot_rules: 'un hijo fijo no puede elegir entre varios productos',
+  min_greater_than_max: 'el mínimo no puede ser mayor que el máximo',
+  multiple_defaults: 'cada grupo admite un solo componente incluido',
+};
+
 export function productErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'SKU_ALREADY_EXISTS') return 'Ya existe un producto con ese SKU.';
     if (error.code === 'SKU_REQUIRED') return 'Ingresá el SKU para guardar este producto.';
     if (error.code === 'PRODUCT_NOT_FOUND') return 'El producto ya no existe.';
     if (error.code === 'STORE_NOT_FOUND') return 'No encontramos el local. Volvé a elegir el local.';
+    // F6: el producto es hijo de uno o más combos (borrado protegido y cambio de tipo, F6-N1).
+    if (error.code === 'PRODUCT_IN_COMBO_USE') {
+      return 'El producto es parte de uno o más combos: quitalo de esos combos antes de borrarlo o convertirlo en combo.';
+    }
+    if (error.code === 'INVALID_COMBO') {
+      const detail = error.details[0];
+      const reason = detail?.reason !== undefined ? INVALID_COMBO_REASONS[detail.reason] : undefined;
+      if (detail?.slot_index !== undefined) {
+        return `Revisá el combo. Slot ${detail.slot_index + 1}: ${reason ?? 'hay una regla que no se cumple'}.`;
+      }
+      return reason ? `Revisá el combo: ${reason}.` : 'Revisá la estructura del combo.';
+    }
     if (error.code === 'TAG_NOT_FOUND') return 'Una de las etiquetas ya no está disponible.';
     if (error.code === 'TAG_INACTIVE') return 'Una de las etiquetas ya no se puede asignar.';
     if (error.code === 'TAG_DUPLICATED') return 'Hay una etiqueta repetida.';

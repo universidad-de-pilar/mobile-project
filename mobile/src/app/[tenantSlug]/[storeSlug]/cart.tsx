@@ -16,9 +16,8 @@ import { useCart } from '@/context/CartContext';
 import type { PublicOptionGroup } from '@/lib/api';
 import { cartAvailability } from '@/lib/cart-availability';
 import { catalogHasDynamicAvailability } from '@/lib/catalog-availability';
-import { MAX_QUANTITY, catalogOptionGroups, lineKey } from '@/lib/cart-rules';
+import { MAX_QUANTITY, catalogCombos, catalogOptionGroups, lineConfigurationLabel, lineKey } from '@/lib/cart-rules';
 import { formatCents } from '@/lib/format-price';
-import { selectionLabel } from '@/lib/option-rules';
 import { useAvailabilityNow } from '@/lib/use-availability-now';
 
 export default function CartScreen() {
@@ -37,6 +36,7 @@ export default function CartScreen() {
     () => (catalog ? catalogOptionGroups(catalog) : new Map()),
     [catalog],
   );
+  const combos = useMemo(() => (catalog ? catalogCombos(catalog) : new Map()), [catalog]);
   const blocked = availability.blocked.size > 0 || availability.linesLimit !== null;
   const toCatalog = () => router.replace(`/${tenantSlug}/${storeSlug}`);
 
@@ -68,8 +68,8 @@ export default function CartScreen() {
                 const state = availability.statuses[key];
                 const invalid = availability.invalid[key];
                 const outOfSchedule = Boolean(state?.disabled);
-                // La configuración bajo el nombre distingue dos líneas del mismo producto (F5).
-                const config = selectionLabel(groups.get(l.productId) ?? [], l.options) || null;
+                // La configuración bajo el nombre distingue dos líneas del mismo producto (F5/F6).
+                const config = lineConfigurationLabel(l, groups, combos) || null;
                 return (
                   <Card key={key}>
                     <View style={styles.row}>

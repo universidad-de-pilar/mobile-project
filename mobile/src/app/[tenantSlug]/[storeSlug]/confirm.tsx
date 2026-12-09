@@ -16,9 +16,17 @@ import { useCart } from '@/context/CartContext';
 import { ApiError, createOrder, getOfferedPaymentMethods, type PaymentMethod, type PublicOptionGroup } from '@/lib/api';
 import { cartAvailability, unavailableOrderMessage } from '@/lib/cart-availability';
 import { catalogHasDynamicAvailability } from '@/lib/catalog-availability';
-import { catalogOptionGroups, lineKey, optionNamesById } from '@/lib/cart-rules';
+import {
+  catalogCombos,
+  catalogOptionGroups,
+  comboChildNames,
+  lineConfigurationLabel,
+  lineKey,
+  optionNamesById,
+} from '@/lib/cart-rules';
+import { comboErrorMessage } from '@/lib/combo-rules';
 import { formatCents } from '@/lib/format-price';
-import { invalidOptionsMessage, selectionLabel } from '@/lib/option-rules';
+import { invalidOptionsMessage } from '@/lib/option-rules';
 import { saveLastOrder } from '@/lib/last-order';
 import { loadSourceScreen } from '@/lib/source-screen';
 import { buildOrderInput, MAX_NAME, MAX_NOTE } from '@/lib/order-rules';
@@ -46,6 +54,7 @@ export default function ConfirmScreen() {
     () => (catalog ? catalogOptionGroups(catalog) : new Map()),
     [catalog],
   );
+  const combos = useMemo(() => (catalog ? catalogCombos(catalog) : new Map()), [catalog]);
   const blocked = availability.blocked.size > 0 || availability.linesLimit !== null;
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
@@ -107,7 +116,12 @@ export default function ConfirmScreen() {
       if (isTenantSuspended(e)) {
         setSuspended(true);
       } else if (e instanceof ApiError && e.code === 'INVALID_OPTIONS') {
-        setError(invalidOptionsMessage(e) ?? 'Revisá las opciones elegidas en el pedido.');
+        // Una razón de slot o hijo del combo nombra el componente (F6).
+        setError(
+          comboErrorMessage(e, comboChildNames(catalog)) ??
+            invalidOptionsMessage(e) ??
+            'Revisá las opciones elegidas en el pedido.',
+        );
         setReviewCart(true);
       } else if (e instanceof ApiError && e.code === 'PRODUCTS_UNAVAILABLE') {
         // La opción desactivada llega por `option_id`: se nombra cuando el catálogo la conoce.
@@ -117,7 +131,13 @@ export default function ConfirmScreen() {
           const name = names.get(detail.option_id);
           return name ? [name] : [];
         });
-        setError(unavailableOrderMessage(e.unavailableNames, e.unavailableReasons, optionNames));
+        // Un combo bloqueado llega con `child_unavailable` y el hijo que lo bloquea (F6).
+        const comboChildren = e.details.flatMap((detail) =>
+          detail.reason === 'child_unavailable'
+            ? [{ combo: detail.name ?? null, child: detail.child_name ?? null }]
+            : [],
+        );
+        setError(unavailableOrderMessage(e.unavailableNames, e.unavailableReasons, optionNames, comboChildren));
         setReviewCart(true);
       } else if (e instanceof ApiError && e.status !== 0) {
         setError(e.message);
@@ -183,7 +203,7 @@ export default function ConfirmScreen() {
               const key = lineKey(l);
               const state = availability.statuses[key];
               const invalid = availability.invalid[key];
-              const config = selectionLabel(groups.get(l.productId) ?? [], l.options) || null;
+              const config = lineConfigurationLabel(l, groups, combos) || null;
               return (
                 <View key={key} style={styles.lineGroup}>
                   <View style={styles.row}>

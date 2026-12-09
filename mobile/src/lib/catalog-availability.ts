@@ -1,4 +1,4 @@
-import type { CatalogCategory, PublicCatalog, PublicProduct } from '@/lib/api';
+import type { CatalogCategory, PublicCatalog, PublicCombo, PublicProduct, PublicSlotItem } from '@/lib/api';
 import {
   effectiveAvailabilityText,
   effectiveSlots,
@@ -76,6 +76,17 @@ export function catalogHasSlots(catalog: PublicCatalog): boolean {
   );
 }
 
+/** `true` si algún hijo de combo tiene franjas propias o de su categoría (F6-D-5). */
+export function catalogHasComboSlots(catalog: PublicCatalog): boolean {
+  return catalog.categories.some((category) =>
+    category.products.some((product) =>
+      (product.combo?.slots ?? []).some((slot) =>
+        slot.items.some((item) => item.slots.length > 0 || item.category_slots.length > 0),
+      ),
+    ),
+  );
+}
+
 /** `true` si algún producto tiene precios condicionados (el base no cuenta). */
 export function catalogHasPrices(catalog: PublicCatalog): boolean {
   return catalog.categories.some((category) => category.products.some((product) => product.prices.length > 0));
@@ -83,7 +94,8 @@ export function catalogHasPrices(catalog: PublicCatalog): boolean {
 
 /** Hay algo dependiente del reloj: franjas de disponibilidad o precios condicionados. */
 export function catalogHasDynamicAvailability(catalog: PublicCatalog): boolean {
-  return catalogHasSlots(catalog) || catalogHasPrices(catalog);
+  // Las franjas de un hijo de combo cambian su disponibilidad aunque el combo no tenga franjas.
+  return catalogHasSlots(catalog) || catalogHasPrices(catalog) || catalogHasComboSlots(catalog);
 }
 
 /** Estado de todo el catálogo para un instante y la zona del local (payload sin tiempo). */
@@ -113,3 +125,68 @@ export function catalogAvailability(catalog: PublicCatalog, now: Date): CatalogA
 export function scheduleLabels(categorySlots: AvailabilitySlot[], productSlots: AvailabilitySlot[]): string[] {
   return effectiveSlots(categorySlots, productSlots).map((slot) => slotLabel(slot.days, slot.start, slot.end));
 }
+
+/** Estado de los hijos de un combo para el instante local (D-5). */
+export type ComboChildAvailability = {
+  /** `slot_item_id` de los hijos de elección fuera de su horario: hoy no se pueden elegir. */
+  outOfSchedule: Set<string>;
+  /** Hijos fijos que bloquean el combo, con el motivo ya formateado. */
+  fixedBlocked: { slot_id: string; name: string; label: string | null }[];
+  /** Slots de elección que, con los items disponibles ahora, no alcanzan su mínimo. */
+  shortSlots: { slot_id: string; name: string; min_select: number }[];
+};
+
+/** Un hijo del combo se evalúa como un producto suelto: franjas de su categoría ∩ las suyas. */
+const childAvailable = (item: PublicSlotItem, parts: LocalParts): boolean =>
+  isAvailableAtLocalParts(
+    { is_available: true, categorySlots: item.category_slots, productSlots: item.slots },
+    parts,
+  );
+
+/**
+ * Disponibilidad de los hijos del combo con el reloj del cliente (F6-D-5): un hijo fijo fuera de
+ * horario bloquea el combo, un item de elección fuera de horario no se puede elegir y un slot que
+ * se queda sin items suficientes tampoco. El catálogo ya excluye agotados y slots bajo mínimo.
+ */
+export function comboChildAvailability(combo: PublicCombo, parts: LocalParts): ComboChildAvailability {
+  const outOfSchedule = new Set<string>();
+  const fixedBlocked: ComboChildAvailability['fixedBlocked'] = [];
+  const shortSlots: ComboChildAvailability['shortSlots'] = [];
+  for (const slot of combo.slots) {
+    if (slot.kind === 'fixed') {
+      const item = slot.items[0];
+      if (item && !childAvailable(item, parts)) {
+        fixedBlocked.push({
+          slot_id: slot.slot_id,
+          name: item.name,
+          label: effectiveAvailabilityText(item.category_slots, item.slots),
+        });
+      }
+      continue;
+    }
+    let available = 0;
+    for (const item of slot.items) {
+      if (childAvailable(item, parts)) available += 1;
+      else outOfSchedule.add(item.slot_item_id);
+    }
+    if (available < slot.min_select) {
+      shortSlots.push({ slot_id: slot.slot_id, name: slot.name, min_select: slot.min_select });
+    }
+  }
+  return { outOfSchedule, fixedBlocked, shortSlots };
+}
+
+/**
+ * Estado de la tarjeta de un combo bloqueado por sus hijos (D-5), con el mismo criterio que la
+ * hoja: un hijo fijo fuera de horario o un slot que no alcanza su mínimo lo dejan no disponible.
+ */
+export function comboBlockedState(
+  availability: ComboChildAvailability | undefined,
+): { disabled: boolean; label: string | null } {
+  if (!availability) return { disabled: false, label: null };
+  const fixed = availability.fixedBlocked[0];
+  if (fixed) return { disabled: true, label: fixed.label ?? 'No disponible ahora' };
+  if (availability.shortSlots.length > 0) return { disabled: true, label: 'No disponible ahora' };
+  return { disabled: false, label: null };
+}
+

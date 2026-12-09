@@ -10,6 +10,7 @@ const product = (id: string) => ({
   slots: [],
   prices: [],
   option_groups: [],
+  combo: null,
 });
 
 const categories = [

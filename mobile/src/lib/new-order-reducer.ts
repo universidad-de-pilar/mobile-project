@@ -1,6 +1,7 @@
 import { keepOrderable, type AvailabilityContext } from '@/lib/admin-order-rules';
 import { MAX_LINES, addLine, changeQuantity, lineKey, removeLine, type CartLine } from '@/lib/cart-rules';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import type { ComboChildSelection } from '@/lib/combo-rules';
 import { keepValidConfigurations, type OptionGroupRef, type OptionSelection } from '@/lib/option-rules';
 
 type LineProduct = { product_id: string; name: string; price: string; image_url: string | null };
@@ -16,8 +17,15 @@ export type NewOrderState = { lines: CartLine[]; error: string | null };
 export type NewOrderAction =
   /** Producto sin grupos: `price` es el vigente a congelar; si falta, el base del producto. */
   | { type: 'setQuantity'; product: LineProduct; price?: string; quantity: number }
-  /** Producto con opciones: `price` ya trae los recargos sumados (base + deltas). */
-  | { type: 'addConfigured'; product: LineProduct; price: string; quantity: number; options: OptionSelection[] }
+  /** Producto con opciones o combo: `price` ya trae los recargos sumados (base + deltas + hijos). */
+  | {
+      type: 'addConfigured';
+      product: LineProduct;
+      price: string;
+      quantity: number;
+      options: OptionSelection[];
+      children?: ComboChildSelection[];
+    }
   | { type: 'changeQuantity'; key: string; quantity: number }
   | { type: 'remove'; key: string }
   | { type: 'keepOrderable'; products: OrderableProduct[]; availability: AvailabilityContext }
@@ -43,8 +51,8 @@ export function newOrderReducer(state: NewOrderState, action: NewOrderAction): N
       return added.rejected ? { lines: state.lines, error: MAX_LINES_MESSAGE } : { lines: added.lines, error: null };
     }
     case 'addConfigured': {
-      const { product, price, quantity, options } = action;
-      const added = addLine(state.lines, { ...product, price }, quantity, options);
+      const { product, price, quantity, options, children = [] } = action;
+      const added = addLine(state.lines, { ...product, price }, quantity, options, children);
       return added.rejected ? { lines: state.lines, error: MAX_LINES_MESSAGE } : { lines: added.lines, error: null };
     }
     case 'changeQuantity':

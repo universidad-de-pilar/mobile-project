@@ -13,7 +13,8 @@ import { Platform } from 'react-native';
 import {
   addLine,
   changeQuantity,
-  configuredUnitCents,
+  comboChildGroups,
+  configuredComboUnitCents,
   parseCart,
   reevaluatePrices,
   removeLine,
@@ -21,6 +22,7 @@ import {
   type CartLine,
 } from '@/lib/cart-rules';
 import type { PublicCatalog, PublicProduct } from '@/lib/api';
+import type { ComboChildSelection } from '@/lib/combo-rules';
 import type { OptionSelection } from '@/lib/option-rules';
 import { resolveTenantSlug } from '@/lib/tenant';
 
@@ -37,7 +39,12 @@ type CartContextValue = {
   /** Scopes the cart to a store and restores its saved lines. Call from the store route. */
   bindStore: (storeSlug: string) => void;
   /** Devuelve false cuando el carrito rechazó el producto por el tope de 50 líneas. */
-  addProduct: (product: PublicProduct, quantity?: number, options?: OptionSelection[]) => boolean;
+  addProduct: (
+    product: PublicProduct,
+    quantity?: number,
+    options?: OptionSelection[],
+    children?: ComboChildSelection[],
+  ) => boolean;
   /** Reescribe `priceCents` con el vigente del catálogo; misma referencia si no cambia. */
   syncPrices: (catalog: PublicCatalog | null, now: Date) => void;
   /** Clave de la línea (producto + configuración). */
@@ -89,16 +96,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addProduct = useCallback(
-    (product: PublicProduct, quantity = 1, options: OptionSelection[] = []) => {
+    (product: PublicProduct, quantity = 1, options: OptionSelection[] = [], children: ComboChildSelection[] = []) => {
       // El monto que congela la línea es la base viva + los recargos elegidos (RNF-001: el servidor recalcula).
-      const unitCents = configuredUnitCents(product.price, product.option_groups, options);
+      // Los grupos de los hijos viajan inline en la estructura del combo (F6-N8).
+      const unitCents = configuredComboUnitCents(
+        product.price,
+        product.option_groups,
+        options,
+        product.combo,
+        children,
+        comboChildGroups(product.combo),
+      );
       const priced = {
         product_id: product.product_id,
         name: product.name,
         price: (unitCents / 100).toFixed(2),
         image_url: product.image_url,
       };
-      const result = addLine(lines, priced, quantity, options);
+      const result = addLine(lines, priced, quantity, options, children);
       setLines(result.lines);
       return !result.rejected;
     },

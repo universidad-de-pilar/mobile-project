@@ -1,18 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { Checkbox } from '@/components/admin/checkbox';
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
 import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
+import { IconButton } from '@/components/admin/icon-button';
 import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { Button } from '@/components/ui/mostrador/button';
-import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
 import { useWide } from '@/components/ui/mostrador/use-wide';
@@ -413,34 +412,6 @@ export default function OptionGroupEditor() {
   );
 }
 
-function IconButton({
-  icon,
-  label,
-  disabled,
-  onPress,
-}: {
-  icon: 'chevron-up' | 'chevron-down' | 'trash-outline';
-  label: string;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const { focusProps, ringStyle } = useFocusRing();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={4}
-      {...focusProps}
-      style={({ hovered }) => [styles.icon, hovered && !disabled && styles.iconHover, ringStyle, disabled && styles.off]}
-    >
-      <Ionicons name={icon} size={18} color={Colors.ink} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   start: { alignSelf: 'flex-start' },
@@ -478,8 +449,5 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   checks: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.lg },
-  icon: { width: Layout.minTouchTarget, height: Layout.minTouchTarget, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
-  iconHover: { backgroundColor: Colors.subtle },
-  off: { opacity: 0.3 },
   dangerText: { color: Colors.danger },
 });

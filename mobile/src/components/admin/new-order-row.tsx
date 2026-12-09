@@ -33,7 +33,7 @@ export const NewOrderRow = memo(function NewOrderRow({
   onChange,
   onConfigure,
 }: NewOrderRowProps) {
-  const hasOptions = product.option_groups.length > 0;
+  const hasOptions = product.combo !== null || product.option_groups.length > 0;
   return (
     <View style={styles.row}>
       <View style={styles.text}>
@@ -45,11 +45,11 @@ export const NewOrderRow = memo(function NewOrderRow({
       </View>
       {hasOptions ? (
         <Button
-          title="Elegir"
+          title={product.combo ? 'Configurar' : 'Elegir'}
           variant="secondary"
           size="compact"
           disabled={disabled}
-          accessibilityLabel={`Elegir opciones de ${product.name}`}
+          accessibilityLabel={product.combo ? `Configurar ${product.name}` : `Elegir opciones de ${product.name}`}
           onPress={() => onConfigure(product)}
         />
       ) : (

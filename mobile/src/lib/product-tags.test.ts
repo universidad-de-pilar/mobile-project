@@ -99,6 +99,7 @@ describe('catalogHasCardChips', () => {
     slots: [],
     prices: [],
     option_groups: [],
+    combo: null,
   });
   const category = (products: PublicProduct[], id = 'c'): CatalogCategory => ({
     category_id: id,

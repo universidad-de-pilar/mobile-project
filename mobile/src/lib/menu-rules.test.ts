@@ -40,10 +40,12 @@ const make = (id: string, over: Partial<Product> = {}): Product => ({
   price: '1.00',
   image_url: null,
   sku: null,
+  product_type: 'simple',
   tags: [],
   slots: [],
   prices: [],
   option_groups: [],
+  combo: null,
   ...over,
 });
 

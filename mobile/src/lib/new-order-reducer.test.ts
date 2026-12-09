@@ -21,7 +21,7 @@ describe('newOrderReducer', () => {
   it('adds a new line with the requested quantity', () => {
     const state = newOrderReducer(initialNewOrder, { type: 'setQuantity', product: product('a', '12.50'), quantity: 1 });
     expect(state.lines).toEqual([
-      { productId: 'a', name: 'Pa', priceCents: 1250, imageUrl: null, quantity: 1, options: [] },
+      { productId: 'a', name: 'Pa', priceCents: 1250, imageUrl: null, quantity: 1, options: [], children: [] },
     ]);
     expect(state.error).toBeNull();
   });
@@ -113,6 +113,39 @@ describe('newOrderReducer', () => {
       [1500, 2, [{ option_id: 'o2', quantity: 1 }]],
     ]);
     expect(state.error).toBeNull();
+  });
+
+  it('congela el precio completo de un combo y no fusiona otra configuración', () => {
+    let state = newOrderReducer(initialNewOrder, {
+      type: 'addConfigured',
+      product: product('c', '45.00'),
+      price: '49.00',
+      quantity: 1,
+      options: [],
+      children: [{ slot_item_id: 'i-med' }],
+    });
+    state = newOrderReducer(state, {
+      type: 'addConfigured',
+      product: product('c', '45.00'),
+      price: '52.00',
+      quantity: 1,
+      options: [],
+      children: [{ slot_item_id: 'i-grand' }],
+    });
+    // La misma configuración (mismo item y opciones del hijo) sí se fusiona.
+    state = newOrderReducer(state, {
+      type: 'addConfigured',
+      product: product('c', '45.00'),
+      price: '49.00',
+      quantity: 2,
+      options: [],
+      children: [{ slot_item_id: 'i-med' }],
+    });
+
+    expect(state.lines.map((l) => [l.priceCents, l.quantity, l.children])).toEqual([
+      [4900, 3, [{ slot_item_id: 'i-med' }]],
+      [5200, 1, [{ slot_item_id: 'i-grand' }]],
+    ]);
   });
 
   it('keepOrderable drops sold-out lines in order and preserves the error', () => {

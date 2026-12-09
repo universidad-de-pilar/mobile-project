@@ -1,11 +1,15 @@
 import { Platform } from 'react-native';
 
 import { getActiveTenant } from '@/lib/active-tenant';
+import { ApiError, parseErrorDetails } from '@/lib/api-error';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import { normalizeCombo } from '@/lib/combo-rules';
 import { comparePrices, isValidCalendarDate, PRICE_RE, type ConditionalPrice } from '@/lib/price-rules';
 import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
 
+export type { ApiErrorDetail } from '@/lib/api-error';
+export { ApiError } from '@/lib/api-error';
 export type { AvailabilitySlot };
 
 /** Zona horaria del local cuando la respuesta no la trae o no es IANA. */
@@ -42,6 +46,37 @@ export type PublicOptionGroup = {
   options: PublicOption[];
 };
 
+/**
+ * Hijo de un combo en el catálogo público (F6): sus datos, las franjas F2 del producto y de su
+ * categoría (para evaluar el horario con el reloj del cliente) y sus grupos F5 (F6-N8).
+ */
+export type PublicSlotItem = {
+  slot_item_id: string;
+  product_id: string;
+  name: string;
+  image_url: string | null;
+  quantity: number;
+  price_delta: string;
+  is_default: boolean;
+  sort_order: number;
+  slots: AvailabilitySlot[];
+  category_slots: AvailabilitySlot[];
+  option_groups: PublicOptionGroup[];
+};
+
+/** Slot `fixed` (un único hijo incluido) o `choice` (el cliente elige entre sus items). */
+export type PublicSlot = {
+  slot_id: string;
+  name: string;
+  kind: 'fixed' | 'choice';
+  min_select: number;
+  max_select: number;
+  sort_order: number;
+  items: PublicSlotItem[];
+};
+
+export type PublicCombo = { slots: PublicSlot[] };
+
 export type PublicProduct = {
   product_id: string;
   name: string;
@@ -56,6 +91,8 @@ export type PublicProduct = {
   prices: ConditionalPrice[];
   /** Grupos asignados en el orden del servidor; [] = producto sin opciones. */
   option_groups: PublicOptionGroup[];
+  /** Estructura del combo (F6); `null` en los productos simples. */
+  combo: PublicCombo | null;
 };
 
 export type CatalogCategory = {
@@ -100,8 +137,20 @@ export type OrderPayment = {
   refunded_by?: string | null;
 };
 
+/** Hijo de un combo en el body del pedido (F6): item de elección o entrada de un hijo fijo. */
+export type OrderChildInput = {
+  slot_item_id?: string;
+  slot_id?: string;
+  options?: { option_id: string; quantity: number }[];
+};
+
 export type OrderInput = {
-  items: { product_id: string; quantity: number; options?: { option_id: string; quantity: number }[] }[];
+  items: {
+    product_id: string;
+    quantity: number;
+    options?: { option_id: string; quantity: number }[];
+    children?: OrderChildInput[];
+  }[];
   customer_name?: string;
   note?: string;
   source_screen_id?: string;
@@ -139,60 +188,7 @@ export type OrderResponse = {
   checkout_url: string | null;
 };
 
-/** Detalle de un error con `details`: 409 de pedido y 400 `INVALID_OPTIONS` (F5). */
-export type ApiErrorDetail = {
-  /** Línea del body (0-based) en `INVALID_OPTIONS` y algunos 409. */
-  line_index?: number;
-  option_id?: string;
-  group_id?: string;
-  /** Razón puntual: `option_not_found`, `option_unavailable`, `quantity_range`, etc. */
-  reason?: string;
-  /** Nombre del producto en los 409 `PRODUCTS_UNAVAILABLE`. */
-  name?: string;
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-
-const optionalString = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.length > 0 ? value : undefined;
-
-const optionalIndex = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
-
-function parseErrorDetails(raw: unknown): ApiErrorDetail[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isRecord).flatMap((detail): ApiErrorDetail[] => {
-    const parsed: ApiErrorDetail = {};
-    const lineIndex = optionalIndex(detail.line_index);
-    const optionId = optionalString(detail.option_id);
-    const groupId = optionalString(detail.group_id);
-    const reason = optionalString(detail.reason);
-    const name = optionalString(detail.name);
-    if (lineIndex !== undefined) parsed.line_index = lineIndex;
-    if (optionId !== undefined) parsed.option_id = optionId;
-    if (groupId !== undefined) parsed.group_id = groupId;
-    if (reason !== undefined) parsed.reason = reason;
-    if (name !== undefined) parsed.name = name;
-    // Sin ningún campo reconocido el detalle no aporta nada al cliente.
-    return Object.keys(parsed).length > 0 ? [parsed] : [];
-  });
-}
-
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string | null,
-    message: string,
-    readonly unavailableNames: string[] = [],
-    /** `details[].reason` del 409 (p. ej. 'out_of_schedule'), sin repetir. */
-    readonly unavailableReasons: string[] = [],
-    /** Detalle crudo y tipado de los errores con `details` (F5). */
-    readonly details: ApiErrorDetail[] = [],
-  ) {
-    super(message);
-  }
-}
+/** Detalle de un error con `details`: ver `api-error.ts`. */
 
 export const API_URL =
   process.env.EXPO_PUBLIC_API_URL ||
@@ -429,6 +425,45 @@ function normalizeOptionGroups(raw: unknown): PublicOptionGroup[] {
   });
 }
 
+/**
+ * Estructura del combo defensiva: se apoya en `normalizeCombo` (una sola validación para el
+ * backoffice y el autopedido) y le suma los datos del catálogo público de cada hijo (F6-N8).
+ * Un `combo` ausente o no objeto queda `null`; los slots e items malformados se descartan.
+ */
+function normalizePublicCombo(raw: unknown): PublicCombo | null {
+  const base = normalizeCombo(raw);
+  if (!base) return null;
+  // Datos extra por item, ya validados por `normalizeCombo`: solo se copian los presentes.
+  const extras = new Map<string, Record<string, unknown>>();
+  if (typeof raw === 'object' && raw !== null && Array.isArray((raw as { slots?: unknown }).slots)) {
+    for (const slot of (raw as { slots: unknown[] }).slots) {
+      if (typeof slot !== 'object' || slot === null) continue;
+      const items = (slot as { items?: unknown }).items;
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        if (typeof item !== 'object' || item === null) continue;
+        const id = (item as { slot_item_id?: unknown }).slot_item_id;
+        if (typeof id === 'string' && id) extras.set(id, item as Record<string, unknown>);
+      }
+    }
+  }
+  return {
+    slots: base.slots.map((slot) => ({
+      ...slot,
+      items: slot.items.map((item): PublicSlotItem => {
+        const extra = extras.get(item.slot_item_id) ?? {};
+        return {
+          ...item,
+          image_url: typeof extra.image_url === 'string' ? resolveImageUrl(extra.image_url) : null,
+          slots: normalizeSlots(extra.slots),
+          category_slots: normalizeSlots(extra.category_slots),
+          option_groups: normalizeOptionGroups(extra.option_groups),
+        };
+      }),
+    })),
+  };
+}
+
 /** Zona IANA válida o el default de fábrica: una zona rota nunca hace fallar la evaluación. */
 function resolveStoreTimeZone(raw: unknown): string {
   if (typeof raw !== 'string' || raw.length === 0) return DEFAULT_STORE_TIME_ZONE;
@@ -468,6 +503,7 @@ export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | 
         slots: normalizeSlots(p.slots),
         prices: normalizePrices(p.prices),
         option_groups: normalizeOptionGroups(p.option_groups),
+        combo: normalizePublicCombo((p as { combo?: unknown }).combo),
       })),
     })),
   };

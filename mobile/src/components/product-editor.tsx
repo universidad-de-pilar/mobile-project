@@ -7,6 +7,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
 import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
+import { ComboEditorSection, newSlotForm, slotFormFrom, type ComboSlotForm } from '@/components/admin/combo-editor-section';
+import { SegmentButton } from '@/components/admin/choice';
 import { AvailabilitySlotList } from '@/components/admin/availability-slots';
 import { DateField, PARTIAL_DATE } from '@/components/admin/date-field';
 import { SearchSelect } from '@/components/admin/search-select';
@@ -23,6 +25,7 @@ import {
   getStore,
   listCategories,
   listOptionGroups,
+  listProducts,
   listTags,
   updateProduct,
   uploadProductImage,
@@ -32,6 +35,12 @@ import {
   type Product,
   type Tag,
 } from '@/lib/admin-api';
+import {
+  comboDraftError,
+  comboDraftFrom,
+  toComboStructureInput,
+  type ProductType,
+} from '@/lib/combo-rules';
 import {
   checkImage,
   parsePrice,
@@ -56,7 +65,16 @@ import { findOverlap, slotsIntersect, toLocalDate, type AvailabilitySlot } from 
 import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 import { adminHref } from '@/lib/tenant';
 
-type Loaded = { key: string; categories?: Category[]; tags?: Tag[]; product?: Product; groups?: OptionGroup[]; timeZone?: string };
+type Loaded = {
+  key: string;
+  categories?: Category[];
+  tags?: Tag[];
+  product?: Product;
+  groups?: OptionGroup[];
+  /** Productos del tenant para elegir hijos del combo. */
+  products?: Product[];
+  timeZone?: string;
+};
 
 /** Shared by `/{tenant}/admin/catalogo/nuevo` (no id) and `/{tenant}/admin/catalogo/[id]`. */
 export function ProductEditor({ id }: { id?: string }) {
@@ -82,11 +100,22 @@ export function ProductEditor({ id }: { id?: string }) {
       getStore(store.store_id).catch(() => null),
       // El empleado no tiene option_groups:read: sin grupos del tenant el editor igual abre.
       listOptionGroups().catch(() => [] as OptionGroup[]),
+      // Hijos posibles del combo: el editor exige products:create/update, así que siempre
+      // se lista el tenant (GET /products sin store_id).
+      listProducts().catch(() => [] as Product[]),
     ])
       .then(
-        ([categories, product, tags, row, groups]) =>
+        ([categories, product, tags, row, groups, products]) =>
           active &&
-          setLoaded({ key, categories, product, tags, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE, groups }),
+          setLoaded({
+            key,
+            categories,
+            product,
+            tags,
+            timeZone: row?.timezone ?? DEFAULT_TIME_ZONE,
+            groups,
+            products,
+          }),
       )
       .catch(() => active && setLoaded({ key }));
     return () => {
@@ -117,6 +146,7 @@ export function ProductEditor({ id }: { id?: string }) {
         categories={ready.categories}
         tags={ready.tags ?? []}
         groups={ready.groups ?? []}
+        products={ready.products ?? []}
         product={ready.product}
         timeZone={ready.timeZone ?? DEFAULT_TIME_ZONE}
         onCancel={back}
@@ -141,6 +171,8 @@ type FormProps = {
   tags: Tag[];
   /** Grupos del tenant para asignar; el empleado sin permiso la recibe vacía. */
   groups: OptionGroup[];
+  /** Productos elegibles como hijos del combo (sin combos ni el propio producto). */
+  products: Product[];
   product?: Product;
   /** Zona IANA del local: pinta el badge "Vencido" con la fecha local correcta. */
   timeZone: string;
@@ -179,7 +211,8 @@ function priceIssueMessage(issue: PriceIssue, prices: PriceForm[]): string {
   return `${prefix}cada precio necesita fechas u horarios.`;
 }
 
-function Form({ categories, tags, groups, product, timeZone, onCancel }: FormProps) {
+/** Fila del editor de combo: clave local estable para las listas (nunca se envía). */
+function Form({ categories, tags, groups, products, product, timeZone, onCancel }: FormProps) {
   const router = useRouter();
   const wide = useWide();
   const { me } = useSession();
@@ -202,6 +235,13 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
   const [image, setImage] = useState<PickedImage | null>(null);
   // Grupos asignados en el orden del producto; el arreglo es el sort_order (F5).
   const [groupIds, setGroupIds] = useState<string[]>(() => (product?.option_groups ?? []).map((group) => group.group_id));
+  // Tipo y estructura del combo (F6); el orden de `comboSlots` es el sort_order.
+  const [productType, setProductType] = useState<ProductType>(product?.product_type ?? 'simple');
+  const [comboSlots, setComboSlots] = useState<ComboSlotForm[]>(() =>
+    comboDraftFrom(product?.combo ?? null).slots.map(slotFormFrom),
+  );
+  // Pasar a simple borra la estructura: se confirma en línea (Alert no funciona en web).
+  const [confirmingSimple, setConfirmingSimple] = useState(false);
   const [errors, setErrors] = useState<ProductErrors>({});
   const [imageError, setImageError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -302,6 +342,27 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
     });
   }
 
+  // --- Combo (F6): el tipo manda; el error del borrador bloquea el guardado. ---
+
+  const comboError = productType === 'combo' ? comboDraftError(comboSlots) : null;
+
+  function chooseType(next: ProductType) {
+    if (next === productType) return;
+    if (next === 'simple' && comboSlots.length > 0) {
+      setConfirmingSimple(true);
+      return;
+    }
+    setConfirmingSimple(false);
+    setProductType(next);
+    if (next === 'combo' && comboSlots.length === 0) setComboSlots([newSlotForm('fixed')]);
+  }
+
+  function confirmSimple() {
+    setConfirmingSimple(false);
+    setProductType('simple');
+    setComboSlots([]);
+  }
+
   async function pickImage() {
     // On web the picker rejects non-image files by throwing.
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] }).catch(() => null);
@@ -339,6 +400,10 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
       setError(groupsError);
       return;
     }
+    if (comboError) {
+      setError(comboError);
+      return;
+    }
     if (!lock.acquire()) return;
     setSending(true);
     try {
@@ -354,6 +419,9 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
         prices: prices.map((p) => ({ amount: parsePrice(p.amount)!, from: p.from, to: p.to, slots: p.slots })),
         // Reemplazo de conjunto: el orden del arreglo es el sort_order del producto.
         option_groups: groupIds,
+        // F6: pasar a simple viaja con [] y el servidor borra la estructura en la misma transacción.
+        product_type: productType,
+        combo: productType === 'combo' ? toComboStructureInput(comboSlots) : { slots: [] },
       };
       if (savedId.current) {
         await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
@@ -384,6 +452,39 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
             <TextField label="Nombre" value={name} onChangeText={setName} error={errors.name} editable={!sending} containerStyle={wide && fieldInRow} />
             <TextField label="SKU" value={sku} onChangeText={setSku} error={errors.sku} autoCapitalize="characters" editable={!sending} containerStyle={wide && fieldInRow} />
           </FieldRow>
+          <FieldRow wide={wide}>
+            <View style={[styles.field, wide && fieldInRow]}>
+              <Text style={styles.fieldLabel}>Tipo</Text>
+              <View style={styles.typeRow}>
+                <SegmentButton
+                  label="Producto simple"
+                  selected={productType === 'simple'}
+                  onPress={() => chooseType('simple')}
+                  disabled={sending}
+                  minHeight={44}
+                />
+                <SegmentButton
+                  label="Combo"
+                  selected={productType === 'combo'}
+                  onPress={() => chooseType('combo')}
+                  disabled={sending}
+                  minHeight={44}
+                />
+              </View>
+              <Text style={styles.hint}>Un combo agrupa productos hijos y cobra su precio más los recargos.</Text>
+            </View>
+          </FieldRow>
+          {confirmingSimple ? (
+            <View style={styles.confirmBox}>
+              <Text style={styles.confirmText}>
+                Al pasar a producto simple se borra la estructura del combo cuando guardes.
+              </Text>
+              <View style={styles.confirmActions}>
+                <Button title="No, volver" variant="secondary" size="compact" onPress={() => setConfirmingSimple(false)} disabled={sending} />
+                <Button title="Sí, quitar el combo" variant="danger" size="compact" onPress={confirmSimple} disabled={sending} />
+              </View>
+            </View>
+          ) : null}
           <TextField
             label="Descripción"
             value={description}
@@ -601,6 +702,18 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
           {groupsError ? <Text accessibilityRole="alert" style={styles.error}>{groupsError}</Text> : null}
         </FormSection>
 
+        {productType === 'combo' ? (
+          <ComboEditorSection
+            wide={wide}
+            sending={sending}
+            slots={comboSlots}
+            onChange={setComboSlots}
+            products={products}
+            productId={product?.product_id}
+            error={comboError}
+          />
+        ) : null}
+
         <FormSection wide={wide} title="Imagen" description="JPG o PNG, hasta 5 MB.">
           <View style={styles.imageRow}>
             <View style={styles.imageFrame}>
@@ -685,7 +798,7 @@ function Form({ categories, tags, groups, product, timeZone, onCancel }: FormPro
           size="compact"
           onPress={submit}
           loading={sending}
-          disabled={Boolean(overlap) || Boolean(priceError) || Boolean(groupsError)}
+          disabled={Boolean(overlap) || Boolean(priceError) || Boolean(groupsError) || Boolean(comboError)}
         />
       </SaveBar>
     </>
@@ -733,6 +846,16 @@ const styles = StyleSheet.create({
   priceHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
   priceHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   priceTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  fieldLabel: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: 13 },
+  typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  confirmBox: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.dangerSoft,
+  },
+  confirmText: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.small },
+  confirmActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   expiredBadge: { backgroundColor: Colors.dangerSoft, borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 2 },
   expiredText: { color: Colors.danger, fontFamily: Fonts.bold, fontSize: Typography.micro },
   removePrice: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },

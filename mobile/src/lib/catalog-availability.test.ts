@@ -3,8 +3,10 @@ import {
   catalogAvailability,
   catalogHasDynamicAvailability,
   catalogHasPrices,
+  comboBlockedState,
   productIndex,
   scheduleLabels,
+  type ComboChildAvailability,
 } from './catalog-availability';
 import type { AvailabilitySlot } from './availability-rules';
 import type { ConditionalPrice } from './price-rules';
@@ -39,6 +41,7 @@ const catalogWith = (
           slots: productSlots,
           prices,
           option_groups: [],
+          combo: null,
         },
       ],
     },
@@ -138,6 +141,48 @@ describe('catalogAvailability', () => {
   });
 });
 
+describe('comboBlockedState', () => {
+  const empty: ComboChildAvailability = { outOfSchedule: new Set(), fixedBlocked: [], shortSlots: [] };
+
+  it('sin estado de hijos el combo no se bloquea', () => {
+    expect(comboBlockedState(undefined)).toEqual({ disabled: false, label: null });
+    expect(comboBlockedState(empty)).toEqual({ disabled: false, label: null });
+  });
+
+  it('un hijo fijo fuera de horario bloquea la tarjeta con su ventana', () => {
+    const state: ComboChildAvailability = {
+      ...empty,
+      fixedBlocked: [{ slot_id: 's1', name: 'Hamburguesa', label: 'Disponible de 8:00 a 12:00' }],
+    };
+
+    expect(comboBlockedState(state)).toEqual({ disabled: true, label: 'Disponible de 8:00 a 12:00' });
+  });
+
+  it('sin ventana conocida usa el texto genérico', () => {
+    const state: ComboChildAvailability = {
+      ...empty,
+      fixedBlocked: [{ slot_id: 's1', name: 'Hamburguesa', label: null }],
+    };
+
+    expect(comboBlockedState(state)).toEqual({ disabled: true, label: 'No disponible ahora' });
+  });
+
+  it('un slot de elección bajo su mínimo también la bloquea', () => {
+    const state: ComboChildAvailability = {
+      ...empty,
+      shortSlots: [{ slot_id: 's2', name: 'Papas', min_select: 2 }],
+    };
+
+    expect(comboBlockedState(state)).toEqual({ disabled: true, label: 'No disponible ahora' });
+  });
+
+  it('un item de elección fuera de horario por sí solo no bloquea el combo', () => {
+    const state: ComboChildAvailability = { ...empty, outOfSchedule: new Set(['i1']) };
+
+    expect(comboBlockedState(state).disabled).toBe(false);
+  });
+});
+
 describe('precio vigente y disponibilidad dinámica', () => {
   const MONDAY_ONLY = 1;
   const promo: ConditionalPrice = { amount: '700.00', from: '2026-12-01', to: '2026-12-31', slots: [] };
@@ -152,6 +197,52 @@ describe('precio vigente y disponibilidad dinámica', () => {
     expect(catalogHasDynamicAvailability(catalogWith([], []))).toBe(false);
     expect(catalogHasDynamicAvailability(catalogWith([], [slot(127, '08:00', '12:00')]))).toBe(true);
     expect(catalogHasDynamicAvailability(catalogWith([], [], [promo]))).toBe(true);
+  });
+
+  it('las franjas de un hijo de combo hacen dinámico el catálogo (F6)', () => {
+    const base = catalogWith([], []);
+    const withCombo: PublicCatalog = {
+      ...base,
+      categories: [
+        {
+          ...base.categories[0],
+          products: [
+            {
+              ...base.categories[0].products[0],
+              combo: {
+                slots: [
+                  {
+                    slot_id: 's1',
+                    name: 'Hamburguesa',
+                    kind: 'fixed',
+                    min_select: 1,
+                    max_select: 1,
+                    sort_order: 0,
+                    items: [
+                      {
+                        slot_item_id: 'i1',
+                        product_id: 'p1',
+                        name: 'Hamburguesa',
+                        image_url: null,
+                        quantity: 1,
+                        price_delta: '0.00',
+                        is_default: true,
+                        sort_order: 0,
+                        slots: [slot(127, '08:00', '12:00')],
+                        category_slots: [],
+                        option_groups: [],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(catalogHasDynamicAvailability(withCombo)).toBe(true);
   });
 
   it('expone el condicionado que aplica por fecha y el base cuando no aplica', () => {

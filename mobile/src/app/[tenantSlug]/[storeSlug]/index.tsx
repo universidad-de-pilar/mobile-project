@@ -30,8 +30,9 @@ export default function CatalogScreen() {
     product: Parameters<typeof addProduct>[0],
     quantity = 1,
     options?: Parameters<typeof addProduct>[2],
+    children?: Parameters<typeof addProduct>[3],
   ) => {
-    const accepted = addProduct(product, quantity, options);
+    const accepted = addProduct(product, quantity, options, children);
     setCapReached(!accepted);
     return accepted;
   };

@@ -5,6 +5,7 @@ import {
   toLocalParts,
   type AvailabilitySlot,
 } from '@/lib/availability-rules';
+import { comboErrorMessage } from '@/lib/combo-rules';
 import { formatCents } from '@/lib/format-price';
 import { invalidOptionsMessage } from '@/lib/option-rules';
 import { paymentErrorMessage } from '@/lib/payment-rules';
@@ -177,12 +178,15 @@ export function orderBarLabel(count: number, totalCents: number): string {
   return count === 0 ? 'Ver orden' : `Ver orden (${count}) · ${formatCents(totalCents)}`;
 }
 
-export function createOrderErrorMessage(error: unknown): string {
+export function createOrderErrorMessage(error: unknown, childNames?: ReadonlyMap<string, string>): string {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_OPTIONS') {
-      return invalidOptionsMessage(error) ?? 'Revisá las opciones elegidas en la orden.';
+      return comboErrorMessage(error, childNames) ?? invalidOptionsMessage(error) ?? 'Revisá las opciones elegidas en la orden.';
     }
     if (error.code === 'PRODUCTS_UNAVAILABLE') {
+      // F6: un hijo agotado o fuera de franja bloquea el combo y nombra el componente.
+      const combo = comboErrorMessage(error, childNames);
+      if (combo) return combo;
       const names = error.unavailableNames.join(', ');
       if (error.unavailableReasons.includes('option_unavailable')) {
         return names

@@ -1,4 +1,4 @@
-import { ApiError } from '@/lib/api';
+import { ApiError } from '@/lib/api-error';
 import { parseMoney, priceToInput } from '@/lib/money-rules';
 
 /**
@@ -306,21 +306,31 @@ export type OrderLine = {
 
 export type OrderRow = {
   line_number: number;
-  /** 0 = producto; 1 = opción del producto. */
-  depth: 0 | 1;
+  /** 0 = producto; 1 = opción del producto o hijo de combo; 2 = opción de un hijo de combo. */
+  depth: 0 | 1 | 2;
   label: string;
   quantity: number;
   line_total: string;
 };
 
 export function orderRows(lines: readonly OrderLine[]): OrderRow[] {
+  const typeByLine = new Map(lines.map((line) => [line.line_number, line.line_type ?? 'product']));
   return lines.map((line) => {
+    const type = line.line_type ?? 'product';
     // Sin line_type (pedido viejo) la línea es de producto; la hija siempre trae padre.
-    const child =
-      line.line_type === 'option' || line.line_type === 'combo_child' || line.parent_line_number != null;
+    const child = type === 'option' || type === 'combo_child' || line.parent_line_number != null;
+    // Combo -> hijo (profundidad 1) -> opción del hijo (profundidad 2).
+    const depth: 0 | 1 | 2 =
+      type === 'combo_child'
+        ? 1
+        : child
+          ? line.parent_line_number != null && typeByLine.get(line.parent_line_number) === 'combo_child'
+            ? 2
+            : 1
+          : 0;
     return {
       line_number: line.line_number,
-      depth: child ? 1 : 0,
+      depth,
       label: child && line.group_name ? `${line.group_name}: ${line.product_name}` : line.product_name,
       quantity: line.quantity,
       line_total: line.line_total,
@@ -486,14 +496,28 @@ const INVALID_OPTION_REASONS: Record<string, string> = {
   option_duplicated: 'una opción está repetida',
   line_duplicated: 'la misma configuración está cargada dos veces',
   lines_limit: 'el pedido supera el máximo de líneas',
+  // Combos (F6): slots de elección y entradas de hijos fijos.
+  slot_item_not_found: 'un componente del combo ya no existe',
+  slot_item_not_assigned: 'un componente no pertenece a este combo',
+  slot_missing: 'falta elegir un componente obligatorio del combo',
+  slot_selection_min: 'faltan componentes obligatorios del combo',
+  slot_selection_max: 'hay más componentes de los permitidos',
+  slot_item_duplicated: 'un componente del combo está repetido',
+  slot_not_found: 'un hijo fijo del combo ya no existe',
+  slot_duplicated: 'un hijo fijo del combo está repetido',
 };
+
+/** Texto de una razón de `INVALID_OPTIONS` (incluidas las de combos); null si no se conoce. */
+export function invalidOptionReasonText(reason: string | undefined): string | null {
+  return reason ? INVALID_OPTION_REASONS[reason] ?? null : null;
+}
 
 /** Mensaje del 400 `INVALID_OPTIONS`: señala la línea del body cuando el servidor la informa. */
 export function invalidOptionsMessage(error: unknown): string | null {
   if (!(error instanceof ApiError) || error.code !== 'INVALID_OPTIONS') return null;
   const details = error.details.filter((detail) => detail.reason);
   const first = details[0];
-  const reason = first?.reason ? INVALID_OPTION_REASONS[first.reason] : null;
+  const reason = invalidOptionReasonText(first?.reason);
   const line = first?.line_index;
   if (reason && line !== undefined) return `Línea ${line + 1}: ${reason}.`;
   if (reason) return `Revisá las opciones: ${reason}.`;

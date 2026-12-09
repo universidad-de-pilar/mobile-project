@@ -227,6 +227,23 @@ describe('createOrderErrorMessage', () => {
     ).toBe('Una opción elegida ya no está disponible (Pizza). Quitamos esa configuración de la orden.');
   });
 
+  it('nombra el componente del combo que ya no está disponible (F6)', () => {
+    expect(
+      createOrderErrorMessage(
+        new ApiError(409, 'PRODUCTS_UNAVAILABLE', 'x', ['Combo Mediodía'], ['child_unavailable'],
+          [{ name: 'Combo Mediodía', reason: 'child_unavailable', child_name: 'Papas grandes' }]),
+      ),
+    ).toBe('El combo «Combo Mediodía» tiene un componente que ya no está disponible: Papas grandes. Revisá la orden.');
+  });
+
+  it('señala el slot del 400 INVALID_OPTIONS de un combo (F6)', () => {
+    expect(
+      createOrderErrorMessage(
+        new ApiError(400, 'INVALID_OPTIONS', 'x', [], [], [{ line_index: 1, reason: 'slot_missing', slot_id: 's1' }]),
+      ),
+    ).toBe('Línea 2: falta elegir un componente obligatorio del combo.');
+  });
+
   it('señala la línea del 400 INVALID_OPTIONS', () => {
     expect(
       createOrderErrorMessage(

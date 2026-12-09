@@ -16,13 +16,18 @@ import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import type { PublicCatalog, PublicProduct } from '@/lib/api';
 import {
   catalogAvailability,
+  catalogHasComboSlots,
   catalogHasDynamicAvailability,
+  comboBlockedState,
+  comboChildAvailability,
   productIndex,
   scheduleLabels,
 } from '@/lib/catalog-availability';
 import { cartButtonLabel, MAX_LINES, MAX_QUANTITY } from '@/lib/cart-rules';
 import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from '@/lib/catalog-rules';
+import { comboHasPremium, type ComboChildSelection } from '@/lib/combo-rules';
 import { formatPrice } from '@/lib/format-price';
+import { toLocalParts } from '@/lib/availability-rules';
 import { hasVariantGroup, type OptionSelection } from '@/lib/option-rules';
 import { cardTags, catalogHasCardChips, resolveProductTags } from '@/lib/product-tags';
 import { useAvailabilityNow } from '@/lib/use-availability-now';
@@ -43,7 +48,12 @@ export type CatalogViewProps = {
    */
   phoneLayout?: boolean;
   /** Devuelve false cuando el carrito rechazó el producto (tope alcanzado). */
-  onAdd: (product: PublicProduct, quantity?: number, options?: OptionSelection[]) => boolean;
+  onAdd: (
+    product: PublicProduct,
+    quantity?: number,
+    options?: OptionSelection[],
+    children?: ComboChildSelection[],
+  ) => boolean;
   onOpenCart: () => void;
 };
 
@@ -72,6 +82,8 @@ export function CatalogView({
   const [selected, setSelected] = useState<PublicProduct | null>(null);
 
   const availability = useMemo(() => catalogAvailability(catalog, now), [catalog, now]);
+  // Una sola conversión local por render: tarjetas y hoja evalúan el horario de los hijos igual.
+  const parts = useMemo(() => toLocalParts(now, catalog.store.timezone), [now, catalog.store.timezone]);
   const index = useMemo(() => productIndex(catalog), [catalog]);
   const categories = visibleCategories(catalog.categories);
   const selectedId = (categories.find((c) => c.category_id === activeId) ?? categories[0])?.category_id;
@@ -82,6 +94,11 @@ export function CatalogView({
   const reserveTagRow = useMemo(
     () => catalogHasCardChips(catalog.categories, catalog.tags),
     [catalog.categories, catalog.tags],
+  );
+  // Las franjas de un hijo de combo ocupan la línea de disponibilidad en todas las tarjetas.
+  const reserveAvailabilityRow = useMemo(
+    () => availability.hasSlots || catalogHasComboSlots(catalog),
+    [availability.hasSlots, catalog],
   );
   // Memoized so the sheet's reset-on-change does not fire on every render.
   const detail = useMemo(() => {
@@ -97,11 +114,14 @@ export function CatalogView({
       imageUrl: selected.image_url,
       tags: resolveProductTags(selected.tags, catalog.tags),
       optionGroups: selected.option_groups,
+      // Un combo evalúa el horario de cada hijo con el reloj del local (D-5).
+      combo: selected.combo,
+      comboAvailability: selected.combo ? comboChildAvailability(selected.combo, parts) : undefined,
       disabled,
       availabilityLabel: disabled ? state.label : null,
       schedules: disabled ? scheduleLabels(index.get(selected.product_id)?.category.slots ?? [], selected.slots) : [],
     };
-  }, [selected, catalog.tags, availability, index]);
+  }, [selected, catalog.tags, availability, index, parts]);
   const inCart = inCartCount(selected?.product_id ?? '');
   // Última fila incompleta: se rellena con celdas vacías para que las tarjetas no se estiren.
   const padded: (PublicProduct | null)[] = [...products];
@@ -109,20 +129,30 @@ export function CatalogView({
 
   const cardProps = (item: PublicProduct) => {
     const state = availability.products[item.product_id];
+    // Un combo bloqueado por sus hijos se marca igual que un producto agotado o fuera de franja (D-5).
+    const childState = item.combo ? comboChildAvailability(item.combo, parts) : undefined;
+    const comboBlock = comboBlockedState(childState);
+    const disabled = Boolean(state?.disabled) || comboBlock.disabled;
+    const availabilityLabel = state?.disabled ? state.label : comboBlock.label;
+    // Un combo con alternativas con recargo o con variante F5 muestra "Desde" (F6-N3).
+    const from =
+      hasVariantGroup(item.option_groups) ||
+      (item.combo !== null && comboHasPremium(item.combo, item.option_groups));
+    const configurable = item.option_groups.length > 0 || item.combo !== null;
     return {
       name: item.name,
       description: item.description ?? undefined,
       price: formatPrice(availability.prices[item.product_id] ?? item.price),
-      priceFrom: hasVariantGroup(item.option_groups),
-      chooseOptions: item.option_groups.length > 0,
+      priceFrom: from,
+      chooseOptions: configurable,
       imageUrl: item.image_url,
       tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
       reserveTagRow,
-      disabled: Boolean(state?.disabled),
-      availabilityLabel: state?.disabled ? state.label : null,
-      reserveAvailabilityRow: availability.hasSlots,
-      // Con grupos no se agrega a ciegas: el "+" abre la hoja para configurar (F5).
-      onAdd: () => (item.option_groups.length > 0 ? setSelected(item) : onAdd(item)),
+      disabled,
+      availabilityLabel,
+      reserveAvailabilityRow,
+      // Con grupos o combos no se agrega a ciegas: el "+" abre la hoja para configurar (F5/F6).
+      onAdd: () => (configurable ? setSelected(item) : onAdd(item)),
       onPress: () => setSelected(item),
     };
   };
@@ -231,9 +261,9 @@ export function CatalogView({
         maxQuantity={MAX_QUANTITY - inCart}
         addDisabled={!interactive}
         onClose={() => setSelected(null)}
-        onAdd={(q, options) => {
+        onAdd={(q, options, children) => {
           // La hoja ya muestra el precio vigente: se congela ese base + recargos.
-          if (selected) onAdd({ ...selected, price: detail?.price ?? selected.price }, q, options);
+          if (selected) onAdd({ ...selected, price: detail?.price ?? selected.price }, q, options, children);
           setSelected(null);
         }}
       />

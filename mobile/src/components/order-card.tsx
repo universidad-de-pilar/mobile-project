@@ -100,12 +100,31 @@ export function OrderCard({
           <View style={styles.items}>
             {detail ? (
               orderRows(detail.items).map((row) => (
-                <View key={row.line_number} style={[styles.line, row.depth === 1 && styles.childLine]}>
-                  <Text style={[styles.text, styles.shrink, row.depth === 1 && styles.childText]}>
+                <View
+                  key={row.line_number}
+                  style={[styles.line, row.depth === 1 && styles.childLine, row.depth === 2 && styles.grandchildLine]}
+                >
+                  <Text
+                    style={[
+                      styles.text,
+                      styles.shrink,
+                      row.depth === 1 && styles.childText,
+                      row.depth === 2 && styles.grandchildText,
+                    ]}
+                  >
                     <Text style={[styles.muted, styles.numeric]}>{row.quantity} × </Text>
                     {row.label}
                   </Text>
-                  <Text style={[styles.text, styles.numeric, row.depth === 1 && styles.childText]}>{formatPrice(row.line_total)}</Text>
+                  <Text
+                    style={[
+                      styles.text,
+                      styles.numeric,
+                      row.depth === 1 && styles.childText,
+                      row.depth === 2 && styles.grandchildText,
+                    ]}
+                  >
+                    {formatPrice(row.line_total)}
+                  </Text>
                 </View>
               ))
             ) : (
@@ -182,6 +201,9 @@ const styles = StyleSheet.create({
   // Las opciones del producto van indentadas bajo su línea.
   childLine: { paddingLeft: Spacing.md },
   childText: { color: Colors.muted, fontSize: Typography.small },
+  // Las opciones de un hijo de combo van un nivel más adentro (combo -> hijo -> opción).
+  grandchildLine: { paddingLeft: Spacing.md * 2 },
+  grandchildText: { color: Colors.muted, fontSize: Typography.caption },
   statusCell: { alignItems: 'flex-start' },
   text: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.body },
   strong: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },

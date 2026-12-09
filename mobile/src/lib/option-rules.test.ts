@@ -317,6 +317,23 @@ describe('orderRows', () => {
       { line_number: 2, depth: 1, label: 'Empanada', quantity: 2, line_total: '800.00' },
     ]);
   });
+
+  it('indenta las opciones de un hijo de combo un nivel más (profundidad 2)', () => {
+    expect(
+      orderRows([
+        { line_number: 1, line_type: 'product', parent_line_number: null, product_name: 'Combo', quantity: 1, line_total: '4500.00' },
+        { line_number: 2, line_type: 'combo_child', parent_line_number: 1, product_name: 'Hamburguesa', quantity: 1, line_total: '0.00' },
+        { line_number: 3, line_type: 'option', parent_line_number: 2, group_name: 'Aderezos', product_name: 'Cheddar', quantity: 1, line_total: '100.00' },
+        { line_number: 4, line_type: 'option', parent_line_number: 1, group_name: 'Extras', product_name: 'Bacon', quantity: 1, line_total: '50.00' },
+      ]),
+    ).toEqual([
+      { line_number: 1, depth: 0, label: 'Combo', quantity: 1, line_total: '4500.00' },
+      { line_number: 2, depth: 1, label: 'Hamburguesa', quantity: 1, line_total: '0.00' },
+      { line_number: 3, depth: 2, label: 'Aderezos: Cheddar', quantity: 1, line_total: '100.00' },
+      // La opción propia del combo sigue en profundidad 1.
+      { line_number: 4, depth: 1, label: 'Extras: Bacon', quantity: 1, line_total: '50.00' },
+    ]);
+  });
 });
 
 describe('unpickableRequiredGroups y requiredGroupsWarning', () => {

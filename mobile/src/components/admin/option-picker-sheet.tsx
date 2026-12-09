@@ -13,6 +13,7 @@ import {
   defaultSelection,
   groupHint,
   lineUnitCents,
+  lineUnitPrice,
   optionDeltaCents,
   selectionErrorMessage,
   selectionFor,
@@ -28,6 +29,7 @@ type OptionPickerSheetProps = {
   basePrice: string;
   disabled: boolean;
   onClose: () => void;
+  /** `price` es el unitario final (base + recargos), congelado por el alta. */
   onAdd: (product: Product, price: string, quantity: number, options: OptionSelection[]) => void;
 };
 
@@ -166,7 +168,7 @@ function Picker({
         </View>
         <Button
           title="Agregar a la orden"
-          onPress={() => onAdd(product, basePrice, quantity, selections)}
+          onPress={() => onAdd(product, lineUnitPrice(basePrice, groups, selections), quantity, selections)}
           disabled={Boolean(error) || disabled}
           fullWidth
         />

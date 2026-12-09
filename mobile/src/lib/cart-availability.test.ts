@@ -1,4 +1,4 @@
-import type { PublicCatalog } from '@/lib/api';
+import type { PublicCatalog, PublicCombo, PublicSlotItem } from '@/lib/api';
 import type { CartLine } from '@/lib/cart-rules';
 import { cartAvailability, unavailableOrderMessage } from './cart-availability';
 
@@ -13,6 +13,7 @@ const line = (productId: string, options: CartLine['options'] = []): CartLine =>
   imageUrl: null,
   quantity: 1,
   options,
+  children: [],
 });
 
 const variantGroup = {
@@ -47,6 +48,7 @@ const catalog: PublicCatalog = {
           slots: [{ days: 127, start: '08:00', end: '12:00' }],
           prices: [],
           option_groups: [],
+          combo: null,
         },
         {
           product_id: 'p2',
@@ -58,6 +60,7 @@ const catalog: PublicCatalog = {
           slots: [{ days: 127, start: '08:00', end: '12:00' }],
           prices: [],
           option_groups: [variantGroup],
+          combo: null,
         },
       ],
     },
@@ -172,7 +175,196 @@ describe('cartAvailability', () => {
   });
 });
 
+describe('combos en cartAvailability', () => {
+  const comboLine = (children: CartLine['children']): CartLine => ({ ...line('combo'), children });
+
+  const childItem = (
+    extra: Partial<PublicSlotItem> & { slot_item_id: string; product_id: string; name: string },
+  ): PublicSlotItem => ({
+    image_url: null,
+    quantity: 1,
+    price_delta: '0.00',
+    is_default: false,
+    sort_order: 0,
+    slots: [],
+    category_slots: [],
+    option_groups: [],
+    ...extra,
+  });
+
+  const comboCatalog: PublicCatalog = {
+    ...catalog,
+    categories: [
+      {
+        category_id: 'c1',
+        name: 'Combos',
+        slots: [],
+        products: [
+          {
+            product_id: 'combo',
+            name: 'Combo Mediodía',
+            description: null,
+            price: '4500.00',
+            image_url: null,
+            tags: [],
+            slots: [],
+            prices: [],
+            option_groups: [],
+            combo: {
+              slots: [
+                {
+                  slot_id: 's-burger',
+                  name: 'Hamburguesa',
+                  kind: 'fixed',
+                  min_select: 1,
+                  max_select: 1,
+                  sort_order: 0,
+                  items: [
+                    childItem({
+                      slot_item_id: 'i-burger',
+                      product_id: 'p-burger',
+                      name: 'Hamburguesa',
+                      is_default: true,
+                      slots: [{ days: 127, start: '08:00', end: '12:00' }],
+                    }),
+                  ],
+                },
+                {
+                  slot_id: 's-papas',
+                  name: 'Papas',
+                  kind: 'choice',
+                  min_select: 1,
+                  max_select: 1,
+                  sort_order: 1,
+                  items: [
+                    childItem({
+                      slot_item_id: 'i-med',
+                      product_id: 'p-med',
+                      name: 'Papas medianas',
+                      is_default: true,
+                      slots: [{ days: 127, start: '08:00', end: '22:00' }],
+                    }),
+                    childItem({
+                      slot_item_id: 'i-grand',
+                      product_id: 'p-grand',
+                      name: 'Papas grandes',
+                      price_delta: '3.00',
+                      sort_order: 1,
+                      slots: [{ days: 127, start: '08:00', end: '22:00' }],
+                    }),
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const withSlot = (slot: PublicCombo['slots'][number]): PublicCatalog => ({
+    ...comboCatalog,
+    categories: [
+      {
+        ...comboCatalog.categories[0],
+        products: [
+          {
+            ...comboCatalog.categories[0].products[0],
+            combo: { slots: [slot] },
+          },
+        ],
+      },
+    ],
+  });
+
+  const papasSlot = comboCatalog.categories[0].products[0].combo!.slots[1];
+
+  it('deja la línea intacta si los hijos del combo están en horario', () => {
+    const result = cartAvailability(comboCatalog, [comboLine([{ slot_item_id: 'i-med' }])], AT(MONDAY_MORNING));
+
+    expect(result.invalid).toEqual({});
+    expect(result.blocked.size).toBe(0);
+  });
+
+  it('marca el combo con un hijo fijo fuera de horario y nombra el hijo', () => {
+    const result = cartAvailability(comboCatalog, [comboLine([{ slot_item_id: 'i-med' }])], AT(MONDAY_NOON));
+
+    expect(Object.values(result.invalid)[0]).toContain('«Hamburguesa» no está disponible');
+    expect(Object.values(result.invalid)[0]).toContain('Disponible de 8:00 a 12:00');
+    expect([...result.blocked]).toEqual(['combo|c:i:i-med']);
+  });
+
+  it('no se puede pedir un componente elegido que hoy no está disponible', () => {
+    const onlyChoice = withSlot({
+      ...papasSlot,
+      items: [
+        { ...papasSlot.items[0], slots: [{ days: 127, start: '08:00', end: '10:00' }] },
+        papasSlot.items[1],
+      ],
+    });
+
+    const result = cartAvailability(onlyChoice, [comboLine([{ slot_item_id: 'i-med' }])], AT(MONDAY_NOON));
+
+    expect(Object.values(result.invalid)[0]).toBe('«Papas medianas» no está disponible ahora: elegí otro componente del combo.');
+    expect(result.blocked.size).toBe(1);
+  });
+
+  it('avisa cuando el slot de elección no alcanza su mínimo con los items disponibles', () => {
+    const closed = withSlot({
+      ...papasSlot,
+      min_select: 2,
+      max_select: 2,
+      items: papasSlot.items.map((item) => ({ ...item, slots: [{ days: 127, start: '08:00', end: '10:00' }] })),
+    });
+
+    const result = cartAvailability(closed, [comboLine([{ slot_item_id: 'i-med' }, { slot_item_id: 'i-grand' }])], AT(MONDAY_NOON));
+
+    expect(Object.values(result.invalid)[0]).toBe(
+      'El combo no se puede pedir ahora: «Papas» no tiene suficientes opciones disponibles.',
+    );
+    expect(result.blocked.size).toBe(1);
+  });
+
+  it('marca la selección que dejó de ser válida (estructura cambiada)', () => {
+    const result = cartAvailability(comboCatalog, [comboLine([{ slot_item_id: 'i-gone' }])], AT(MONDAY_MORNING));
+
+    expect(Object.values(result.invalid)[0]).toBe('Un componente del combo ya no existe: volvé a elegirlo.');
+    expect(result.blocked.size).toBe(1);
+  });
+
+  it('marca la línea si el producto dejó de exponer su estructura de combo', () => {
+    const noCombo: PublicCatalog = {
+      ...comboCatalog,
+      categories: [
+        {
+          ...comboCatalog.categories[0],
+          products: [{ ...comboCatalog.categories[0].products[0], combo: null }],
+        },
+      ],
+    };
+
+    const result = cartAvailability(noCombo, [comboLine([{ slot_item_id: 'i-med' }])], AT(MONDAY_MORNING));
+
+    expect(Object.values(result.invalid)[0]).toBe(
+      'La configuración del combo cambió: quitá la línea y volvé a agregarla.',
+    );
+    expect(result.blocked.size).toBe(1);
+  });
+});
+
 describe('unavailableOrderMessage', () => {
+  it('nombra el componente que bloquea el combo (F6)', () => {
+    expect(
+      unavailableOrderMessage([], ['child_unavailable'], [], [{ combo: 'Combo Mediodía', child: 'Papas grandes' }]),
+    ).toBe('El combo «Combo Mediodía» tiene un componente que ya no está disponible: Papas grandes. Revisá tu pedido.');
+    expect(unavailableOrderMessage([], ['child_unavailable'], [], [{ combo: 'Combo Mediodía', child: null }])).toBe(
+      'El combo «Combo Mediodía» tiene un componente que ya no está disponible. Revisá tu pedido.',
+    );
+    expect(unavailableOrderMessage([], ['child_unavailable'])).toBe(
+      'Un componente de un combo ya no está disponible. Revisá tu pedido.',
+    );
+  });
+
   it('names the schedule when every reason is out_of_schedule', () => {
     expect(unavailableOrderMessage(['Milanesa'], ['out_of_schedule'])).toBe(
       'Algunos productos están fuera de horario: Milanesa. Quitálos de tu pedido para continuar.',

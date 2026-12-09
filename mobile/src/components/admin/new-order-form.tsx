@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
+import { ComboPickerSheet } from '@/components/admin/combo-picker-sheet';
 import { NewOrderCatalog } from '@/components/admin/new-order-catalog';
 import { NewOrderSheet } from '@/components/admin/new-order-sheet';
 import { NewOrderSummary } from '@/components/admin/new-order-summary';
@@ -16,6 +17,7 @@ import { useSession } from '@/context/SessionContext';
 import {
   confirmCashPayment,
   createOrder,
+  getProduct,
   getStore,
   listCategories,
   listProducts,
@@ -26,14 +28,24 @@ import {
 import { buildOrderableCatalog, createOrderErrorMessage, createPriceCheck, orderBarLabel } from '@/lib/admin-order-rules';
 import { paymentErrorMessage } from '@/lib/payment-rules';
 import { quantityByProduct, toOrderItems, totalCents, type CartLine } from '@/lib/cart-rules';
+import { comboChildrenLabel, type ComboChildSelection } from '@/lib/combo-rules';
 import { formatPrice } from '@/lib/format-price';
-import { lineUnitPrice, selectionLabel, type OptionSelection } from '@/lib/option-rules';
+import { selectionLabel, type OptionSelection } from '@/lib/option-rules';
 import { initialNewOrder, newOrderReducer } from '@/lib/new-order-reducer';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 
-type Loaded = { key: string; data?: { categories: Category[]; products: Product[]; timeZone: string; now: Date } };
+type OrderData = {
+  categories: Category[];
+  products: Product[];
+  /** Hijos de combos que no están en el menú del local: solo para sus grupos y nombres. */
+  childProducts: Product[];
+  timeZone: string;
+  now: Date;
+};
+
+type Loaded = { key: string; data?: OrderData };
 
 const PANEL_WIDTH = 340;
 // Entre 900 y 1000 px de ventana el área útil es chica (menú lateral): panel más angosto.
@@ -72,14 +84,24 @@ export function NewOrderForm() {
     previousStoreId.current = store.store_id;
     let active = true;
     Promise.all([listCategories(store.store_id), listProducts(store.store_id), getStore(store.store_id).catch(() => null)])
-      .then(
-        ([categories, products, row]) =>
-          active &&
-          setLoaded({
-            key,
-            data: { categories, products, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE, now: new Date() },
-          }),
-      )
+      .then(async ([categories, products, row]) => {
+        // Los hijos de un combo pueden no estar en el menú del local: se traen aparte para
+        // ofrecer sus modificadores y calcular el precio congelado (F6-N7).
+        const known = new Set(products.map((product) => product.product_id));
+        const childIds = [
+          ...new Set(
+            products.flatMap((product) => product.combo?.slots.flatMap((slot) => slot.items.map((item) => item.product_id)) ?? []),
+          ),
+        ].filter((id) => !known.has(id));
+        const fetched = (await Promise.all(childIds.map((id) => getProduct(id).catch(() => null)))).filter(
+          (product): product is Product => product !== null,
+        );
+        if (!active) return;
+        setLoaded({
+          key,
+          data: { categories, products, childProducts: fetched, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE, now: new Date() },
+        });
+      })
       .catch(() => active && setLoaded({ key }));
     return () => {
       active = false;
@@ -103,8 +125,20 @@ export function NewOrderForm() {
     [data],
   );
   const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
-  // Grupos por producto para la etiqueta de la configuración y la hoja de opciones.
-  const productsById = useMemo(() => new Map((data?.products ?? []).map((product) => [product.product_id, product])), [data]);
+  // Grupos por producto (menú + hijos de combos) para la etiqueta y las hojas de configuración.
+  const productsById = useMemo(
+    () => new Map([...(data?.products ?? []), ...(data?.childProducts ?? [])].map((product) => [product.product_id, product])),
+    [data],
+  );
+  const groupsOf = useCallback(
+    (productId: string) => productsById.get(productId)?.option_groups ?? [],
+    [productsById],
+  );
+  // Nombres de los hijos para los mensajes de 400/409 de combos (child_product_id -> nombre).
+  const childNames = useMemo(
+    () => new Map([...productsById].map(([productId, product]) => [productId, product.name])),
+    [productsById],
+  );
 
   const setQuantity = useCallback(
     (product: Product, quantity: number) =>
@@ -117,15 +151,22 @@ export function NewOrderForm() {
   );
   const remove = useCallback((key: string) => dispatch({ type: 'remove', key }), []);
   const configure = useCallback((product: Product) => setConfiguring(product), []);
-  // La línea congela base vigente + recargos; el servidor recalcula igual (RNF-001).
-  const addConfigured = useCallback((product: Product, basePrice: string, quantity: number, options: OptionSelection[]) => {
-    const price = lineUnitPrice(basePrice, product.option_groups, options);
-    dispatch({ type: 'addConfigured', product, price, quantity, options });
-    setConfiguring(null);
-  }, []);
+  // La línea congela el unitario con todos los recargos; el servidor recalcula igual (RNF-001).
+  const addConfigured = useCallback(
+    (product: Product, price: string, quantity: number, options: OptionSelection[], children: ComboChildSelection[] = []) => {
+      dispatch({ type: 'addConfigured', product, price, quantity, options, children });
+      setConfiguring(null);
+    },
+    [],
+  );
   const lineLabel = useCallback(
-    (line: CartLine) => selectionLabel(productsById.get(line.productId)?.option_groups ?? [], line.options),
-    [productsById],
+    (line: CartLine) => {
+      const product = productsById.get(line.productId);
+      const combo = product?.combo ? comboChildrenLabel(product.combo, line.children, groupsOf) : '';
+      const own = selectionLabel(product?.option_groups ?? [], line.options);
+      return [combo, own].filter(Boolean).join(' · ');
+    },
+    [productsById, groupsOf],
   );
 
   // Tras un 409 se relee el catálogo, se quitan los productos que ya no se pueden pedir y
@@ -140,7 +181,7 @@ export function NewOrderForm() {
       ]);
       const now = new Date();
       const timeZone = row?.timezone ?? DEFAULT_TIME_ZONE;
-      setLoaded({ key, data: { categories, products, timeZone, now } });
+      setLoaded({ key, data: { categories, products, childProducts: data?.childProducts ?? [], timeZone, now } });
       dispatch({ type: 'keepOrderable', products, availability: { categories, timeZone, now } });
       dispatch({ type: 'keepValid', products });
     } catch {
@@ -164,7 +205,7 @@ export function NewOrderForm() {
         }),
       );
     } catch (e) {
-      dispatch({ type: 'setError', error: createOrderErrorMessage(e) });
+      dispatch({ type: 'setError', error: createOrderErrorMessage(e, childNames) });
       if ((e as { code?: string }).code === 'PRODUCTS_UNAVAILABLE') await dropUnavailable();
     } finally {
       lock.release();
@@ -308,9 +349,18 @@ export function NewOrderForm() {
       <TopBar title="Nueva orden" store={store?.name} onBack={goToOrders} />
       {body}
       <OptionPickerSheet
-        key={configuring?.product_id ?? 'closed'}
-        product={configuring}
+        key={configuring && !configuring.combo ? configuring.product_id : 'closed'}
+        product={configuring && !configuring.combo ? configuring : null}
         basePrice={configuring ? priceOf(configuring) : ''}
+        disabled={sending}
+        onClose={() => setConfiguring(null)}
+        onAdd={addConfigured}
+      />
+      <ComboPickerSheet
+        key={configuring?.combo ? configuring.product_id : 'closed-combo'}
+        product={configuring?.combo ? configuring : null}
+        basePrice={configuring ? priceOf(configuring) : ''}
+        productsById={productsById}
         disabled={sending}
         onClose={() => setConfiguring(null)}
         onAdd={addConfigured}

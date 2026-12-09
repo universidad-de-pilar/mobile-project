@@ -57,4 +57,47 @@ describe('ApiError.details', () => {
 
     expect(error.details).toEqual([{ reason: 'not_found' }]);
   });
+
+  it('conserva el hijo bloqueante y el slot del combo (F6)', async () => {
+    globalThis.fetch = respond(409, {
+      statusCode: 409,
+      message: 'x',
+      code: 'PRODUCTS_UNAVAILABLE',
+      details: [{ name: 'Combo', reason: 'child_unavailable', child_name: 'Papas grandes', child_product_id: 'p2' }],
+    }) as unknown as typeof fetch;
+
+    const error = (await getMe().catch((e: unknown) => e)) as ApiError;
+    expect(error.details).toEqual([
+      { name: 'Combo', reason: 'child_unavailable', child_name: 'Papas grandes', child_product_id: 'p2' },
+    ]);
+
+    globalThis.fetch = respond(422, {
+      statusCode: 422,
+      message: 'x',
+      code: 'INVALID_COMBO',
+      details: [{ reason: 'multiple_defaults', slot_index: 1, item_index: 0 }],
+    }) as unknown as typeof fetch;
+
+    const comboError = (await getMe().catch((e: unknown) => e)) as ApiError;
+    expect(comboError.details).toEqual([{ reason: 'multiple_defaults', slot_index: 1 }]);
+  });
+
+  it('conserva el índice y el producto del hijo de un 400 INVALID_OPTIONS (F6)', async () => {
+    globalThis.fetch = respond(400, {
+      statusCode: 400,
+      message: 'x',
+      code: 'INVALID_OPTIONS',
+      details: [
+        { line_index: 0, child_index: 1, child_product_id: 'p2', reason: 'group_missing' },
+        { line_index: 1, child_index: 0, reason: 'slot_missing', slot_id: 's1' },
+      ],
+    }) as unknown as typeof fetch;
+
+    const error = (await getMe().catch((e: unknown) => e)) as ApiError;
+
+    expect(error.details).toEqual([
+      { line_index: 0, child_index: 1, child_product_id: 'p2', reason: 'group_missing' },
+      { line_index: 1, child_index: 0, reason: 'slot_missing', slot_id: 's1' },
+    ]);
+  });
 });

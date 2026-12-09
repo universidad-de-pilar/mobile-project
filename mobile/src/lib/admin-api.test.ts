@@ -1,6 +1,7 @@
 import { configureAuth } from './api';
 import {
   createOptionGroup,
+  createProduct,
   deleteOptionGroup,
   findStoreMenuId,
   getOptionGroup,
@@ -8,6 +9,7 @@ import {
   listProducts,
   saveMenuItems,
   updateOptionGroup,
+  updateProduct,
   type Menu,
   type MenuDetail,
   type Product,
@@ -27,10 +29,12 @@ const product = (over: Partial<Product> = {}): Product => ({
   price: '1500.00',
   image_url: null,
   sku: 'AGUA-500',
+  product_type: 'simple',
   tags: [],
   slots: [],
   prices: [],
   option_groups: [],
+  combo: null,
   ...over,
 });
 
@@ -174,6 +178,69 @@ describe('option_groups del producto', () => {
     const [result] = await listProducts();
 
     expect(result.option_groups).toEqual([group]);
+  });
+});
+
+describe('combo del producto (F6)', () => {
+  const slot = {
+    slot_id: 's1',
+    name: 'Papas',
+    kind: 'choice' as const,
+    min_select: 1,
+    max_select: 1,
+    sort_order: 0,
+    items: [
+      { slot_item_id: 'i1', product_id: 'p2', name: 'Medianas', quantity: 1, price_delta: '0.00', is_default: true, sort_order: 0 },
+      { slot_item_id: 'i2', product_id: 'p3', name: 'Grandes', quantity: 1, price_delta: '3.00', is_default: false, sort_order: 1 },
+    ],
+  };
+
+  it('normaliza a simple sin estructura un producto sin los campos nuevos', async () => {
+    const { product_type: _t, combo: _c, ...withoutCombo } = product();
+    globalThis.fetch = respond(200, [withoutCombo]) as unknown as typeof fetch;
+
+    const [result] = await listProducts();
+
+    expect(result.product_type).toBe('simple');
+    expect(result.combo).toBeNull();
+  });
+
+  it('conserva la estructura y descarta los slots e items mal formados', async () => {
+    globalThis.fetch = respond(200, [
+      product({
+        product_type: 'combo',
+        combo: {
+          slots: [
+            slot,
+            { slot_id: 's2', kind: 'otro', min_select: 0, max_select: 1, items: [] },
+            { slot_id: 's3', name: 'Bebida', kind: 'choice', min_select: 0, max_select: 1, sort_order: 1, items: [{ slot_item_id: 'i9', name: 'Sin producto' }] },
+          ],
+        } as unknown as Product['combo'],
+      }),
+    ]) as unknown as typeof fetch;
+
+    const [result] = await listProducts();
+
+    expect(result.product_type).toBe('combo');
+    expect(result.combo?.slots.map((candidate) => candidate.slot_id)).toEqual(['s1', 's3']);
+    expect(result.combo?.slots[0].items).toEqual(slot.items);
+    expect(result.combo?.slots[1].items).toEqual([]);
+  });
+
+  it('envía product_type y combo al crear y actualizar', async () => {
+    const fetchMock = respond(200, product({ product_type: 'combo' }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const combo = { slots: [{ name: 'Papas', kind: 'choice' as const, min_select: 1, max_select: 1, items: [{ product_id: 'p2', quantity: 1, price_delta: '0.00', is_default: true }] }] };
+
+    await createProduct({ category_id: 'c1', name: 'Combo', price: '45.00', sku: 'C-1', tags: [], slots: [], prices: [], product_type: 'combo', combo });
+    await updateProduct('p1', { product_type: 'simple', combo: { slots: [] } });
+
+    const [createUrl, createInit] = fetchMock.mock.calls[0];
+    const [updateUrl, updateInit] = fetchMock.mock.calls[1];
+    expect(pathOf(createUrl)).toBe('/products');
+    expect(JSON.parse(String(createInit.body))).toMatchObject({ product_type: 'combo', combo });
+    expect(pathOf(updateUrl)).toBe('/products/p1');
+    expect(JSON.parse(String(updateInit.body))).toEqual({ product_type: 'simple', combo: { slots: [] } });
   });
 });
 

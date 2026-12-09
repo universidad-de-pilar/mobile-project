@@ -3,6 +3,13 @@ import { Platform } from 'react-native';
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
 import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus, type TagMeta } from '@/lib/api';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import {
+  normalizeCombo,
+  type ComboChildSelection,
+  type ComboStructureInput,
+  type ComboStructureRef,
+  type ProductType,
+} from '@/lib/combo-rules';
 import type { ConditionalPrice } from '@/lib/price-rules';
 import type { OptionGroupInput, OptionKind, OptionSelection, OptionSelectionType } from '@/lib/option-rules';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
@@ -50,6 +57,8 @@ export type Product = {
   price: string;
   image_url: string | null;
   sku: string | null;
+  /** simple = producto común; combo = compuesto por hijos (F6). */
+  product_type: ProductType;
   /** Códigos de etiqueta ordenados por sort_order. */
   tags: string[];
   /** Franjas ordenadas por days, start y end; [] = siempre disponible. */
@@ -58,6 +67,8 @@ export type Product = {
   prices: ConditionalPrice[];
   /** Grupos asignados en el orden del producto; [] = sin grupos (F5). */
   option_groups: ProductOptionGroup[];
+  /** Estructura del combo; null en simples (F6). */
+  combo: ComboStructureRef | null;
   /** Solo en listados por local: agotado en ese local. */
   sold_out?: boolean;
 };
@@ -74,6 +85,10 @@ export type ProductInput = {
   prices: ConditionalPrice[];
   /** Ids de grupos en el orden del producto; undefined = sin cambios, [] = quitar todos. */
   option_groups?: string[];
+  /** Ausente en el alta = simple sin estructura; con slots = combo (F6). */
+  product_type?: ProductType;
+  /** Estructura con reemplazo bajo el lock; slot_id/slot_item_id conservan la identidad (F6-N5). */
+  combo?: ComboStructureInput;
 };
 
 export type PickedImage = {
@@ -101,8 +116,14 @@ const withOptionGroups = <T extends { option_groups?: ProductOptionGroup[] }>(ro
   ...row,
   option_groups: row.option_groups ?? [],
 });
+// Estructura del combo: ausente o malformada queda null y product_type se resuelve a simple.
+const withCombo = <T extends { product_type?: unknown; combo?: unknown }>(row: T) => ({
+  ...row,
+  product_type: (row.product_type === 'combo' ? 'combo' : 'simple') as ProductType,
+  combo: normalizeCombo(row.combo),
+});
 const withImage = (p: Product): Product => ({
-  ...withOptionGroups(withSlots(withPrices(p))),
+  ...withCombo(withOptionGroups(withSlots(withPrices(p)))),
   image_url: resolveImageUrl(p.image_url),
 });
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
@@ -304,7 +325,13 @@ export function listOrders(storeId: string, { status, payment_status, from, to, 
 }
 
 export type CreateOrderInput = {
-  items: { product_id: string; quantity: number; options?: OptionSelection[] }[];
+  items: {
+    product_id: string;
+    quantity: number;
+    options?: OptionSelection[];
+    /** Hijos de un combo: items de elección (`slot_item_id`) y entradas de hijo fijo (`slot_id`). */
+    children?: ComboChildSelection[];
+  }[];
   customer_name?: string;
   note?: string;
 };
