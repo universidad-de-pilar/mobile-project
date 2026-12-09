@@ -1,0 +1,64 @@
+/**
+ * Reglas puras de maquetación responsiva (sin react-native): `tokens.ts` y `use-wide.ts`
+ * reutilizan estas constantes para no duplicar números.
+ */
+
+export type Breakpoint = 'compact' | 'medium' | 'expanded' | 'wide';
+
+export const BREAKPOINT_MEDIUM = 600;
+export const BREAKPOINT_EXPANDED = 900;
+export const BREAKPOINT_WIDE = 1280;
+
+/** Ancho del panel lateral de un formulario (`Layout.sidePanel`). */
+export const SIDE_PANEL_WIDTH = 320;
+/** Separación entre la columna principal y el panel lateral (igual a `Spacing.xl`). */
+export const SIDE_PANEL_GAP = 24;
+/** Ancho de contenido desde el que aparece el panel lateral. */
+export const SIDE_PANEL_MIN_CONTENT = 960;
+/** Ancho de la columna principal desde el que entran 2 y 3 columnas de campos. */
+export const TWO_COLUMNS_MIN = 520;
+export const THREE_COLUMNS_MIN = 880;
+/** Ancho útil de un formulario de una columna: `Layout.page.form` (760) menos el padding web (2 × 24). */
+export const SINGLE_COLUMN_MAX = 760 - 2 * 24;
+/**
+ * Ancho de la columna principal desde el que una colección entra en filas densas
+ * (fila de un producto del combo: unos 680 px más los paddings de la tarjeta y del slot).
+ */
+export const DENSE_ROW_MIN = 760;
+
+export type FormLayout = {
+  columns: 1 | 2 | 3;
+  sidePanel: boolean;
+  /** Ancho de la columna principal: sin panel lateral, topado por `SINGLE_COLUMN_MAX`. */
+  mainWidth: number;
+  /** La columna principal admite filas densas (`DENSE_ROW_MIN`). */
+  denseRows: boolean;
+};
+
+export function breakpointFor(width: number): Breakpoint {
+  if (width < BREAKPOINT_MEDIUM) return 'compact';
+  if (width < BREAKPOINT_EXPANDED) return 'medium';
+  if (width < BREAKPOINT_WIDE) return 'expanded';
+  return 'wide';
+}
+
+/**
+ * Columnas de campos y panel lateral según el ancho medido del contenido. Las columnas
+ * se calculan sobre la columna principal real (sin panel, la de una columna está topada).
+ */
+export function formLayout(contentWidth: number): FormLayout {
+  const sidePanel = contentWidth >= SIDE_PANEL_MIN_CONTENT;
+  const mainWidth = sidePanel
+    ? contentWidth - SIDE_PANEL_WIDTH - SIDE_PANEL_GAP
+    : Math.min(contentWidth, SINGLE_COLUMN_MAX);
+  const columns = mainWidth < TWO_COLUMNS_MIN ? 1 : mainWidth < THREE_COLUMNS_MIN ? 2 : 3;
+  return { columns, sidePanel, mainWidth, denseRows: mainWidth >= DENSE_ROW_MIN };
+}
+
+/** Grupos de `size` elementos; a diferencia de `chunkRows`, la última fila no se completa. */
+export function chunk<T>(items: readonly T[], size: number): T[][] {
+  const step = Math.max(1, Math.floor(size));
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += step) rows.push(items.slice(i, i + step));
+  return rows;
+}

@@ -1,5 +1,7 @@
 import { Platform } from 'react-native';
 
+import { SIDE_PANEL_WIDTH } from '@/lib/layout-rules';
+
 export const Colors = {
   ink: '#1C1917',
   primary: '#EA580C',
@@ -62,4 +64,7 @@ export const Layout = {
   contentMaxWidth: 760,
   minTouchTarget: 44,
   screenPadding: Platform.select({ web: 24, default: 16 }) ?? 16,
+  // Ancho máximo de página según su contenido; ver pageContent en use-wide.ts.
+  page: { narrow: 560, form: 760, formTwoPane: 1200, list: 1600 },
+  sidePanel: SIDE_PANEL_WIDTH,
 } as const;

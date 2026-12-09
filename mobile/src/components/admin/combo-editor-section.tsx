@@ -1,8 +1,9 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { Dispatch, SetStateAction } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Checkbox } from '@/components/admin/checkbox';
-import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
+import { FieldGrid } from '@/components/admin/field-grid';
 import { FormSection } from '@/components/admin/form-section';
 import { IconButton } from '@/components/admin/icon-button';
 import { SearchSelect } from '@/components/admin/search-select';
@@ -22,6 +23,7 @@ import {
   type ComboSlotDraft,
   type ComboSlotItemDraft,
 } from '@/lib/combo-rules';
+import { comboErrorSlotIndex, comboSlotSummary } from '@/lib/combo-summary';
 import { unpickableRequiredGroups } from '@/lib/option-rules';
 
 /** Fila del editor de combo: clave local estable para las listas (nunca se envía). */
@@ -49,10 +51,16 @@ function moveRow<T>(list: T[], index: number, direction: -1 | 1): T[] {
 }
 
 type ComboEditorSectionProps = {
-  wide: boolean;
+  /** Columnas de campos de `formLayout`. */
+  columns: 1 | 2 | 3;
+  /** `formLayout().denseRows`: cada producto de un grupo de elección va en una sola fila. */
+  denseRows: boolean;
   sending: boolean;
   slots: ComboSlotForm[];
   onChange: Dispatch<SetStateAction<ComboSlotForm[]>>;
+  /** Claves de los slots desplegados; vive en el editor para sobrevivir al cambio de layout. */
+  openKeys: ReadonlySet<string>;
+  onOpenKeysChange: Dispatch<SetStateAction<Set<string>>>;
   /** Productos del tenant para elegir hijos (incluye combos, que se excluyen acá). */
   products: Product[];
   /** Producto en edición: no puede ser hijo de sí mismo. */
@@ -67,10 +75,13 @@ type ComboEditorSectionProps = {
  * compartido, precio del hijo suelto y grupo obligatorio sin opciones activas).
  */
 export function ComboEditorSection({
-  wide,
+  columns,
+  denseRows,
   sending,
   slots,
   onChange,
+  openKeys,
+  onOpenKeysChange,
   products,
   productId,
   error,
@@ -130,8 +141,24 @@ export function ComboEditorSection({
     updateItem(slotIndex, itemIndex, { product_id: nextProductId ?? '', name: chosen?.name ?? '' });
   }
 
+  // El slot del error mostrado queda desplegado; si el error no nombra un slot, se despliegan todos.
+  const errorSlot = comboErrorSlotIndex(error);
+  const isForced = (slotIndex: number) => slotIndex === errorSlot || (Boolean(error) && errorSlot === null);
+
+  // Uno forzado no se pliega: se guarda abierto para que no se cierre (y pierda el foco) al corregir el error.
+  function toggleSlot(key: string, forced: boolean) {
+    onOpenKeysChange((current) => {
+      const next = new Set(current);
+      if (forced) next.add(key);
+      else if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }
+
   function addSlot(kind: ComboKind) {
-    onChange((current) => (current.length >= MAX_COMBO_SLOTS ? current : [...current, newSlotForm(kind)]));
+    const slot = newSlotForm(kind);
+    onChange((current) => (current.length >= MAX_COMBO_SLOTS ? current : [...current, slot]));
+    onOpenKeysChange((current) => new Set(current).add(slot.key));
   }
 
   function addItem(slotIndex: number) {
@@ -187,7 +214,7 @@ export function ComboEditorSection({
 
   return (
     <FormSection
-      wide={wide}
+      wide={false}
       title="Combo"
       description="Hijos fijos (composición cerrada) y grupos de elección. El combo cobra su precio más los recargos de los hijos."
     >
@@ -197,12 +224,26 @@ export function ComboEditorSection({
       </Text>
       {slots.map((slot, slotIndex) => {
         const fixedItem = slot.kind === 'fixed' ? slot.items[0] : undefined;
+        const forced = isForced(slotIndex);
+        const open = forced || openKeys.has(slot.key);
+        const summary = comboSlotSummary(slot, slotIndex);
         return (
           <View key={slot.key} style={styles.comboCard}>
             <View style={styles.comboHeader}>
-              <Text style={styles.comboTitle}>
-                {slot.kind === 'fixed' ? `Hijo fijo ${slotIndex + 1}` : `Grupo de elección ${slotIndex + 1}`}
-              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={summary}
+                accessibilityState={{ expanded: open }}
+                // RNW 0.21 no traduce accessibilityState.expanded a aria-expanded.
+                aria-expanded={open}
+                onPress={() => toggleSlot(slot.key, forced)}
+                style={({ hovered }) => [styles.slotToggle, hovered && styles.slotToggleHover]}
+              >
+                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
+                <Text numberOfLines={columns === 1 ? 2 : 1} style={styles.comboTitle}>
+                  {summary}
+                </Text>
+              </Pressable>
               <View style={styles.comboActions}>
                 <IconButton
                   icon="chevron-up"
@@ -225,7 +266,7 @@ export function ComboEditorSection({
               </View>
             </View>
 
-            {slot.kind === 'fixed' ? (
+            {!open ? null : slot.kind === 'fixed' ? (
               <>
                 <SearchSelect
                   label="Producto hijo"
@@ -241,8 +282,8 @@ export function ComboEditorSection({
                     : 'Elegí el producto; el nombre del slot se completa solo.'}
                 </Text>
                 {fixedItem ? (
-                  <FieldRow wide={wide}>
-                    <View style={[styles.field, wide && fieldInRow]}>
+                  <FieldGrid columns={columns}>
+                    <View style={styles.field}>
                       <Text style={styles.fieldLabel}>Cantidad</Text>
                       <Stepper
                         tone="neutral"
@@ -259,9 +300,8 @@ export function ComboEditorSection({
                       onChangeText={(amount) => updateItem(slotIndex, 0, { amount })}
                       keyboardType="decimal-pad"
                       editable={!sending}
-                      containerStyle={wide && fieldInRow}
                     />
-                  </FieldRow>
+                  </FieldGrid>
                 ) : null}
               </>
             ) : (
@@ -273,14 +313,13 @@ export function ComboEditorSection({
                   editable={!sending}
                   maxLength={80}
                 />
-                <FieldRow wide={wide}>
+                <FieldGrid columns={columns}>
                   <TextField
                     label="Mínimo a elegir"
                     value={String(slot.min_select)}
                     onChangeText={(text) => updateSlot(slotIndex, { min_select: intFromInput(text, 0) })}
                     keyboardType="number-pad"
                     editable={!sending}
-                    containerStyle={wide && fieldInRow}
                   />
                   <TextField
                     label="Máximo a elegir"
@@ -288,38 +327,34 @@ export function ComboEditorSection({
                     onChangeText={(text) => updateSlot(slotIndex, { max_select: intFromInput(text, 1) })}
                     keyboardType="number-pad"
                     editable={!sending}
-                    containerStyle={wide && fieldInRow}
                   />
-                </FieldRow>
+                </FieldGrid>
                 <View style={styles.comboItems}>
-                  {slot.items.map((item, itemIndex) => (
-                    <View key={item.key} style={styles.comboItem}>
-                      <View style={styles.comboHeader}>
-                        <Text style={styles.comboItemTitle}>{`Producto ${itemIndex + 1}`}</Text>
-                        <View style={styles.comboActions}>
-                          <IconButton
-                            icon="chevron-up"
-                            label={`Subir el producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
-                            disabled={itemIndex === 0 || sending}
-                            size={16}
-                            onPress={() => moveItem(slotIndex, itemIndex, -1)}
-                          />
-                          <IconButton
-                            icon="chevron-down"
-                            label={`Bajar el producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
-                            disabled={itemIndex === slot.items.length - 1 || sending}
-                            size={16}
-                            onPress={() => moveItem(slotIndex, itemIndex, 1)}
-                          />
-                          <IconButton
-                            icon="close"
-                            label={`Quitar el producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
-                            disabled={sending}
-                            size={16}
-                            onPress={() => removeItem(slotIndex, itemIndex)}
-                          />
-                        </View>
+                  {slot.items.map((item, itemIndex) => {
+                    const quantityField = (
+                      <View style={styles.field}>
+                        <Text style={styles.fieldLabel}>Cantidad</Text>
+                        <Stepper
+                          tone="neutral"
+                          value={item.quantity}
+                          min={sending ? item.quantity : 1}
+                          max={sending ? item.quantity : MAX_SLOT_ITEM_QUANTITY}
+                          itemLabel={item.name || 'el hijo'}
+                          onChange={(value) => updateItem(slotIndex, itemIndex, { quantity: value })}
+                        />
                       </View>
+                    );
+                    const amountField = (
+                      <TextField
+                        label="Recargo"
+                        value={item.amount}
+                        onChangeText={(amount) => updateItem(slotIndex, itemIndex, { amount })}
+                        keyboardType="decimal-pad"
+                        editable={!sending}
+                        containerStyle={denseRows && styles.denseAmount}
+                      />
+                    );
+                    const productField = (
                       <SearchSelect
                         label="Producto hijo"
                         accessibilityLabel={`Producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
@@ -328,37 +363,74 @@ export function ComboEditorSection({
                         onChange={(id) => pickChild(slotIndex, itemIndex, id)}
                         disabled={sending}
                       />
-                      <FieldRow wide={wide}>
-                        <View style={[styles.field, wide && fieldInRow]}>
-                          <Text style={styles.fieldLabel}>Cantidad</Text>
-                          <Stepper
-                            tone="neutral"
-                            value={item.quantity}
-                            min={sending ? item.quantity : 1}
-                            max={sending ? item.quantity : MAX_SLOT_ITEM_QUANTITY}
-                            itemLabel={item.name || 'el hijo'}
-                            onChange={(value) => updateItem(slotIndex, itemIndex, { quantity: value })}
-                          />
-                        </View>
-                        <TextField
-                          label="Recargo"
-                          value={item.amount}
-                          onChangeText={(amount) => updateItem(slotIndex, itemIndex, { amount })}
-                          keyboardType="decimal-pad"
-                          editable={!sending}
-                          containerStyle={wide && fieldInRow}
+                    );
+                    const actions = (
+                      <View style={styles.comboActions}>
+                        <IconButton
+                          icon="chevron-up"
+                          label={`Subir el producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
+                          disabled={itemIndex === 0 || sending}
+                          size={16}
+                          onPress={() => moveItem(slotIndex, itemIndex, -1)}
                         />
-                      </FieldRow>
-                      <View style={styles.defaultRow}>
-                        <Checkbox
-                          label="Incluido por defecto (desde acá parte el «agrandar»)"
-                          checked={item.is_default}
-                          onChange={() => toggleDefault(slotIndex, itemIndex)}
+                        <IconButton
+                          icon="chevron-down"
+                          label={`Bajar el producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
+                          disabled={itemIndex === slot.items.length - 1 || sending}
+                          size={16}
+                          onPress={() => moveItem(slotIndex, itemIndex, 1)}
+                        />
+                        <IconButton
+                          icon="close"
+                          label={`Quitar el producto ${itemIndex + 1} del grupo ${slotIndex + 1}`}
                           disabled={sending}
+                          size={16}
+                          onPress={() => removeItem(slotIndex, itemIndex)}
                         />
                       </View>
-                    </View>
-                  ))}
+                    );
+                    // Columna principal ancha: una fila densa por producto en vez de la tarjeta apilada.
+                    if (denseRows) {
+                      return (
+                        <View key={item.key} style={styles.denseItem}>
+                          <View style={styles.denseProduct}>{productField}</View>
+                          {quantityField}
+                          {amountField}
+                          {/* Incluido y acciones no se separan si la fila llega a partirse. */}
+                          <View style={styles.denseControl}>
+                            <Checkbox
+                              label="Incluido"
+                              checked={item.is_default}
+                              onChange={() => toggleDefault(slotIndex, itemIndex)}
+                              disabled={sending}
+                            />
+                            {actions}
+                          </View>
+                        </View>
+                      );
+                    }
+                    return (
+                      <View key={item.key} style={styles.comboItem}>
+                        <View style={styles.comboHeader}>
+                          <Text style={styles.comboItemTitle}>{`Producto ${itemIndex + 1}`}</Text>
+                          {actions}
+                        </View>
+                        {productField}
+                        <FieldGrid columns={columns}>
+                          {quantityField}
+                          {amountField}
+                        </FieldGrid>
+                        <View style={styles.defaultRow}>
+                          <Checkbox
+                            label="Incluido por defecto (desde acá parte el «agrandar»)"
+                            checked={item.is_default}
+                            onChange={() => toggleDefault(slotIndex, itemIndex)}
+                            disabled={sending}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })}
                   <Button
                     title="Agregar producto al grupo"
                     variant="secondary"
@@ -414,6 +486,9 @@ export function ComboEditorSection({
   );
 }
 
+// Alto de la etiqueta de un campo (texto de 13 px más su separación de 6 px).
+const DENSE_LABEL_OFFSET = 24;
+
 const styles = StyleSheet.create({
   field: { gap: 6 },
   fieldLabel: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: 13 },
@@ -437,7 +512,19 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bg,
   },
   comboHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  comboTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  slotToggle: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 36,
+    marginLeft: -Spacing.xs,
+    paddingHorizontal: Spacing.xs,
+    borderRadius: Radius.sm,
+  },
+  slotToggleHover: { backgroundColor: Colors.subtle },
+  comboTitle: { flex: 1, minWidth: 0, color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   comboItemTitle: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.small },
   comboActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   comboItems: { gap: Spacing.md },
@@ -450,5 +537,27 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
   },
   defaultRow: { alignItems: 'flex-start' },
+  // Fila densa: los campos con etiqueta quedan alineados arriba; los controles sin etiqueta bajan a la altura del input.
+  denseItem: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+    padding: Spacing.sm,
+    borderRadius: Radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  denseProduct: { flexGrow: 1, flexBasis: 200, minWidth: 0 },
+  denseAmount: { width: 120 },
+  denseControl: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 48,
+    marginTop: DENSE_LABEL_OFFSET,
+  },
   comboAddRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
 });

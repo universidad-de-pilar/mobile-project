@@ -41,14 +41,21 @@ type SaveBarProps = {
   /** Mensaje a la izquierda: error o confirmación. */
   message?: string | null;
   tone?: 'error' | 'success';
+  /** Ancho máximo de la página (p. ej. `Layout.page.form`): centra la barra y alinea los botones con ella. */
+  maxWidth?: number;
   children: ReactNode;
 };
 
 /** Barra fija al pie con las acciones del formulario alineadas a la derecha. */
-export function SaveBar({ message, tone = 'error', children }: SaveBarProps) {
+export function SaveBar({ message, tone = 'error', maxWidth, children }: SaveBarProps) {
   return (
     <View style={styles.bar}>
-      <View style={styles.barInner}>
+      <View
+        style={[
+          styles.barInner,
+          maxWidth !== undefined && { maxWidth: maxWidth - Layout.screenPadding * 2, alignSelf: 'center' },
+        ]}
+      >
         {message ? (
           <Text accessibilityRole="alert" style={[styles.message, tone === 'success' ? styles.success : styles.error]}>
             {message}

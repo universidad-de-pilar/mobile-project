@@ -3,10 +3,10 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
-import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
-import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
+import { FieldGrid } from '@/components/admin/field-grid';
+import { FormSection, SaveBar } from '@/components/admin/form-section';
 import { ComboEditorSection, newSlotForm, slotFormFrom, type ComboSlotForm } from '@/components/admin/combo-editor-section';
 import { SegmentButton } from '@/components/admin/choice';
 import { AvailabilitySlotList } from '@/components/admin/availability-slots';
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { pageContent, useMeasuredWidth } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import {
@@ -61,6 +61,8 @@ import {
 } from '@/lib/price-rules';
 import { activeOptions, productGroupsError, requiredGroupsWarning, type OptionGroupRef } from '@/lib/option-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
+import { SIDE_PANEL_GAP, SINGLE_COLUMN_MAX, formLayout } from '@/lib/layout-rules';
+import { priceSummary } from '@/lib/price-summary';
 import { findOverlap, slotsIntersect, toLocalDate, type AvailabilitySlot } from '@/lib/availability-rules';
 import { DEFAULT_TIME_ZONE } from '@/lib/timezones';
 import { adminHref } from '@/lib/tenant';
@@ -158,7 +160,7 @@ export function ProductEditor({ id }: { id?: string }) {
     <View style={styles.screen}>
       <TopBar title={id ? 'Editar producto' : 'Nuevo producto'} store={store?.name} onBack={back} />
       {form ?? (
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={pageContent('narrow')} keyboardShouldPersistTaps="handled">
           {body}
         </ScrollView>
       )}
@@ -214,7 +216,10 @@ function priceIssueMessage(issue: PriceIssue, prices: PriceForm[]): string {
 /** Fila del editor de combo: clave local estable para las listas (nunca se envía). */
 function Form({ categories, tags, groups, products, product, timeZone, onCancel }: FormProps) {
   const router = useRouter();
-  const wide = useWide();
+  // Se mide el ancho útil de la página más ancha: el layout de una columna se angosta adentro,
+  // así la medición no depende del layout elegido.
+  const { width, onLayout } = useMeasuredWidth(Layout.page.formTwoPane);
+  const { columns, sidePanel, denseRows } = formLayout(width);
   const { me } = useSession();
   const [name, setName] = useState(product?.name ?? '');
   const [description, setDescription] = useState(product?.description ?? '');
@@ -242,6 +247,9 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
   );
   // Pasar a simple borra la estructura: se confirma en línea (Alert no funciona en web).
   const [confirmingSimple, setConfirmingSimple] = useState(false);
+  // Estado solo de presentación: precios y slots del combo desplegados (los nuevos abren solos).
+  const [openPriceIds, setOpenPriceIds] = useState<Set<string>>(() => new Set());
+  const [openSlotKeys, setOpenSlotKeys] = useState<Set<string>>(() => new Set());
   const [errors, setErrors] = useState<ProductErrors>({});
   const [imageError, setImageError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -283,17 +291,36 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
         : priceIssue
           ? priceIssueMessage(priceIssue, prices)
           : null;
+  // Los precios del error mostrado quedan desplegados aunque se hayan plegado (el solape nombra dos).
+  const forcedPriceIndexes =
+    amountErrorIndex >= 0
+      ? [amountErrorIndex]
+      : dateErrorIndex >= 0
+        ? [dateErrorIndex]
+        : (priceIssue?.pair ?? (priceIssue?.index !== undefined ? [priceIssue.index] : []));
+
+  // Uno forzado no se pliega: se guarda abierto para que no se cierre (y pierda el foco) al corregir el error.
+  function togglePrice(priceId: string, forced: boolean) {
+    setOpenPriceIds((current) => {
+      const next = new Set(current);
+      if (forced) next.add(priceId);
+      else if (!next.delete(priceId)) next.add(priceId);
+      return next;
+    });
+  }
 
   function updatePrice(index: number, patch: Partial<PriceForm>) {
     setPrices((current) => current.map((p, i) => (i === index ? { ...p, ...patch } : p)));
   }
 
   function addPrice() {
+    const priceId = newPriceRowId();
     setPrices((current) =>
       current.length >= MAX_PRICES_PER_PRODUCT
         ? current
-        : [...current, { id: newPriceRowId(), amount: '', from: null, to: null, slots: [] }],
+        : [...current, { id: priceId, amount: '', from: null, to: null, slots: [] }],
     );
+    setOpenPriceIds((current) => new Set(current).add(priceId));
   }
 
   function removePrice(index: number) {
@@ -354,7 +381,11 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
     }
     setConfirmingSimple(false);
     setProductType(next);
-    if (next === 'combo' && comboSlots.length === 0) setComboSlots([newSlotForm('fixed')]);
+    if (next === 'combo' && comboSlots.length === 0) {
+      const first = newSlotForm('fixed');
+      setComboSlots([first]);
+      setOpenSlotKeys((current) => new Set(current).add(first.key));
+    }
   }
 
   function confirmSimple() {
@@ -444,354 +475,418 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
 
   const preview = image?.uri ?? product?.image_url;
 
-  return (
-    <>
-      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
-        <FormSection wide={wide} title="Información" description="Cómo aparece el producto en el menú.">
-          <FieldRow wide={wide}>
-            <TextField label="Nombre" value={name} onChangeText={setName} error={errors.name} editable={!sending} containerStyle={wide && fieldInRow} />
-            <TextField label="SKU" value={sku} onChangeText={setSku} error={errors.sku} autoCapitalize="characters" editable={!sending} containerStyle={wide && fieldInRow} />
-          </FieldRow>
-          <FieldRow wide={wide}>
-            <View style={[styles.field, wide && fieldInRow]}>
-              <Text style={styles.fieldLabel}>Tipo</Text>
-              <View style={styles.typeRow}>
-                <SegmentButton
-                  label="Producto simple"
-                  selected={productType === 'simple'}
-                  onPress={() => chooseType('simple')}
-                  disabled={sending}
-                  minHeight={44}
-                />
-                <SegmentButton
-                  label="Combo"
-                  selected={productType === 'combo'}
-                  onPress={() => chooseType('combo')}
-                  disabled={sending}
-                  minHeight={44}
-                />
-              </View>
-              <Text style={styles.hint}>Un combo agrupa productos hijos y cobra su precio más los recargos.</Text>
-            </View>
-          </FieldRow>
-          {confirmingSimple ? (
-            <View style={styles.confirmBox}>
-              <Text style={styles.confirmText}>
-                Al pasar a producto simple se borra la estructura del combo cuando guardes.
-              </Text>
-              <View style={styles.confirmActions}>
-                <Button title="No, volver" variant="secondary" size="compact" onPress={() => setConfirmingSimple(false)} disabled={sending} />
-                <Button title="Sí, quitar el combo" variant="danger" size="compact" onPress={confirmSimple} disabled={sending} />
-              </View>
-            </View>
-          ) : null}
-          <TextField
-            label="Descripción"
-            value={description}
-            onChangeText={setDescription}
-            error={errors.description}
-            editable={!sending}
-            multiline
-            inputStyle={styles.multiline}
+  const infoSection = (
+    <FormSection wide={false} title="Información" description="Cómo aparece el producto en el menú.">
+      <FieldGrid columns={columns}>
+        <TextField label="Nombre" value={name} onChangeText={setName} error={errors.name} editable={!sending} />
+        <TextField label="SKU" value={sku} onChangeText={setSku} error={errors.sku} autoCapitalize="characters" editable={!sending} />
+        <TextField
+          label="Precio"
+          value={price}
+          onChangeText={setPrice}
+          error={errors.price}
+          keyboardType="decimal-pad"
+          editable={!sending}
+        />
+        <View style={styles.field}>
+          <SearchSelect
+            label="Categoría"
+            value={categoryId || null}
+            options={categories.map((c) => ({ id: c.category_id, label: c.name }))}
+            onChange={(id) => setCategoryId(id ?? '')}
+            disabled={sending}
+            error={errors.categoryId}
           />
-          <FieldRow wide={wide}>
-            <TextField
-              label="Precio"
-              value={price}
-              onChangeText={setPrice}
-              error={errors.price}
-              keyboardType="decimal-pad"
-              editable={!sending}
-              containerStyle={wide && fieldInRow}
-            />
-            <View style={[styles.field, wide && fieldInRow]}>
-              <SearchSelect
-                label="Categoría"
-                value={categoryId || null}
-                options={categories.map((c) => ({ id: c.category_id, label: c.name }))}
-                onChange={(id) => setCategoryId(id ?? '')}
-                disabled={sending}
-                error={errors.categoryId}
-              />
-              {categories.length === 0 ? <Text style={styles.hint}>Creá una categoría desde el catálogo.</Text> : null}
-            </View>
-          </FieldRow>
-        </FormSection>
+          {categories.length === 0 ? <Text style={styles.hint}>Creá una categoría desde el catálogo.</Text> : null}
+        </View>
+      </FieldGrid>
+      <View style={styles.field}>
+        <Text style={styles.fieldLabel}>Tipo</Text>
+        <View style={styles.typeRow}>
+          <SegmentButton
+            label="Producto simple"
+            selected={productType === 'simple'}
+            onPress={() => chooseType('simple')}
+            disabled={sending}
+            minHeight={44}
+          />
+          <SegmentButton
+            label="Combo"
+            selected={productType === 'combo'}
+            onPress={() => chooseType('combo')}
+            disabled={sending}
+            minHeight={44}
+          />
+        </View>
+        <Text style={styles.hint}>Un combo agrupa productos hijos y cobra su precio más los recargos.</Text>
+      </View>
+      {confirmingSimple ? (
+        <View style={styles.confirmBox}>
+          <Text style={styles.confirmText}>
+            Al pasar a producto simple se borra la estructura del combo cuando guardes.
+          </Text>
+          <View style={styles.confirmActions}>
+            <Button title="No, volver" variant="secondary" size="compact" onPress={() => setConfirmingSimple(false)} disabled={sending} />
+            <Button title="Sí, quitar el combo" variant="danger" size="compact" onPress={confirmSimple} disabled={sending} />
+          </View>
+        </View>
+      ) : null}
+      <TextField
+        label="Descripción"
+        value={description}
+        onChangeText={setDescription}
+        error={errors.description}
+        editable={!sending}
+        multiline
+        inputStyle={styles.multiline}
+      />
+    </FormSection>
+  );
 
-        <FormSection
-          wide={wide}
-          title="Precios"
-          description="Precios por fechas u horarios. Si ninguno aplica, se cobra el precio base."
-        >
-          {prices.length === 0 ? <Text style={styles.hint}>Solo se cobra el precio base.</Text> : null}
-          {prices.map((p, index) => (
-            <View key={p.id} style={styles.priceCard}>
-              <View style={styles.priceHeader}>
+  const pricesSection = (
+    <FormSection
+      wide={false}
+      title="Precios"
+      description="Precios por fechas u horarios. Si ninguno aplica, se cobra el precio base."
+    >
+      {prices.length === 0 ? <Text style={styles.hint}>Solo se cobra el precio base.</Text> : null}
+      {prices.map((p, index) => {
+        const forced = forcedPriceIndexes.includes(index);
+        const open = forced || openPriceIds.has(p.id);
+        const expired =
+          p.to !== null && isValidCalendarDate(p.to) && isExpiredPrice({ amount: '0.00', from: p.from, to: p.to, slots: [] }, today);
+        const summary = priceSummary(p);
+        return (
+          <View key={p.id} style={styles.priceCard}>
+            <View style={styles.priceHeader}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Precio ${index + 1}: ${summary}${expired ? ', vencido' : ''}`}
+                accessibilityState={{ expanded: open }}
+                // RNW 0.21 no traduce accessibilityState.expanded a aria-expanded.
+                aria-expanded={open}
+                onPress={() => togglePrice(p.id, forced)}
+                style={({ hovered }) => [styles.priceToggle, hovered && styles.priceToggleHover]}
+              >
+                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
                 <Text style={styles.priceTitle}>{`Precio ${index + 1}`}</Text>
-                <View style={styles.priceHeaderActions}>
-                  {p.to !== null && isValidCalendarDate(p.to) && isExpiredPrice({ amount: '0.00', from: p.from, to: p.to, slots: [] }, today) ? (
-                    <View style={styles.expiredBadge}>
-                      <Text style={styles.expiredText}>Vencido</Text>
-                    </View>
-                  ) : null}
+                <Text numberOfLines={1} style={styles.priceSummary}>
+                  {summary}
+                </Text>
+              </Pressable>
+              <View style={styles.priceHeaderActions}>
+                {expired ? (
+                  <View style={styles.expiredBadge}>
+                    <Text style={styles.expiredText}>Vencido</Text>
+                  </View>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Quitar precio ${index + 1}`}
+                  accessibilityState={{ disabled: sending }}
+                  disabled={sending}
+                  onPress={() => removePrice(index)}
+                  hitSlop={8}
+                  style={({ hovered }) => [styles.removePrice, hovered && styles.removePriceHover]}
+                >
+                  <Ionicons name="close" size={18} color={Colors.muted} />
+                </Pressable>
+              </View>
+            </View>
+            {open ? (
+              <>
+                <FieldGrid columns={columns}>
+                  <TextField
+                    label="Monto"
+                    value={p.amount}
+                    onChangeText={(amount) => updatePrice(index, { amount })}
+                    error={amountErrorIndex === index ? 'El monto debe ser mayor que 0.' : undefined}
+                    keyboardType="decimal-pad"
+                    editable={!sending}
+                    accessibilityLabel={`Monto del precio ${index + 1}`}
+                  />
+                  <DateField
+                    label="Desde (opcional)"
+                    value={p.from}
+                    onChange={(from) => updatePrice(index, { from })}
+                    disabled={sending}
+                  />
+                  <DateField
+                    label="Hasta (opcional)"
+                    value={p.to}
+                    onChange={(to) => updatePrice(index, { to })}
+                    disabled={sending}
+                  />
+                </FieldGrid>
+                <AvailabilitySlotList
+                  layout="chips"
+                  slots={p.slots}
+                  onChange={(next) => updatePrice(index, { slots: next })}
+                  disabled={sending}
+                  maxSlots={MAX_PRICE_SLOTS}
+                  emptyHint="Sin horarios, aplica todo el día."
+                />
+              </>
+            ) : null}
+          </View>
+        );
+      })}
+      <Button
+        title="Agregar precio"
+        variant="secondary"
+        size="compact"
+        onPress={addPrice}
+        disabled={sending || prices.length >= MAX_PRICES_PER_PRODUCT}
+        accessibilityLabel="Agregar precio condicionado"
+        style={styles.addPrice}
+      />
+      {prices.length >= MAX_PRICES_PER_PRODUCT ? (
+        <Text style={styles.hint}>{`Máximo ${MAX_PRICES_PER_PRODUCT} precios.`}</Text>
+      ) : null}
+      {priceError ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {priceError}
+        </Text>
+      ) : null}
+    </FormSection>
+  );
+
+  const optionsSection = (
+    <FormSection
+      wide={false}
+      title="Opciones"
+      description="Grupos de variantes o modificadores que el cliente elige al pedir. El orden es el que ve en el catálogo."
+    >
+      {groupIds.length === 0 ? (
+        <Text style={styles.hint}>Este producto no ofrece opciones.</Text>
+      ) : (
+        <View style={styles.groupList}>
+          {groupIds.map((groupId, index) => {
+            const group = groupById.get(groupId);
+            const optionCount = group ? activeOptions(group).length : 0;
+            return (
+              <View key={groupId} style={styles.groupRow}>
+                <View style={styles.groupInfo}>
+                  <Text numberOfLines={1} style={styles.groupName}>{group?.name ?? 'Grupo no encontrado'}</Text>
+                  <Text style={styles.groupMeta}>
+                    {`${group?.kind === 'variant' ? 'Variante' : 'Modificador'} · ${optionCount} ${
+                      optionCount === 1 ? 'opción activa' : 'opciones activas'
+                    }`}
+                  </Text>
+                </View>
+                <View style={styles.groupActions}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Quitar precio ${index + 1}`}
+                    accessibilityLabel={`Subir el grupo ${group?.name ?? ''}`}
+                    accessibilityState={{ disabled: index === 0 || sending }}
+                    disabled={index === 0 || sending}
+                    onPress={() => moveGroup(index, -1)}
+                    hitSlop={4}
+                    style={({ hovered }) => [styles.groupIcon, hovered && styles.groupIconHover, (index === 0 || sending) && styles.off]}
+                  >
+                    <Ionicons name="chevron-up" size={18} color={Colors.ink} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Bajar el grupo ${group?.name ?? ''}`}
+                    accessibilityState={{ disabled: index === groupIds.length - 1 || sending }}
+                    disabled={index === groupIds.length - 1 || sending}
+                    onPress={() => moveGroup(index, 1)}
+                    hitSlop={4}
+                    style={({ hovered }) => [
+                      styles.groupIcon,
+                      hovered && styles.groupIconHover,
+                      (index === groupIds.length - 1 || sending) && styles.off,
+                    ]}
+                  >
+                    <Ionicons name="chevron-down" size={18} color={Colors.ink} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quitar el grupo ${group?.name ?? ''}`}
                     accessibilityState={{ disabled: sending }}
                     disabled={sending}
-                    onPress={() => removePrice(index)}
-                    hitSlop={8}
-                    style={({ hovered }) => [styles.removePrice, hovered && styles.removePriceHover]}
+                    onPress={() => removeGroup(groupId)}
+                    hitSlop={4}
+                    style={({ hovered }) => [styles.groupIcon, hovered && styles.groupIconHover, sending && styles.off]}
                   >
-                    <Ionicons name="close" size={18} color={Colors.muted} />
+                    <Ionicons name="close" size={18} color={Colors.ink} />
                   </Pressable>
                 </View>
               </View>
-              <TextField
-                label="Monto"
-                value={p.amount}
-                onChangeText={(amount) => updatePrice(index, { amount })}
-                error={amountErrorIndex === index ? 'El monto debe ser mayor que 0.' : undefined}
-                keyboardType="decimal-pad"
-                editable={!sending}
-                accessibilityLabel={`Monto del precio ${index + 1}`}
-              />
-              <FieldRow wide={wide}>
-                <DateField
-                  label="Desde (opcional)"
-                  value={p.from}
-                  onChange={(from) => updatePrice(index, { from })}
-                  disabled={sending}
-                  containerStyle={wide && fieldInRow}
-                />
-                <DateField
-                  label="Hasta (opcional)"
-                  value={p.to}
-                  onChange={(to) => updatePrice(index, { to })}
-                  disabled={sending}
-                  containerStyle={wide && fieldInRow}
-                />
-              </FieldRow>
-              <AvailabilitySlotList
-                slots={p.slots}
-                onChange={(next) => updatePrice(index, { slots: next })}
+            );
+          })}
+        </View>
+      )}
+      {availableGroups.length > 0 ? (
+        <SearchSelect
+          label="Agregar grupo"
+          value={null}
+          placeholder="Elegir grupo"
+          options={availableGroups.map((group) => ({ id: group.group_id, label: group.name }))}
+          onChange={addGroup}
+          disabled={sending || groupIds.length >= 10}
+        />
+      ) : (
+        <Text style={styles.hint}>
+          {groups.length === 0 ? 'No hay grupos disponibles para asignar.' : 'Ya asignaste todos los grupos.'}
+        </Text>
+      )}
+      {groupsWarning ? (
+        <Text accessibilityRole="alert" style={styles.warning}>{groupsWarning}</Text>
+      ) : null}
+      {groupIds.length >= 10 ? <Text style={styles.hint}>Un producto admite hasta 10 grupos.</Text> : null}
+      {canManageGroups ? (
+        <Button
+          title="Administrar grupos"
+          variant="secondary"
+          size="compact"
+          onPress={() => router.push(adminHref('/catalogo/grupos'))}
+          disabled={sending}
+          style={styles.addPrice}
+        />
+      ) : null}
+      {groupIds.length > 0 ? (
+        <Text style={styles.warning}>
+          Un grupo compartido afecta a todos sus productos: si cambiás sus opciones, cambian en todos.
+        </Text>
+      ) : null}
+      {groupsError ? <Text accessibilityRole="alert" style={styles.error}>{groupsError}</Text> : null}
+    </FormSection>
+  );
+
+  const comboSection =
+    productType === 'combo' ? (
+      <ComboEditorSection
+        columns={columns}
+        denseRows={denseRows}
+        sending={sending}
+        slots={comboSlots}
+        onChange={setComboSlots}
+        openKeys={openSlotKeys}
+        onOpenKeysChange={setOpenSlotKeys}
+        products={products}
+        productId={product?.product_id}
+        error={comboError}
+      />
+    ) : null;
+
+  const imageSection = (
+    <FormSection wide={false} title="Imagen" description="JPG o PNG, hasta 5 MB.">
+      <View style={styles.imageRow}>
+        <View style={styles.imageFrame}>
+          {preview ? (
+            <Image source={{ uri: preview }} style={styles.preview} contentFit="cover" />
+          ) : (
+            <Ionicons name="image-outline" size={28} color={Colors.muted} />
+          )}
+        </View>
+        <Button
+          title={preview ? 'Cambiar imagen' : 'Subir imagen'}
+          variant="secondary"
+          size="compact"
+          onPress={() => void pickImage()}
+          disabled={sending}
+          accessibilityLabel="Imagen del producto"
+        />
+      </View>
+      {imageError ? <Text accessibilityRole="alert" style={styles.error}>{imageError}</Text> : null}
+    </FormSection>
+  );
+
+  const tagsSection = (
+    <FormSection wide={false} title="Etiquetas" description="Se muestran junto al producto en el menú.">
+      {visibleTags.length === 0 ? (
+        <Text style={styles.hint}>No hay etiquetas disponibles.</Text>
+      ) : (
+        <View style={styles.tagRow}>
+          {visibleTags.map((tag) => {
+            const selected = selectedTags.includes(tag.code);
+            return (
+              <Pressable
+                key={tag.code}
+                accessibilityRole="button"
+                accessibilityLabel={tag.is_active ? tag.label : `${tag.label} (inactiva)`}
+                accessibilityState={{ selected, disabled: sending }}
                 disabled={sending}
-                maxSlots={MAX_PRICE_SLOTS}
-                emptyHint="Sin horarios, aplica todo el día."
-              />
-            </View>
-          ))}
-          <Button
-            title="Agregar precio"
-            variant="secondary"
-            size="compact"
-            onPress={addPrice}
-            disabled={sending || prices.length >= MAX_PRICES_PER_PRODUCT}
-            accessibilityLabel="Agregar precio condicionado"
-            style={styles.addPrice}
-          />
-          {prices.length >= MAX_PRICES_PER_PRODUCT ? (
-            <Text style={styles.hint}>{`Máximo ${MAX_PRICES_PER_PRODUCT} precios.`}</Text>
-          ) : null}
-          {priceError ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {priceError}
-            </Text>
-          ) : null}
-        </FormSection>
+                onPress={() => toggleTag(tag.code)}
+                style={[
+                  styles.tag,
+                  {
+                    backgroundColor: selected ? Colors.primarySoft : Colors.surface,
+                    borderColor: selected ? Colors.primary : Colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tagText,
+                    { color: selected ? Colors.primary : Colors.ink, fontFamily: selected ? Fonts.medium : Fonts.body },
+                  ]}
+                >
+                  {tag.label}
+                </Text>
+                {selected ? <Ionicons name="checkmark" size={14} color={Colors.primary} /> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+      {tagsWarning ? <Text accessibilityRole="alert" style={styles.error}>{tagsWarning}</Text> : null}
+    </FormSection>
+  );
 
-        <FormSection
-          wide={wide}
-          title="Opciones"
-          description="Grupos de variantes o modificadores que el cliente elige al pedir. El orden es el que ve en el catálogo."
-        >
-          {groupIds.length === 0 ? (
-            <Text style={styles.hint}>Este producto no ofrece opciones.</Text>
+  const scheduleSection = (
+    <FormSection
+      wide={false}
+      title="Horarios"
+      description="Sin horarios, el producto se puede pedir siempre que no esté agotado en el local."
+    >
+      <AvailabilitySlotList layout="chips" slots={slots} onChange={setSlots} disabled={sending} />
+      {overlap ? (
+        <Text accessibilityRole="alert" style={styles.error}>Dos horarios se superponen. Revisalos antes de guardar.</Text>
+      ) : null}
+      {categoryMismatch && category ? (
+        <Text style={styles.warning}>
+          {`Los horarios de este producto no coinciden con los de la categoría ${category.name}: no se va a poder pedir.`}
+        </Text>
+      ) : null}
+    </FormSection>
+  );
+
+  return (
+    <>
+      <ScrollView contentContainerStyle={pageContent('formTwoPane')} keyboardShouldPersistTaps="handled">
+        {/* Ancho útil de la página: de acá salen columnas y panel lateral. */}
+        <View onLayout={onLayout}>
+          {sidePanel ? (
+            <View style={styles.twoPane}>
+              <View style={styles.mainColumn}>
+                {infoSection}
+                {pricesSection}
+                {optionsSection}
+                {comboSection}
+                {scheduleSection}
+              </View>
+              <View style={[styles.sideColumn, stickySide]}>
+                {imageSection}
+                {tagsSection}
+              </View>
+            </View>
           ) : (
-            <View style={styles.groupList}>
-              {groupIds.map((groupId, index) => {
-                const group = groupById.get(groupId);
-                const optionCount = group ? activeOptions(group).length : 0;
-                return (
-                  <View key={groupId} style={styles.groupRow}>
-                    <View style={styles.groupInfo}>
-                      <Text numberOfLines={1} style={styles.groupName}>{group?.name ?? 'Grupo no encontrado'}</Text>
-                      <Text style={styles.groupMeta}>
-                        {`${group?.kind === 'variant' ? 'Variante' : 'Modificador'} · ${optionCount} ${
-                          optionCount === 1 ? 'opción activa' : 'opciones activas'
-                        }`}
-                      </Text>
-                    </View>
-                    <View style={styles.groupActions}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Subir el grupo ${group?.name ?? ''}`}
-                        accessibilityState={{ disabled: index === 0 || sending }}
-                        disabled={index === 0 || sending}
-                        onPress={() => moveGroup(index, -1)}
-                        hitSlop={4}
-                        style={({ hovered }) => [styles.groupIcon, hovered && styles.groupIconHover, (index === 0 || sending) && styles.off]}
-                      >
-                        <Ionicons name="chevron-up" size={18} color={Colors.ink} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Bajar el grupo ${group?.name ?? ''}`}
-                        accessibilityState={{ disabled: index === groupIds.length - 1 || sending }}
-                        disabled={index === groupIds.length - 1 || sending}
-                        onPress={() => moveGroup(index, 1)}
-                        hitSlop={4}
-                        style={({ hovered }) => [
-                          styles.groupIcon,
-                          hovered && styles.groupIconHover,
-                          (index === groupIds.length - 1 || sending) && styles.off,
-                        ]}
-                      >
-                        <Ionicons name="chevron-down" size={18} color={Colors.ink} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Quitar el grupo ${group?.name ?? ''}`}
-                        accessibilityState={{ disabled: sending }}
-                        disabled={sending}
-                        onPress={() => removeGroup(groupId)}
-                        hitSlop={4}
-                        style={({ hovered }) => [styles.groupIcon, hovered && styles.groupIconHover, sending && styles.off]}
-                      >
-                        <Ionicons name="close" size={18} color={Colors.ink} />
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
+            <View style={styles.singleColumn}>
+              {infoSection}
+              {imageSection}
+              {tagsSection}
+              {pricesSection}
+              {optionsSection}
+              {comboSection}
+              {scheduleSection}
             </View>
           )}
-          {availableGroups.length > 0 ? (
-            <SearchSelect
-              label="Agregar grupo"
-              value={null}
-              placeholder="Elegir grupo"
-              options={availableGroups.map((group) => ({ id: group.group_id, label: group.name }))}
-              onChange={addGroup}
-              disabled={sending || groupIds.length >= 10}
-            />
-          ) : (
-            <Text style={styles.hint}>
-              {groups.length === 0 ? 'No hay grupos disponibles para asignar.' : 'Ya asignaste todos los grupos.'}
-            </Text>
-          )}
-          {groupsWarning ? (
-            <Text accessibilityRole="alert" style={styles.warning}>{groupsWarning}</Text>
-          ) : null}
-          {groupIds.length >= 10 ? <Text style={styles.hint}>Un producto admite hasta 10 grupos.</Text> : null}
-          {canManageGroups ? (
-            <Button
-              title="Administrar grupos"
-              variant="secondary"
-              size="compact"
-              onPress={() => router.push(adminHref('/catalogo/grupos'))}
-              disabled={sending}
-              style={styles.addPrice}
-            />
-          ) : null}
-          {groupIds.length > 0 ? (
-            <Text style={styles.warning}>
-              Un grupo compartido afecta a todos sus productos: si cambiás sus opciones, cambian en todos.
-            </Text>
-          ) : null}
-          {groupsError ? <Text accessibilityRole="alert" style={styles.error}>{groupsError}</Text> : null}
-        </FormSection>
-
-        {productType === 'combo' ? (
-          <ComboEditorSection
-            wide={wide}
-            sending={sending}
-            slots={comboSlots}
-            onChange={setComboSlots}
-            products={products}
-            productId={product?.product_id}
-            error={comboError}
-          />
-        ) : null}
-
-        <FormSection wide={wide} title="Imagen" description="JPG o PNG, hasta 5 MB.">
-          <View style={styles.imageRow}>
-            <View style={styles.imageFrame}>
-              {preview ? (
-                <Image source={{ uri: preview }} style={styles.preview} contentFit="cover" />
-              ) : (
-                <Ionicons name="image-outline" size={28} color={Colors.muted} />
-              )}
-            </View>
-            <Button
-              title={preview ? 'Cambiar imagen' : 'Subir imagen'}
-              variant="secondary"
-              size="compact"
-              onPress={() => void pickImage()}
-              disabled={sending}
-              accessibilityLabel="Imagen del producto"
-            />
-          </View>
-          {imageError ? <Text accessibilityRole="alert" style={styles.error}>{imageError}</Text> : null}
-        </FormSection>
-
-        <FormSection wide={wide} title="Etiquetas" description="Se muestran junto al producto en el menú.">
-          {visibleTags.length === 0 ? (
-            <Text style={styles.hint}>No hay etiquetas disponibles.</Text>
-          ) : (
-            <View style={styles.tagRow}>
-              {visibleTags.map((tag) => {
-                const selected = selectedTags.includes(tag.code);
-                return (
-                  <Pressable
-                    key={tag.code}
-                    accessibilityRole="button"
-                    accessibilityLabel={tag.is_active ? tag.label : `${tag.label} (inactiva)`}
-                    accessibilityState={{ selected, disabled: sending }}
-                    disabled={sending}
-                    onPress={() => toggleTag(tag.code)}
-                    style={[
-                      styles.tag,
-                      {
-                        backgroundColor: selected ? Colors.primarySoft : Colors.surface,
-                        borderColor: selected ? Colors.primary : Colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.tagText,
-                        { color: selected ? Colors.primary : Colors.ink, fontFamily: selected ? Fonts.medium : Fonts.body },
-                      ]}
-                    >
-                      {tag.label}
-                    </Text>
-                    {selected ? <Ionicons name="checkmark" size={14} color={Colors.primary} /> : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
-          {tagsWarning ? <Text accessibilityRole="alert" style={styles.error}>{tagsWarning}</Text> : null}
-        </FormSection>
-
-        <FormSection
-          wide={wide}
-          title="Horarios"
-          description="Sin horarios, el producto se puede pedir siempre que no esté agotado en el local."
-        >
-          <AvailabilitySlotList slots={slots} onChange={setSlots} disabled={sending} />
-          {overlap ? (
-            <Text accessibilityRole="alert" style={styles.error}>Dos horarios se superponen. Revisalos antes de guardar.</Text>
-          ) : null}
-          {categoryMismatch && category ? (
-            <Text style={styles.warning}>
-              {`Los horarios de este producto no coinciden con los de la categoría ${category.name}: no se va a poder pedir.`}
-            </Text>
-          ) : null}
-        </FormSection>
+        </View>
       </ScrollView>
-      <SaveBar message={error}>
+      <SaveBar message={error} maxWidth={sidePanel ? Layout.page.formTwoPane : Layout.page.form}>
         <Button title="Cancelar" variant="secondary" size="compact" onPress={onCancel} disabled={sending} />
         <Button
           title={product ? 'Guardar cambios' : 'Crear producto'}
@@ -805,9 +900,21 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
   );
 }
 
+// Panel lateral fijo al hacer scroll; `sticky` solo existe en web y no está en el tipo de RN.
+const stickySide = Platform.OS === 'web' ? ({ position: 'sticky', top: Spacing.md } as unknown as ViewStyle) : null;
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  content: { padding: Layout.screenPadding, gap: Spacing.md, width: '100%', maxWidth: 560 },
+  twoPane: { flexDirection: 'row', alignItems: 'flex-start', gap: SIDE_PANEL_GAP },
+  mainColumn: { flex: 1, minWidth: 0, gap: Spacing.xl },
+  sideColumn: { width: Layout.sidePanel, gap: Spacing.xl },
+  // Una columna: el mismo tope con el que formLayout calcula las columnas.
+  singleColumn: {
+    width: '100%',
+    maxWidth: SINGLE_COLUMN_MAX,
+    alignSelf: 'center',
+    gap: Spacing.xl,
+  },
   field: { gap: 6 },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   multiline: { minHeight: 96, textAlignVertical: 'top' },
@@ -845,7 +952,20 @@ const styles = StyleSheet.create({
   },
   priceHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
   priceHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  priceToggle: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 36,
+    marginLeft: -Spacing.xs,
+    paddingHorizontal: Spacing.xs,
+    borderRadius: Radius.sm,
+  },
+  priceToggleHover: { backgroundColor: Colors.subtle },
   priceTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
+  priceSummary: { flex: 1, minWidth: 0, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   fieldLabel: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: 13 },
   typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   confirmBox: {

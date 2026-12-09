@@ -20,9 +20,45 @@ type ListProps = {
 
 const DEFAULT_EMPTY = 'Sin horarios: se puede pedir siempre que esté disponible.';
 
+type SlotListProps = ListProps & {
+  /** 'chips': franjas compactas en fila que se acomodan en varias líneas. */
+  layout?: 'list' | 'chips';
+};
+
 /** Lista de franjas con quitar; el contenedor decide cómo agregar. */
-export function SlotList({ slots, onChange, disabled = false, emptyHint = DEFAULT_EMPTY }: ListProps) {
+export function SlotList({ slots, onChange, disabled = false, emptyHint = DEFAULT_EMPTY, layout = 'list' }: SlotListProps) {
   const remove = (index: number) => onChange(slots.filter((_, i) => i !== index));
+
+  if (layout === 'chips') {
+    return (
+      <View style={styles.root}>
+        {slots.length === 0 ? <Text style={styles.hint}>{emptyHint}</Text> : null}
+        {slots.length > 0 ? (
+          <View style={styles.chips}>
+            {slots.map((slot, index) => {
+              const label = slotLabel(slot.days, slot.start, slot.end);
+              return (
+                <View key={`${slot.days}:${slot.start}:${slot.end}:${index}`} style={styles.chip}>
+                  <Text style={styles.chipText}>{label}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quitar horario ${label}`}
+                    accessibilityState={{ disabled }}
+                    disabled={disabled}
+                    onPress={() => remove(index)}
+                    hitSlop={6}
+                    style={({ hovered }) => [styles.chipRemove, hovered && styles.removeHover]}
+                  >
+                    <Ionicons name="close" size={14} color={Colors.muted} />
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.root}>
@@ -57,13 +93,14 @@ export function AvailabilitySlotList({
   disabled = false,
   maxSlots = MAX_SLOTS_PER_OWNER,
   emptyHint,
-}: ListProps) {
+  layout,
+}: SlotListProps) {
   const [open, setOpen] = useState(false);
   const full = slots.length >= maxSlots;
 
   return (
     <View style={styles.root}>
-      <SlotList slots={slots} onChange={onChange} disabled={disabled} emptyHint={emptyHint} />
+      <SlotList slots={slots} onChange={onChange} disabled={disabled} emptyHint={emptyHint} layout={layout} />
       {full ? <Text style={styles.hint}>{`Máximo ${maxSlots} horarios.`}</Text> : null}
       <Button
         title="Agregar horario"
@@ -105,4 +142,19 @@ const styles = StyleSheet.create({
   remove: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
   removeHover: { backgroundColor: Colors.dangerSoft },
   add: { alignSelf: 'flex-start' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingLeft: Spacing.md,
+    paddingRight: Spacing.xs,
+    paddingVertical: Spacing.xs,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  chipText: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  chipRemove: { width: 24, height: 24, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center' },
 });
