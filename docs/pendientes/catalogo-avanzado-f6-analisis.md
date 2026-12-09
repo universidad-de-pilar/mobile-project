@@ -1,6 +1,6 @@
 # Catálogo avanzado, F6: análisis de combos y sus hijos
 
-Estado: análisis pendiente de aprobación; decisiones F6-D-1 a F6-D-11 en estado PENDING con su recomendación. Plan general en `docs/pendientes/catalogo-avanzado.md`; F6 depende de F5 (variantes y modificadores, implementada y commiteada: backend `e795e20`, mobile `8d9cd23`, docs `7294c85`) y reutiliza D1 (combos e hijos son productos, `catalogo-avanzado.md:86`) y D8 (líneas jerárquicas en `order_items`, `catalogo-avanzado.md:94`), ambas aprobadas. Reutiliza la forma de análisis de F2 a F5 (`catalogo-avanzado-f5-analisis.md`). Tamaño preliminar del plan: XL (`catalogo-avanzado.md:59`).
+Estado: análisis aprobado; decisiones F6-D-1 a F6-D-11 APPROVED; F6-D-3 aprobada con modificación. F6 implementada y revisada en las cuatro entregas (E1 script `020` y backend; E2 backoffice mobile; E3 autopedido mobile; E4 documentación), sin commitear, pendiente de validación del usuario. Plan general en `docs/pendientes/catalogo-avanzado.md`; F6 depende de F5 (variantes y modificadores, implementada y commiteada: backend `e795e20`, mobile `8d9cd23`, docs `7294c85`) y reutiliza D1 (combos e hijos son productos, `catalogo-avanzado.md:86`) y D8 (líneas jerárquicas en `order_items`, `catalogo-avanzado.md:94`), ambas aprobadas. Reutiliza la forma de análisis de F2 a F5 (`catalogo-avanzado-f5-analisis.md`). Tamaño preliminar del plan: XL (`catalogo-avanzado.md:59`).
 
 Nota sobre la aplicación de scripts: los scripts SQL se aplican **a mano** (no con `db:apply`), con backup previo y `psql -v ON_ERROR_STOP=1 --single-transaction` (`docs/modelo-datos.md:1076-1098`). El último documentado es `019_option_groups.sql` (`docs/modelo-datos.md:1093-1098`); el próximo libre es `020`. El runner compara checksum SHA-256 y prohíbe editar scripts aplicados (`backend/scripts/db/plan-scripts.ts`, citado en F4/F5), así que `020` no toca ningún script anterior.
 
@@ -94,13 +94,13 @@ La consigna pide verificar si `line_type = 'combo_child'`, `product_id`, recargo
 - **Profundidad máxima 2**: un combo no puede ser hijo de otro combo (combo → hijo combo → nieto → opción sería profundidad 3). El esquema lo permitiría, pero el modelo reservado por F5 no; se valida al guardar la estructura y al pedir (ver F6-D-4).
 - **Comentarios de columna**: los `COMMENT ON` de `order_items` dicen "combo_child (reservado F6)" (`019:133-140`). `020` puede actualizarlos (son repetibles); no es un cambio estructural.
 
-## 3. Modelo propuesto de combos (RECOMENDACIÓN, sujeta a F6-D-1 a F6-D-4)
+## 3. Modelo propuesto de combos (APROBADA en F6-D-1 a F6-D-4)
 
 ### Tipo de producto
 
 Columna nueva en `products` (script `020`): `product_type VARCHAR(10) NOT NULL DEFAULT 'simple'` con CHECK nombrado `ck_products_product_type IN ('simple','combo')`. Las filas existentes quedan `simple` por el default, sin backfill. D1 se cumple: el combo es un producto con precio base, categoría, SKU, etiquetas, imagen, franjas, precios condicionados y menús propios; los hijos son productos existentes referenciados por la estructura.
 
-El "tipo" de combo (fijo o configurable) **se deriva de la estructura**: un combo con todos sus slots fijos es fijo; con al menos un slot de elección es configurable. No se propone columna `combo_kind` (evita un dato que puede contradecir a los slots); el upgrade no es un tipo estructural sino un modificador (sección 4).
+El "tipo" de combo (fijo o configurable) **se deriva de la estructura**: un combo con todos sus slots fijos es fijo; con al menos un slot de elección es configurable. No se propone columna `combo_kind` (evita un dato que puede contradecir a los slots); el upgrade no es un tipo estructural sino un slot de elección con `is_default` (sección 4, F6-D-3 aprobada con modificación).
 
 ### Estructura de hijos: dos tablas nuevas de tenant
 
@@ -128,15 +128,14 @@ Se evaluó reutilizar grupos de opciones como slots con `options.product_id` nul
 
 Conclusión: tablas propias (`combo_slots`/`combo_slot_items`) con `option_groups` intacto para los modificadores del combo y de los hijos. F5-D-4 lo anticipó: "slots propios que referencian productos" era la alternativa recomendada.
 
-## 4. Los tres tipos de combo y el upgrade (RECOMENDACIÓN, sujeta a F6-D-3)
+## 4. Los tres tipos de combo y el upgrade (APROBADA en F6-D-3)
 
 - **Fijo (cerrado)**: combo con slots `fixed` únicamente. Ejemplo: "Combo Mediodía" = hamburguesa ×1 (recargo 0) + papas ×1 (recargo 0) + gaseosa ×1 (recargo 0), precio del combo 4500. El cliente no elige nada; el servidor expande la composición. El precio lo lleva el combo (`catalogo-avanzado.md:32`).
 - **Configurable**: combo con al menos un slot `choice`. Ejemplo: hamburguesa fija + slot "Elegí tu bebida" (min 1, max 1) con items gaseosa (recargo 0), limonada (recargo 300), cerveza (recargo 800). Puede combinar slots fijos y de elección; el recargo premium es el `price_delta` del item.
-- **Upgrade (agrandar por un adicional)**: se modela como **grupo de opciones F5 `kind = 'modifier'` asignado al producto combo** (p. ej. grupo "Agrandar" con opción "Papas grandes" delta 500, `min_select = 0`, `max_select = 1`). Reutiliza toda la maquinaria de F5: la opción viaja como línea `option` bajo la línea del combo (profundidad 1), el servidor valida y cobra el delta vigente, y el editor usa la sección "Opciones" existente. No requiere estructura nueva. Aplica tanto a combos fijos como configurables.
-  - Interpretación a confirmar: "agrandar" es un **adicional monetario** sobre el combo, no un reemplazo físico del hijo (la comanda muestra "Papas grandes" como opción del combo). Si el negocio quisiera reemplazar el producto hijo por otro (papas → papas grandes como producto), sería un swap de slot con semántica de reemplazo, más compleja y sin pedido concreto del plan; se descarta en F6 (ver F6-D-3).
-- **Grupos de variantes en combos**: la maquinaria de F5 es genérica y no se propone prohibirla (un combo con grupo `variant` cobraría el delta como línea hija, igual que cualquier producto). No es un flujo promovido en F6: el "agrandar" del plan se cubre con modificadores. La UI de la hoja con variantes + slots + modificadores de hijos queda como complejidad a cuidar en el diseño.
+- **Upgrade (agrandar por un adicional)**: se modela como un **slot de elección (`choice`) con una opción preseleccionada** (`is_default` en `combo_slot_items`, script `020`). Por ejemplo el slot "Papas": medianas $0 (`is_default = true`) y grandes +$300; el cliente arranca con la opción preseleccionada y puede cambiarla por una alternativa con recargo. Motivos: la cocina ve el **producto real** que prepara, las métricas por producto y el agotado por local (F6-D-5) funcionan sin reglas extra y se evita un tercer mecanismo. Los grupos `kind = 'modifier'` de F5 **siguen pudiendo asignarse al combo** para recargos genéricos (por ejemplo "extra bacon") que no reemplazan un producto. Aplica a combos fijos y configurables por igual (F6-D-3 aprobada con modificación).
+- **Grupos de variantes en combos**: la maquinaria de F5 es genérica y no se propone prohibirla (un combo con grupo `variant` cobraría el delta como línea hija, igual que cualquier producto). No es un flujo promovido en F6: el "agrandar" del plan se cubre con un slot de elección con `is_default` (F6-D-3), no con modificadores. La UI de la hoja con variantes + slots + modificadores de hijos queda como complejidad a cuidar en el diseño.
 
-## 5. Precio resultante y validación en el servidor (RNF-001) (RECOMENDACIÓN, sujeta a F6-D-6)
+## 5. Precio resultante y validación en el servidor (RNF-001) (APROBADA en F6-D-6)
 
 Orden de cálculo propuesto dentro de la transacción de `placeOrder` (extiende el actual, `place-order.ts:54-284`):
 
@@ -151,7 +150,7 @@ Orden de cálculo propuesto dentro de la transacción de `placeOrder` (extiende 
    - cada `slot_item_id` existe, es del tenant y pertenece a un slot de **ese combo**; sin items repetidos en la línea;
    - por slot `choice`: cantidad de items distintos entre `min_select` y `max_select`; slot obligatorio presente;
    - opciones del hijo: mismas reglas de F5 contra los grupos del hijo (pertenencia, mín/máx, cantidad, repetidas);
-   - opciones del propio combo (upgrade/modificadores): reglas de F5 contra los grupos del combo;
+   - opciones del propio combo (modificadores genéricos): reglas de F5 contra los grupos del combo;
    - claves canónicas y duplicado exacto extendidas con la configuración de hijos;
    - tope de 500 líneas totales contando la expansión real (padres + hijos fijos expandidos + hijos elegidos + opciones de todos los niveles).
 4. Carreras 409 (`PRODUCTS_UNAVAILABLE`): hijo agotado en el local o fuera de sus franjas F2 → combo no disponible (ver sección 6); opción inactiva (del combo o de un hijo) → `option_unavailable`; franjas del propio combo → `out_of_schedule`. Se mantiene la exclusividad de fases de F5.
@@ -159,7 +158,7 @@ Orden de cálculo propuesto dentro de la transacción de `placeOrder` (extiende 
    - **Línea del combo (`product`)**: `unit_price` = precio vigente F3 del combo (base o condicionado; D4 intacto), `quantity` = la del body (1 a 50), `product_id` = combo.
    - **Línea de hijo (`combo_child`)**: una por hijo (fijo expandido o elegido). `unit_price` = `price_delta` del item (recargo snapshot), `quantity` = `quantity_del_item × quantity_del_combo`, `product_id` = hijo, `product_name` = nombre del hijo (snapshot), `parent_line_number` = línea del combo.
    - **Línea de opción del hijo (`option`)**: `unit_price` = delta de la opción, `quantity` = `cantidad_opción × quantity_de_la_línea_hija` (es decir, opción × item × combo), `parent_line_number` = línea del hijo, `group_name` obligatorio.
-   - **Línea de opción del combo (`option`, upgrade)**: como F5, `quantity` = `cantidad_opción × quantity_del_combo`, `parent_line_number` = línea del combo.
+   - **Línea de opción del combo (`option`, modificador genérico)**: como F5, `quantity` = `cantidad_opción × quantity_del_combo`, `parent_line_number` = línea del combo.
    - Numeración: combo `n`, sus hijos y las opciones de cada hijo a continuación (depth-first), opciones propias del combo después; el CHECK `parent < line` se cumple en los tres niveles.
 6. `total` = suma de `line_total` de todas las líneas en centavos enteros (`:241`); inserción por lote existente sin cambios de mecanismo; respuesta 201 con las líneas jerárquicas.
 
@@ -169,7 +168,7 @@ Errores propuestos:
 - **409 `PRODUCTS_UNAVAILABLE`** con `reason: 'child_unavailable'` (hijo agotado o fuera de franja al confirmar; el detail trae el `product_id` del combo y el `product_id`/nombre del hijo que lo bloquea). Alternativa a resolver en diseño: reutilizar `unavailable`/`out_of_schedule` sobre el combo sin razón nueva. Se propone razón nueva porque el cliente debe poder decir "el combo no está disponible porque X se agotó", no "el combo se agotó".
 - Los precios, deltas y cantidades de hijos enviados por el cliente se descartan (whitelist del `ValidationPipe`); el servidor lee estructura y deltas vigentes (RNF-001).
 
-## 6. Agotado y disponibilidad de los hijos (tema del plan; RECOMENDACIÓN, sujeta a F6-D-5)
+## 6. Agotado y disponibilidad de los hijos (tema del plan; APROBADA en F6-D-5)
 
 Regla propuesta (opción "el combo queda no disponible" del plan, `catalogo-avanzado.md:121`):
 
@@ -200,7 +199,7 @@ La sección "Temas a evaluar en el análisis de F6" (`catalogo-avanzado.md:115-1
 | IDs externos por producto | **DESCARTADO en F6**. Solo si hay una integración concreta; el lugar natural es F7 (D13 `external_ref`, `catalogo-avanzado.md:155`). El combo, como producto, ya tiene SKU único por tenant; slots e items no tienen clave externa (se resolverá en F7). | No se agrega superficie sin integrador confirmado. |
 | Restricción de edad y tiempo de preparación | **DESCARTADO en F6; backlog**. Atributos chicos sin pedido del negocio (búsqueda de `age_restricted|prep_time|preparation` sin resultados). | Si se piden, son columnas aditivas en `products`; no chocan con combos. |
 
-## 8. Contratos afectados (RECOMENDACIÓN, sujeta a F6-D-7 a F6-D-10)
+## 8. Contratos afectados (APROBADA en F6-D-7 a F6-D-10)
 
 ### Catálogo público (`GET /public/stores/:storeSlug/catalog`)
 
@@ -215,7 +214,7 @@ La sección "Temas a evaluar en el análisis de F6" (`catalogo-avanzado.md:115-1
 
 ### Body de creación de pedido (pública y backoffice)
 
-- `items[]` gana `children: [{ slot_item_id, options?: [{option_id, quantity?}] }]` (ausente = `[]`). Los slots fijos **no se envían**: el servidor los expande de la estructura vigente. Las opciones del propio combo (upgrade) siguen en `items[].options`. No se envían precios ni cantidades de hijos (los del cliente se descartan).
+- `items[]` gana `children: [{ slot_item_id, options?: [{option_id, quantity?}] }]` (ausente = `[]`). El servidor expande los slots fijos de la estructura vigente; el cliente solo puede enviar sus opciones con una entrada `{ slot_id, options }` (F6-N7 del diseño, aprobada). Las opciones del propio combo (modificadores genéricos) siguen en `items[].options`. No se envían precios ni cantidades de hijos (los del cliente se descartan).
 - Clave canónica del duplicado exacto extendida: `product_id + options + children` (items y opciones ordenados); dos líneas con la misma configuración exacta → 400 `line_duplicated` (patrón F5, `place-order.ts:48-50`).
 - Se mantienen los topes de 50 líneas de producto y `quantity` 1 a 50; el tope de 500 líneas totales se conserva y su conteo incluye la expansión de hijos fijos (ver F6-D-6).
 - Respuesta 201: `items[]` incluye líneas `combo_child` con `product_id` del hijo, `product_name` snapshot, `unit_price` = recargo, `quantity` = item × combo, `parent_line_number` = línea del combo; las opciones del hijo cuelgan de la línea del hijo. Los pedidos sin combos conservan la forma actual (normalización F5).
@@ -226,13 +225,13 @@ La sección "Temas a evaluar en el análisis de F6" (`catalogo-avanzado.md:115-1
 - **Sin módulo nuevo ni permisos nuevos**: el combo se administra como producto (D1). `Product` (GET/POST/PATCH) gana `product_type` en lectura/escritura y `combo` (estructura completa con slots e items, incluyendo el nombre del hijo) en lectura; en escritura, `combo` con reemplazo de conjunto atómico bajo el `FOR UPDATE` existente de la fila del producto (`postgre-product.repository.ts:259-262`), patrón de `prices`/`option_groups`: ausente en `POST` = sin estructura; ausente en `PATCH` = sin cambios; `null` = 400 (`IsDefinedIfSent`); cambiar `product_type` a `simple` borra la estructura en la misma transacción.
 - Validaciones propuestas: hijo de otro tenant → 404 `PRODUCT_NOT_FOUND`; hijo que es combo → 422 (profundidad máxima 2); slot `fixed` con más de un item o reglas distintas de 1/1 → 422; más de 8 slots o 20 items por slot, `quantity` fuera de 1..10, recargo inválido → 400; combo sin slots → 422 (un combo vacío no se puede pedir). Códigos exactos a fijar en el diseño.
 - **Borrado de un producto hijo en uso**: `DELETE /products/:id` responde 409 con código nuevo (propuesto `PRODUCT_IN_COMBO_USE`) por la FK `ON DELETE RESTRICT` de `combo_slot_items.product_id`; hay que quitarlo de los combos antes de borrarlo (patrón F5-N1 para grupos). Cambio de contrato documentado: hoy el borrado de producto solo cascadea (`docs/api.md:687-688`). Borrar un **combo** borra su estructura en cascada; los pedidos históricos conservan snapshots (`product_id` de las líneas pasa a NULL).
-- Editor de producto: selector de tipo en Información; sección nueva "Combo" (hijos fijos con producto, cantidad y recargo; slots de elección con nombre, mín/máx e items; acceso al picker de productos del tenant vía `GET /products` sin `store_id`, excluyendo combos). El upgrade se edita en la sección "Opciones" existente (grupo modificador). Avisos: el hijo es compartido con otros combos; el precio del hijo suelto no afecta al combo; un hijo con grupo obligatorio sin opciones activas deja el combo imposible de pedir (patrón F5, `option-rules.ts:264-276`).
+- Editor de producto: selector de tipo en Información; sección nueva "Combo" (hijos fijos con producto, cantidad y recargo; slots de elección con nombre, mín/máx e items; acceso al picker de productos del tenant vía `GET /products` sin `store_id`, excluyendo combos). El upgrade se edita como slot de elección con `is_default` en la sección "Combo" (no en la sección "Opciones"). Avisos: el hijo es compartido con otros combos; el precio del hijo suelto no afecta al combo; un hijo con grupo obligatorio sin opciones activas deja el combo imposible de pedir (patrón F5, `option-rules.ts:264-276`).
 - Alta de órdenes: la hoja de selección gana la configuración del combo (slots de elección y modificadores de cada hijo); el reducer congela precio vigente del combo + recargos de hijos + deltas de opciones. Detalle de pedido: tres niveles de indentación (`orderRows` con profundidad 0/1/2).
 - El empleado lee la estructura vía `products:read` (la necesita para cargar pedidos); no se le otorgan permisos nuevos.
 
 ### WhatsApp, Mercado Pago, métricas
 
-- WhatsApp: los hijos se muestran indentados bajo el combo con cantidad y nombre (p. ej. `  2 x Hamburguesa — $0,00` o con recargo), y las opciones del hijo un nivel más adentro; las opciones del propio combo (upgrade) mantienen el formato F5 (`+`/`·`). `formatLine` debe conocer la profundidad (hoy solo distingue `option`, `whatsapp-message.ts:51-58`); el formato exacto se resuelve en el diseño (patrón F5-N2). El algoritmo de partes de 1500 caracteres no cambia; un pedido con combos genera más partes.
+- WhatsApp: los hijos se muestran indentados bajo el combo con cantidad y nombre (p. ej. `  2 x Hamburguesa — $0,00` o con recargo), y las opciones del hijo un nivel más adentro; las opciones del propio combo (modificadores genéricos) mantienen el formato F5 (`+`/`·`). `formatLine` debe conocer la profundidad (hoy solo distingue `option`, `whatsapp-message.ts:51-58`); el formato exacto se resuelve en el diseño (patrón F5-N2). El algoritmo de partes de 1500 caracteres no cambia; un pedido con combos genera más partes.
 - Mercado Pago: **sin cambios**; el checkout sigue enviando un único item con el total (C4, `create-mercadopago-checkout.use-case.ts:72-73`), que ya incluye recargos porque el total es la suma de todas las líneas.
 - Métricas: `TOP_PRODUCTS_SQL` mantiene el filtro `line_type = 'product'`: el combo aparece como producto vendido con su precio base × cantidad; los hijos **no** aparecen en top productos y sus recargos no se atribuyen al combo (misma limitación documentada que F5 para las opciones, `catalogo-avanzado-f5-diseno.md:712`). La atribución recursiva (repartir el precio del combo entre hijos) queda diferida; el resto de las métricas usa `orders.total` y no cambia.
 - `items_count`: sin cambios (cuenta líneas `product`; el combo cuenta como un ítem).
@@ -243,7 +242,7 @@ La sección "Temas a evaluar en el análisis de F6" (`catalogo-avanzado.md:115-1
 - `priceCents` congela el unitario completo por unidad de combo: base vigente + deltas de opciones propias + Σ (recargo del hijo × cantidad del hijo + deltas de opciones del hijo × cantidad del hijo). `reevaluatePrices` recalcula contra el catálogo y el reloj; si la estructura cambió (item eliminado, slot desasignado), conserva el precio congelado y marca la línea (patrón F5, `cart-rules.ts:135-152`).
 - `orderLineCount` incluye los hijos fijos que el servidor expandirá (se derivan de la estructura inline del catálogo) más los elegidos y sus opciones; sin catálogo, cuenta solo lo conocido y el servidor es la red final.
 - `parseCart`: el carrito persistido viejo (sin `children`) se acepta con `children: []`; un producto que ahora es combo fijo sigue siendo pedible (el servidor expande); uno configurable sin selección se marca como inválido y el servidor lo rechaza con error claro (criterio F3/F5: no se bloquea ni se descarta silenciosamente).
-- Hoja de detalle: composición fija visible, slots de elección con pre-selección de defaults, modificadores por hijo (sección anidada o sub-hoja, a resolver en diseño), upgrade como grupo F5, precio recalculado al cambiar la configuración. Tarjeta: "Desde" cuando algún item de elección tiene recargo mayor que 0 o el combo tiene grupo `variant` (derivación del cliente, patrón F5-N3); distintivo de combo opcional (copy a definir en E3).
+- Hoja de detalle: composición fija visible, slots de elección con pre-selección de defaults, modificadores por hijo (sección anidada o sub-hoja, a resolver en diseño), upgrade como slot de elección con default, precio recalculado al cambiar la configuración. Tarjeta: "Desde" cuando algún item de elección tiene recargo mayor que 0 o el combo tiene grupo `variant` (derivación del cliente, patrón F5-N3); distintivo de combo opcional (copy a definir en E3).
 - `cartAvailability` gana las reglas de combo (hijo agotado/fuera de franja, slot que no alcanza mínimo) y confirm maneja los errores nuevos con el tratamiento de los 409/400 actuales (`confirm.tsx:109-120`).
 
 ### Documentación
@@ -253,14 +252,14 @@ La sección "Temas a evaluar en el análisis de F6" (`catalogo-avanzado.md:115-1
 - `docs/testing.md`: HU-40 y TC-375+ (feliz, negativa, límite, estrés; manuales marcados).
 - `docs/pendientes/catalogo-avanzado.md`: marcar F6 en las entregas y cerrar las decisiones aprobadas (en E4, respetando los cambios sin commitear del usuario).
 
-## 9. Decisiones (todas PENDING, con recomendación)
+## 9. Decisiones (aprobadas)
 
 Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (incluida "no cambiar") / Recomendación / Efectos / Impacto / Riesgos.
 
 ### F6-D-1 — Tipo de producto combo
 
 - **Decisión**: cómo se distingue un combo de un producto simple: columna `products.product_type` (`simple`/`combo`, default `simple`) en `020`; el tipo fijo/configurable se deriva de los slots (sin columna `combo_kind`).
-- **Situación actual**: PENDING. `products` no tiene tipo ni estructura de combo (`001_schema.sql:110-123`, `017:125-130`); D1 aprobada exige que el combo sea un producto (`catalogo-avanzado.md:86`).
+- **Situación actual**: APPROVED. `products` no tiene tipo ni estructura de combo (`001_schema.sql:110-123`, `017:125-130`); D1 aprobada exige que el combo sea un producto (`catalogo-avanzado.md:86`).
 - **Causa**: hay que fijar la identidad del combo antes del script `020` y del contrato de `Product`; el editor, el catálogo y el pedido necesitan distinguirlo.
 - **Alternativas**: (a) columna `product_type` con default y CHECK nombrado, tipo fijo/configurable derivado de los slots — recomendado; (b) derivar todo de la existencia de estructura (sin columna): una consulta más por producto para saber el tipo y un estado implícito "combo vacío" difícil de editar; (c) columna `product_type` + columna `combo_kind` explícita: dato redundante que puede contradecir a los slots; (d) entidad `combo` propia: descartada por D1 (duplica precio, disponibilidad, etiquetas y menús); (e) no cambiar: viola el alcance.
 - **Recomendación**: (a). Una sola fuente de verdad por dato; el default deja los productos existentes como `simple` sin backfill; la columna es aditiva y barata.
@@ -270,30 +269,30 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 
 ### F6-D-2 — Estructura de hijos: tablas propias vs reutilizar grupos de F5
 
-- **Decisión**: `combo_slots` (kind `fixed`/`choice`, mín/máx, orden) + `combo_slot_items` (producto hijo, cantidad, recargo, default, orden), de tenant, con FK `CASCADE` al combo y `RESTRICT` al producto hijo; los modificadores del combo y de los hijos siguen siendo grupos F5.
-- **Situación actual**: PENDING. No existe estructura de combo; `options` es texto + recargo sin `product_id` (`019:40-57`) y las líneas `option` son hojas con `product_id` NULL (`docs/modelo-datos.md:638`).
+- **Decisión**: `combo_slots` (kind `fixed`/`choice`, mín/máx, orden) + `combo_slot_items` (producto hijo, cantidad, recargo, `is_default` — opción preseleccionada del slot —, orden), de tenant, con FK `CASCADE` al combo y `RESTRICT` al producto hijo. `is_default` es el mecanismo del upgrade (F6-D-3). Los modificadores genéricos del combo y de los hijos siguen siendo grupos F5; el "agrandar" no es un modificador sino un slot.
+- **Situación actual**: APPROVED. No existe estructura de combo; `options` es texto + recargo sin `product_id` (`019:40-57`) y las líneas `option` son hojas con `product_id` NULL (`docs/modelo-datos.md:638`).
 - **Causa**: el plan exige combos fijo/configurable con hijos que tienen cantidad, recargo y modificadores propios (`catalogo-avanzado.md:32-33`); F5-D-4 dejó la decisión de estructura para F6 con la información real (`catalogo-avanzado-f5-analisis.md:246-251`).
 - **Alternativas**: (a) dos tablas propias con slot fijo como slot degenerado (un item, 1/1, expansión automática) — recomendado; (b) tres tablas (`combo_children` para fijos + `combo_slots`/`combo_slot_items` para elección): semántica más explícita pero duplica la forma de item y dos caminos de expansión; (c) reutilizar `option_groups`/`options` con `product_id` nullable y un tercer kind: choca con la semántica de línea `option` (hoja de texto, `product_id` NULL), con la selección explícita de F5-D-6 para hijos fijos y con la segregación de grupos (sección 3); (d) estructura JSON en `products`: oculta reglas de precio y complica métricas y validación (mismo argumento que D8 descartó para las opciones); (e) no cambiar: viola el alcance.
-- **Recomendación**: (a). Un solo mecanismo para "qué contiene el combo"; el fijo es un slot degenerado, no una segunda entidad; `option_groups` queda intacto para modificadores y upgrade.
+- **Recomendación**: (a). Un solo mecanismo para "qué contiene el combo"; el fijo es un slot degenerado, no una segunda entidad; `option_groups` queda intacto para modificadores genéricos (el upgrade va por slot de elección con `is_default`, F6-D-3).
 - **Efectos**: script `020` con dos tablas, índices y comentarios; reemplazo atómico de la estructura bajo el `FOR UPDATE` del producto; estructura inline en el catálogo.
 - **Impacto**: backend (products, orders, catálogo), mobile (editor, hoja, carrito), docs 6.26–6.27. Es la base de F6.
 - **Riesgos**: el slot fijo con expansión automática es un camino especial que debe testearse (estructura cambiada entre agregar y confirmar); los topes 8×20 son valores de partida.
 
-### F6-D-3 — Upgrade como modificador F5
+### F6-D-3 — Upgrade como slot de elección con opción preseleccionada
 
-- **Decisión**: el upgrade ("agrandar por un adicional") es un grupo de opciones F5 `kind = 'modifier'` asignado al producto combo (opcional, selección única, delta mayor que 0); no es un tipo estructural ni un reemplazo de hijo.
-- **Situación actual**: PENDING. El plan lista el upgrade como tercer tipo de combo (`catalogo-avanzado.md:32`); F5 implementó grupos reutilizables con delta sobre el precio vigente.
-- **Causa**: hay que definir si el upgrade necesita estructura propia o reutiliza la maquinaria existente, y qué significa "agrandar" (adicional monetario vs reemplazo físico del hijo).
-- **Alternativas**: (a) grupo modificador F5 sobre el combo — recomendado; (b) estructura propia de upgrade (tabla o slot especial): duplica reglas de selección, recargo y snapshot que F5 ya resolvió; (c) reemplazo de hijo (swap: papas → papas grandes como producto): requiere semántica de reemplazo, precio diferencial y validaciones nuevas, sin pedido concreto del plan; (d) no ofrecer upgrade: viola el alcance.
-- **Recomendación**: (a). Cero mecanismo nuevo: la opción viaja como línea `option` bajo el combo, el servidor cobra el delta vigente y el editor usa la sección "Opciones". El upgrade aplica a combos fijos y configurables por igual.
-- **Efectos**: la comanda muestra el upgrade como opción del combo (no cambia la línea del hijo); la hoja lo renderiza como grupo F5; el precio del combo = vigente + delta del upgrade + recargos de hijos.
-- **Impacto**: bajo (reutiliza F5); copy del editor y de la hoja para que el comercio entienda que es un adicional.
-- **Riesgos**: si el negocio esperaba que "agrandar" cambie el producto que prepara la cocina (papas grandes como ítem), la interpretación (a) no lo cubre y habría que reabrir con (c); se escala como interpretación a confirmar.
+- **Decisión**: el upgrade ("agrandar por un adicional") es un **slot de elección (`choice`)** de la estructura con una opción preseleccionada (`is_default` en `combo_slot_items`, script `020`) y alternativas con recargo: por ejemplo el slot "Papas" con medianas ($0, `is_default = true`) y grandes (+$300). No es un modificador F5 ni un tipo estructural propio; los grupos `kind = 'modifier'` de F5 **siguen pudiendo asignarse al producto combo** para recargos genéricos (por ejemplo "extra bacon") que no reemplazan un producto.
+- **Situación actual**: APPROVED con modificación del usuario. El plan lista el upgrade como tercer tipo de combo (`catalogo-avanzado.md:32`); F5 implementó grupos reutilizables con delta sobre el precio vigente.
+- **Causa**: hay que definir si el upgrade necesita estructura propia o reutiliza la maquinaria existente, y qué significa "agrandar" (reemplazo físico del hijo vs adicional genérico).
+- **Alternativas**: (a) slot de elección con opción preseleccionada (`is_default`) — elegida por el usuario; (b) grupo modificador F5 sobre el combo (adicional monetario textual): la cocina no ve el producto real que prepara y el agotado por local no aplica al upgrade; (c) reemplazo de hijo (swap: papas → papas grandes como producto): requiere semántica de reemplazo, precio diferencial y validaciones nuevas, sin pedido concreto del plan; (d) estructura propia de upgrade (tabla o slot especial): duplica reglas de selección, recargo y snapshot; (e) no ofrecer upgrade: viola el alcance.
+- **Recomendación**: (a) — aprobada por el usuario. El upgrade es el caso natural de un slot de elección con default: la cocina ve el **producto real** que prepara, las métricas por producto y el agotado por local (F6-D-5) funcionan **sin reglas extra**, y se evita un tercer mecanismo; los modificadores F5 quedan para recargos genéricos. `is_default` es la pre-selección de UI; el cliente puede cambiarla por una alternativa y el servidor valida la selección como en cualquier slot.
+- **Efectos**: la línea `combo_child` lleva el `product_id` real del item elegido (medianas o grandes) y su recargo como `unit_price`; el agotado y las franjas del hijo se evalúan con la regla de F6-D-5; los modificadores F5 sobre el combo siguen viajando como línea `option`.
+- **Impacto**: bajo (reutiliza la estructura de slots de F6-D-2; `is_default` es la columna que esa decisión ya preveía). Copy del editor y de la hoja para que el comercio entienda que el default es la opción incluida y las alternativas tienen recargo.
+- **Riesgos**: ninguno relevante nuevo; se documenta que lo habitual es que la opción preseleccionada tenga recargo 0 (la incluida) y las alternativas recargo mayor que 0, sin imponerlo como regla.
 
 ### F6-D-4 — Cantidad, recargo y expansión de los hijos; profundidad máxima
 
 - **Decisión**: la cantidad del hijo (1 a 10) y su recargo (mayor o igual a 0) se definen en la estructura, no en el body; los slots fijos se expanden en el servidor sin envío del cliente; un combo no puede ser hijo de otro combo (profundidad máxima 2, validada al guardar y al pedir).
-- **Situación actual**: PENDING. D8 reservó `combo_child` con cantidad = cantidad del hijo × cantidad del combo (`catalogo-avanzado-f5-diseno.md:128`); el CHECK `parent < line` no limita profundidad en la base (`019:105`).
+- **Situación actual**: APPROVED. D8 reservó `combo_child` con cantidad = cantidad del hijo × cantidad del combo (`catalogo-avanzado-f5-diseno.md:128`); el CHECK `parent < line` no limita profundidad en la base (`019:105`).
 - **Causa**: hay que fijar quién define la cantidad del hijo, si el body envía los hijos fijos y cómo se garantiza la profundidad 2 que F5 diseñó.
 - **Alternativas**: (a) cantidad y recargo en la estructura, expansión automática de fijos, hijos solo `simple` — recomendado; (b) cantidad elegida por el cliente por hijo (estilo `max_quantity` de F5): más flexible pero agrega una dimensión al body, al carrito y a la clave canónica sin pedido concreto del plan; (c) hijos fijos enviados explícitamente en el body (todo selección, sin expansión): uniforme con F5-D-6 pero convierte la composición cerrada en "configuración" del cliente, infla el body y el carrito, y invalida carritos abiertos ante cualquier cambio de composición; (d) permitir combos como hijos (profundidad 3): el esquema lo tolera pero rompe el modelo reservado por F5 y multiplica líneas y complejidad de UI; (e) no cambiar: viola el alcance.
 - **Recomendación**: (a). La composición fija es definición del producto (como una receta), no una elección: expandirla en el servidor es determinista y auditable porque la estructura es la fuente de verdad; la distinción con F5-D-6 (el servidor no completa *selecciones* faltantes) se mantiene: los slots de elección sí exigen envío explícito.
@@ -304,7 +303,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-5 — Agotado y disponibilidad de los hijos
 
 - **Decisión**: regla de combo no disponible (sección 6): hijo fijo agotado o fuera de franja bloquea el combo; en slots de elección se filtran los items agotados y el combo se bloquea si no se alcanza `min_select`; se aplica igual en catálogo (ocultar por agotado en servidor, atenuar por horario en cliente) y en `placeOrder` (409 `child_unavailable`).
-- **Situación actual**: PENDING. Lo único por local es `product_store_sold_out` (D10, `017_menus.sql:57-64`); `findCatalog` excluye productos agotados (`postgre-product.repository.ts:104`) y `findProducts` exige menú (`postgre-order.repository.ts:15-26`).
+- **Situación actual**: APPROVED. Lo único por local es `product_store_sold_out` (D10, `017_menus.sql:57-64`); `findCatalog` excluye productos agotados (`postgre-product.repository.ts:104`) y `findProducts` exige menú (`postgre-order.repository.ts:15-26`).
 - **Causa**: el plan exige resolver el tema (`catalogo-avanzado.md:121`): un hijo agotado o fuera de franja deja el combo inconsistente si no hay regla.
 - **Alternativas**: (a) combo no disponible, sin venta parcial ni reemplazo — recomendado; (b) ofrecer el combo sin el hijo: rompe el precio cerrado y la composición; (c) reemplazo automático o elegido: entidad de reglas nueva, sin pedido concreto; (d) ignorar la disponibilidad del hijo: el local recibiría pedidos que no puede preparar; (e) no cambiar: el tema queda sin resolver y el combo se vende inconsistente.
 - **Recomendación**: (a). Es la regla más simple que mantiene la consistencia entre catálogo y pedido, reutiliza los mecanismos de F2/F4 (agotado por local, franjas, fases excluyentes) y no agrega entidades.
@@ -315,7 +314,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-6 — Validación y precio en el servidor; errores y topes
 
 - **Decisión**: orden de cálculo de la sección 5; 400 `INVALID_OPTIONS` extendido con razones de hijo/slot y `child_index`; 409 `child_unavailable`; tope de 500 líneas totales conservado con conteo extendido (hijos fijos expandidos + elegidos + opciones); topes de estructura 8 slots × 20 items, cantidad de hijo 1 a 10.
-- **Situación actual**: PENDING. `placeOrder` valida opciones y calcula vigente + deltas (`place-order.ts:110-241`); `MAX_ORDER_LINES = 500` (`order-limits.ts:2`); F5 dejó anotado que el tope podría quedar chico para combos y se revisa en F6 (`catalogo-avanzado-f5-analisis.md:273`).
+- **Situación actual**: APPROVED. `placeOrder` valida opciones y calcula vigente + deltas (`place-order.ts:110-241`); `MAX_ORDER_LINES = 500` (`order-limits.ts:2`); F5 dejó anotado que el tope podría quedar chico para combos y se revisa en F6 (`catalogo-avanzado-f5-analisis.md:273`).
 - **Causa**: RNF-001 exige que el servidor sea la única fuente del precio y de la validez; hay que fijar qué es 400 vs 409 y si el tope de líneas alcanza.
 - **Alternativas**: (a) lo propuesto — recomendado; (b) código nuevo `INVALID_COMBO` separado de `INVALID_OPTIONS`: dos superficies de error para violaciones análogas, más manejo en el cliente; (c) subir el tope a 1000 líneas: barato en la base pero duplica el peor caso de respuesta y de partes de WhatsApp sin evidencia de necesidad (un pedido realista de 10 combos con 3 hijos y 2 opciones por hijo son ~100 líneas); (d) el servidor completa defaults de slots: body implícito, menos auditable (contradice F5-D-6); (e) no cambiar: cobra de menos o de más y acepta combos inválidos.
 - **Recomendación**: (a). Mantiene el patrón de fases excluyentes y una sola superficie de error estructural; el tope de 500 sigue siendo una guarda razonable con los topes de estructura propuestos y se revisa con uso real.
@@ -326,7 +325,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-7 — Catálogo público: estructura inline y ETag
 
 - **Decisión**: `combo` inline en el catálogo público con slots e items (nombre e imagen del hijo, franjas del hijo y de su categoría), solo items no agotados, combos bloqueados por agotado excluidos, orden canónico, lecturas por lote y ETag intacto.
-- **Situación actual**: PENDING. El catálogo no tiene estructura de combo (`get-public-catalog.use-case.ts:24-30`); el payload no depende del tiempo y el ETag es SHA-1 del cuerpo (`public-catalog.controller.ts:26`).
+- **Situación actual**: APPROVED. El catálogo no tiene estructura de combo (`get-public-catalog.use-case.ts:24-30`); el payload no depende del tiempo y el ETag es SHA-1 del cuerpo (`public-catalog.controller.ts:26`).
 - **Causa**: el cliente necesita la composición y las reglas para mostrar y configurar el combo sin idas extra; hay que preservar el fetch único y el presupuesto de perf.
 - **Alternativas**: (a) inline con topes — recomendado; (b) endpoint lazy de estructura por combo: rompe el fetch único y agrega una ida por combo (mismo argumento que F5-D-9); (c) evaluar el horario de los hijos en el servidor: metería tiempo en el payload y rompería la estabilidad del ETag (contradice F2/F3); (d) no enviar franjas de hijos y validar solo al confirmar: el catálogo mostraría combos disponibles que el servidor rechaza, inconsistente con la nota del plan; (e) no cambiar: el cliente no puede mostrar ni configurar combos.
 - **Recomendación**: (a). Mismo patrón que `prices` y `option_groups` (F3/F5): datos inline, sin tiempo, orden determinista, lecturas por lote.
@@ -337,7 +336,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-8 — Backoffice: combo embebido en /products y borrado protegido
 
 - **Decisión**: la estructura del combo se administra en `POST`/`PATCH /products` (reemplazo atómico bajo el `FOR UPDATE` existente), sin módulo ni permisos nuevos (reutiliza `products:*`); `DELETE /products/:id` de un hijo en uso responde 409 `PRODUCT_IN_COMBO_USE` (FK `RESTRICT`).
-- **Situación actual**: PENDING. El producto se edita con reemplazo de conjuntos bajo lock (`postgre-product.repository.ts:252-291`); el borrado de producto hoy solo cascadea (`docs/api.md:687-688`); F5-N1 protegió los grupos en uso con `RESTRICT` + 409.
+- **Situación actual**: APPROVED. El producto se edita con reemplazo de conjuntos bajo lock (`postgre-product.repository.ts:252-291`); el borrado de producto hoy solo cascadea (`docs/api.md:687-688`); F5-N1 protegió los grupos en uso con `RESTRICT` + 409.
 - **Causa**: hay que definir la superficie de administración del combo y qué pasa al borrar un producto referenciado como hijo.
 - **Alternativas**: (a) embebido en `/products` con `RESTRICT` y 409 — recomendado; (b) módulo `/combos` con permisos `combos:*`: duplica la superficie de un recurso que D1 define como producto y parte la edición en dos pantallas; (c) `CASCADE` al borrar el hijo: el combo pierde un hijo en silencio y puede quedar imposible de pedir (mismo argumento que F5-N1 descartó para grupos); (d) permitir el borrado y dejar el item huérfano: rompe la integridad de la estructura; (e) no cambiar: sin administración de combos.
 - **Recomendación**: (a). El combo es un producto (D1): se edita donde se edita el producto, con los permisos existentes; el borrado protegido sigue el precedente de F5-N1 y de categorías con productos.
@@ -348,7 +347,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-9 — Consumidores: WhatsApp, detalle, métricas y Mercado Pago
 
 - **Decisión**: WhatsApp con hijos indentados y opciones de hijo a profundidad 2 (formato exacto al diseño); detalle de backoffice y autopedido con tres niveles (`orderRows` 0/1/2); métricas mantienen el filtro `line_type = 'product'` (el combo aparece, los hijos no; atribución recursiva diferida); `items_count` y Mercado Pago sin cambios.
-- **Situación actual**: PENDING. `formatLine` trata `combo_child` como línea plana (`whatsapp-message.ts:51-58`); `orderRows` limita profundidad a 1 (`option-rules.ts:307-329`); `TOP_PRODUCTS_SQL` filtra `product` (`postgre-metrics.repository.ts:52`); MP envía un único item (C4).
+- **Situación actual**: APPROVED. `formatLine` trata `combo_child` como línea plana (`whatsapp-message.ts:51-58`); `orderRows` limita profundidad a 1 (`option-rules.ts:307-329`); `TOP_PRODUCTS_SQL` filtra `product` (`postgre-metrics.repository.ts:52`); MP envía un único item (C4).
 - **Causa**: hay que definir cómo ven los combos los consumidores existentes sin romper pedidos viejos ni el cobro.
 - **Alternativas**: (a) lo propuesto — recomendado; (b) contar hijos en top productos (cantidad sí, revenue no): mezcla unidades de productos sueltos con componentes de combos y confunde el reporte; (c) atribución recursiva del revenue del combo a los hijos: más correcto contablemente, mucho más complejo (prorrateo del precio cerrado), queda para después igual que en F5; (d) no cambiar consumidores: hijos invisibles en WhatsApp y detalle, combos planos; (e) cambiar MP a items discriminados: rompe C4 y no aporta (el total ya incluye todo).
 - **Recomendación**: (a). Reutiliza los patrones de F5 (indentación, filtro de métricas, snapshot) y mantiene MP intacto; la limitación de atribución se documenta igual que en F5.
@@ -359,7 +358,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-10 — Carrito y autopedido: identidad compuesta con hijos
 
 - **Decisión**: `CartLine` gana `children` canónicos; identidad = producto + opciones + hijos; `priceCents` congela el unitario completo (base vigente + recargos de hijos + deltas de todos los niveles); reevaluación contra catálogo y reloj; `parseCart` acepta carritos viejos; hoja con composición, slots y modificadores por hijo; tarjeta "Desde" derivada; confirm maneja los errores nuevos.
-- **Situación actual**: PENDING. El carrito identifica por producto + opciones (`cart-rules.ts:40-43`), congela y reevalúa base + deltas (`:135-152`), y la hoja solo renderiza grupos F5 (`product-detail-sheet.tsx:167-249`).
+- **Situación actual**: APPROVED. El carrito identifica por producto + opciones (`cart-rules.ts:40-43`), congela y reevalúa base + deltas (`:135-152`), y la hoja solo renderiza grupos F5 (`product-detail-sheet.tsx:167-249`).
 - **Causa**: el combo es una línea compuesta: dos configuraciones distintas del mismo combo no deben fusionarse y el precio congelado debe incluir todos los niveles.
 - **Alternativas**: (a) lo propuesto — recomendado; (b) entidad de carrito separada para combos: dos carritos que mantener sincronizados y un total partido; (c) no reevaluar combos (precio congelado siempre): el cliente vería precios viejos hasta confirmar (el servidor cobra el vigente, pero la UX es peor que el patrón F3/F5); (d) no cambiar: los combos no se pueden configurar ni pedir desde el autopedido.
 - **Recomendación**: (a). Extiende los patrones de F5 sin mecanismo nuevo; el servidor sigue siendo la fuente del cobro (RNF-001).
@@ -370,7 +369,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ### F6-D-11 — Partición en entregas y tamaño
 
 - **Decisión**: cuatro entregas: E1 script `020` + backend completo + tests; E2 backoffice mobile; E3 autopedido mobile; E4 documentación. Tamaño total estimado XL (confirma el plan), con E1 L-XL, E2 L, E3 L, E4 S-M.
-- **Situación actual**: PENDING. F5 usó E1–E4 con el mismo criterio (`catalogo-avanzado-f5-analisis.md:319-337`); el plan estima F6 en XL (`catalogo-avanzado.md:59`).
+- **Situación actual**: APPROVED. F5 usó E1–E4 con el mismo criterio (`catalogo-avanzado-f5-analisis.md:319-337`); el plan estima F6 en XL (`catalogo-avanzado.md:59`).
 - **Causa**: F6 toca esquema, contrato de producto, catálogo, pedido y todos los consumidores, más la UI de configuración anidada; conviene una entrega de docs explícita por el volumen de contratos.
 - **Alternativas**: (a) E1–E4 como se propone — recomendado; (b) tres entregas con docs dentro de E3 (patrón F4): E3 quedaría muy grande; (c) partir E1 en "esquema + estructura" y "pedidos + consumidores": el backend queda a medias entre entregas y los tests de integridad se demoran; (d) una sola entrega: revisión imposible.
 - **Recomendación**: (a). Orden de despliegue: `020` a mano antes del backend nuevo; el body es aditivo (items sin `children` siguen válidos para productos simples y para combos fijos, que el servidor expande), así que un cliente viejo puede pedir combos fijos pero no configurables; se recomienda desplegar E1–E3 juntas para que la experiencia sea completa.
@@ -378,7 +377,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 - **Impacto**: planificación; F7 arranca después de F6 validada (dependencia de entidades completas, `catalogo-avanzado.md:60`).
 - **Riesgos**: E1 es la de mayor blast radius (place-order + catálogo + consumidores); si E2/E3 se demoran, los combos configurables quedan imposibles de pedir desde el cliente viejo (despliegue conjunto mitiga); los combos fijos degradan mejor que los grupos obligatorios de F5 porque el servidor expande la composición.
 
-## 10. Partición en entregas (detalle propuesto, sujeto a F6-D-11)
+## 10. Partición en entregas (APROBADA en F6-D-11)
 
 | Entrega | Contenido | Tamaño |
 | --- | --- | --- |
@@ -434,7 +433,7 @@ Formato de escalamiento: Decisión / Situación actual / Causa / Alternativas (i
 ## 13. Supuestos explícitos (SUPUESTOS, a confirmar)
 
 1. F5 está implementada y commiteada (verificado en `git log`: `e795e20`, `8d9cd23`, `7294c85`); F6 se analiza sobre ese código. El script `019` se asume aplicado en la base de desarrollo (aplicación manual documentada, `docs/modelo-datos.md:1096`); `020` lo asume.
-2. "Upgrade" del plan se interpreta como adicional monetario sobre el combo (modificador F5), no como reemplazo físico del hijo; se escala en F6-D-3.
+2. "Upgrade" del plan se interpreta como slot de elección con opción preseleccionada (`is_default`), no como modificador F5 ni como reemplazo físico del hijo — RESUELTO en F6-D-3 (aprobada con modificación).
 3. La cantidad del hijo la define el comercio en la estructura (1 a 10), no el cliente al pedir; se escala en F6-D-4. Si el negocio quiere cantidad libre por hijo, se reabre.
 4. Un combo no puede ser hijo de otro combo (profundidad máxima 2); el plan excluye modificadores anidados y el modelo de F5 reservó profundidad 2 (`catalogo-avanzado-f5-analisis.md:120-121`).
 5. Los hijos cuelgan del tenant (como el catálogo tras F4/D2); lo único por local sigue siendo el agotado (D10). No hay estructura de combo por local ni por menú (el combo se ofrece por menú como cualquier producto; sin override por menú, patrón F5-D-8).

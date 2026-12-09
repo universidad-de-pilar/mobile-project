@@ -95,6 +95,8 @@ Códigos de error de orden, nombre y composición de categorías por menú del c
 
 Códigos de error de variantes y modificadores del catálogo avanzado F5 (sin RF): `OPTION_GROUP_NOT_FOUND` (**404**) cuando el grupo no existe o es de otro comercio; `OPTION_GROUP_IN_USE` (**409**) cuando se borra un grupo asignado a algún producto; `INVALID_OPTION_GROUP` (**422**, `details: { "rule" }` con `min_select_gt_max_select`, `single_max_select`, `variant_rules` o `multiple_defaults`) cuando la forma es válida pero una regla semántica del grupo no se cumple; `VARIANT_GROUP_ALREADY_ASSIGNED` (**422**) cuando un producto recibiría un segundo grupo `variant` (al asignarlo o al pasar otro grupo asignado a `variant`). Los errores de **forma** del grupo y de su asignación —nombre vacío o de más de 80, `kind`/`selection_type` fuera de la lista, `min_select`/`max_select` fuera de 0..20 y 1..20, más de 20 opciones, `price_delta` que no cumple la regex de dinero, `max_quantity` fuera de 1..10, `option_id` no UUID o repetido, un `option_id` que no pertenece al grupo en el `PATCH`, `option_groups` con más de 10 ids o repetido— responden **400 sin `code`**. En los pedidos, `INVALID_OPTIONS` (**400**, con `details` por línea) y `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"` se detallan en la sección 11.
 
+Códigos de error de combos y sus hijos del catálogo avanzado F6 (sin RF): `INVALID_COMBO` (**422**, `details[]` con `reason` = `child_is_combo`, `self_reference`, `combo_without_slots`, `fixed_slot_items`, `fixed_slot_rules`, `min_greater_than_max` o `multiple_defaults`, más `slot_index`/`item_index`/`product_id` cuando aplica) cuando la estructura es válida en forma pero viola una regla semántica; `PRODUCT_IN_COMBO_USE` (**409**, `details: { "combo_count": n }`) al borrar un producto hijo en uso o al cambiarlo a `combo`; `PRODUCT_NOT_FOUND` (**404**) cuando un hijo del combo no existe o es de otro comercio. Los errores de **forma** del combo —`kind` fuera de la lista, más de 8 slots o 20 items por slot, nombre de slot inválido, `min_select`/`max_select` fuera de 0..20 y 1..20, `quantity` fuera de 1..10, `price_delta` que no cumple la regex de dinero, `slot_id`/`slot_item_id` repetido o ajeno, `combo: null` en el `PATCH`, `simple` con una estructura con al menos un slot— responden **400 sin `code`**. En los pedidos, `INVALID_OPTIONS` suma las razones `slot_item_not_found`, `slot_item_not_assigned`, `slot_missing`, `slot_selection_min`, `slot_selection_max`, `slot_item_duplicated`, `slot_not_found` y `slot_duplicated` (con `child_index`/`slot_id`) y `PRODUCTS_UNAVAILABLE` suma `reason: "child_unavailable"`; se detallan en la sección 11.
+
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
 
 ### 1.5 Paginación, fechas y dinero
@@ -631,13 +633,14 @@ Esquema `Product`:
 ```json
 { "product_id": "7c2b…", "category_id": "3f1a…", "name": "Agua 500 ml",
   "description": "Sin gas", "price": "1500.00", "image_url": "/media/c1a2…/products/8e9f….webp",
-  "sku": "AGUA-500", "tags": ["sin_tacc", "nuevo"],
+  "sku": "AGUA-500", "product_type": "simple", "tags": ["sin_tacc", "nuevo"],
   "slots": [ { "days": 31, "start": "12:00", "end": "15:00" }, { "days": 31, "start": "20:00", "end": "23:00" } ],
   "prices": [ { "amount": "1200.00", "from": "2026-12-01", "to": "2026-12-31", "slots": [ { "days": 31, "start": "12:00", "end": "15:00" } ] } ],
   "option_groups": [ { "group_id": "4e9b…", "name": "Tamaño", "kind": "variant", "selection_type": "single",
                        "min_select": 1, "max_select": 1,
                        "options": [ { "option_id": "8f1a…", "name": "Grande", "price_delta": "500.00",
                                       "is_default": true, "max_quantity": 1, "is_active": true, "sort_order": 0 } ] } ],
+  "combo": null,
   "sold_out": false,
   "created_at": "…", "updated_at": "…" }
 ```
@@ -645,6 +648,8 @@ Esquema `Product`:
 `image_url` es `null` si el producto no tiene imagen. `sku` es `null` solo en productos anteriores a esta regla; se exige al editarlos. `tags` es un arreglo de códigos de etiqueta ordenado por `tags.sort_order` (vacío si el producto no tiene etiquetas); la etiqueta, el icono y el color de cada código se resuelven con `GET /tags` (sección 6) o con el mapa `tags` del catálogo público (sección 11). Una etiqueta inactiva ya asignada se sigue devolviendo. `slots` son las franjas de disponibilidad del producto (forma y semántica en 1.7), ordenadas por `days`, `start`, `end`; `[]` significa sin restricción horaria. `price` sigue siendo el precio base; `prices` son los condicionados (forma y semántica en 1.8), ordenados con el criterio canónico y normalizados con las cuatro claves; `[]` significa solo el base.
 
 `option_groups` son los grupos asignados al producto (catálogo avanzado F5, sección 6.3), completos y con sus opciones **incluidas las inactivas** para poder editarlas; `[]` = producto sin grupos. El orden es el del producto (`product_option_groups.sort_order`) y las opciones van por `sort_order` y `option_id`. El campo viaja en el listado y en el detalle (el alta de órdenes del backoffice lee los grupos de `GET /products?store_id`). El único grupo `variant` que admite un producto es una convención de la asignación, no una columna: lo valida el servidor al guardar.
+
+`product_type` es `simple` (producto común, valor por defecto) o `combo` (producto compuesto por hijos, catálogo avanzado F6). El tipo **fijo o configurable** de un combo no se guarda: se deriva de sus slots (con al menos un slot `choice` es configurable; con todos `fixed` es fijo). `combo` es la estructura del combo completa con slots e items y con el nombre de cada hijo ya resuelto; es `null` en los productos simples y en un combo sin slots. La forma, las reglas y los errores están en la sección 6.4. Un combo se administra como un producto: reutiliza `products:*`, no hay módulo ni permisos nuevos.
 
 El producto es del **tenant**: no tiene `store_id`, `is_available` ni `sort_order` (sección 1.9). `sold_out` es un estado por local y **solo** viaja cuando el listado se consulta con `store_id`; `GET /products/:productId`, el alta y la edición no lo incluyen.
 
@@ -677,15 +682,17 @@ El producto es del **tenant**: no tiene `store_id`, `is_available` ni `sort_orde
 | `slots` | arreglo de franjas, opcional (ausente o `null` = producto sin franjas; máximo 50) |
 | `prices` | arreglo de precios condicionados, opcional (ausente o `null` = solo el base; máximo 20, con hasta 10 franjas cada uno; ver 1.8) |
 | `option_groups` | arreglo de ids de grupo del tenant, opcional (ausente = producto sin grupos); máximo 10, sin repetidos y a lo sumo un grupo `variant`; el orden del arreglo es el `sort_order` del producto |
+| `product_type` | `simple` o `combo`, opcional; ausente = `simple` (o `combo` si viaja `combo` con slots) |
+| `combo` | estructura del combo, opcional (sección 6.4); ausente o `null` = sin estructura. `product_type: "combo"` sin estructura responde 422 |
 
-- Respuesta **201**: `Product` con `image_url: null`, las franjas, los precios y los grupos enviados, y sin `sold_out`. La imagen se sube aparte (`PUT /products/:id/image`). El alta no exige `store_id` ni aplica el tope de 200: el producto nace fuera de todo menú y se publica agregándolo con `PUT /menus/:id/items`.
-- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 400 por más de 10 grupos o el mismo grupo repetido; 404 `CATEGORY_NOT_FOUND` (categoría inexistente o de otro comercio) o `OPTION_GROUP_NOT_FOUND` (algún grupo no existe o es de otro comercio); 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8) o `VARIANT_GROUP_ALREADY_ASSIGNED` (dos grupos `variant`).
+- Respuesta **201**: `Product` con `image_url: null`, las franjas, los precios, los grupos y la estructura enviados, y sin `sold_out`. La imagen se sube aparte (`PUT /products/:id/image`). El alta no exige `store_id` ni aplica el tope de 200: el producto nace fuera de todo menú y se publica agregándolo con `PUT /menus/:id/items`.
+- Errores: 400 precio o monto condicionado menor o igual a 0, o con más de 2 decimales; 400 de validación de precios (forma, fecha de calendario inexistente, monto malformado, más de 20 precios o 10 franjas); 400 `TAG_NOT_FOUND`, `TAG_INACTIVE`, `TAG_DUPLICATED` o `TOO_MANY_TAGS` (ver 1.4); 400 de validación de franjas (forma o más de 50); 400 por más de 10 grupos o el mismo grupo repetido; 400 de forma del combo (sección 6.4: nombre de slot o `price_delta` inválido, `quantity` fuera de 1..10, más de 8 slots o 20 items por slot, `slot_id`/`slot_item_id` repetido, `simple` con una estructura con al menos un slot); 404 `CATEGORY_NOT_FOUND` (categoría inexistente o de otro comercio), `OPTION_GROUP_NOT_FOUND` (algún grupo no existe o es de otro comercio) o `PRODUCT_NOT_FOUND` (un hijo del combo no existe o es de otro comercio); 409 `SKU_ALREADY_EXISTS` (otro producto del comercio ya usa ese SKU); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT` o `SLOT_OVERLAP` (ver 1.8), `VARIANT_GROUP_ALREADY_ASSIGNED` (dos grupos `variant`) o `INVALID_COMBO` (sección 6.4).
 
 ### `PATCH /products/:productId`
-- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `sku`, `tags`, `slots`, `prices`, `option_groups` (mismas reglas, al menos uno); no acepta `store_id`, `is_available` ni `sort_order`. La categoría se valida contra el tenant. Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. `option_groups` también: ausente deja los grupos actuales, `[]` los quita todos, `null` responde 400 y el orden del arreglo pasa a ser el `sort_order` del producto. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas, etiquetas ni grupos. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. La disponibilidad por local **no** se edita acá: se marca con `PUT /products/:productId/stores/:storeId/availability`. Respuesta 200: `Product` sin `sold_out`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos, más de 10 grupos o un grupo repetido); 404 (`PRODUCT_NOT_FOUND`, `CATEGORY_NOT_FOUND` u `OPTION_GROUP_NOT_FOUND`); 409 `SKU_ALREADY_EXISTS`; 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT`, `SLOT_OVERLAP` o `VARIANT_GROUP_ALREADY_ASSIGNED`.
+- Permiso: `products:update`. RF-011, RF-013, HU-07, HU-08. Body: cualquiera de `category_id`, `name`, `description`, `price`, `sku`, `tags`, `slots`, `prices`, `option_groups`, `product_type`, `combo` (mismas reglas, al menos uno); no acepta `store_id`, `is_available` ni `sort_order`. La categoría se valida contra el tenant. Cuando viaja, `tags` reemplaza todo el conjunto (un arreglo vacío deja el producto sin etiquetas; una etiqueta inactiva ya asignada se puede conservar, pero no volver a agregar). Cuando viaja, `slots` reemplaza todo el conjunto en la misma transacción del producto: `[]` quita todas; ausente deja las actuales; `null` responde 400. `prices` sigue la misma regla: ausente deja los actuales, `[]` deja solo el base y `null` responde 400; el reemplazo de precios y sus franjas es atómico. `option_groups` también: ausente deja los grupos actuales, `[]` los quita todos, `null` responde 400 y el orden del arreglo pasa a ser el `sort_order` del producto. `combo` (sección 6.4) se reemplaza por conjunto bajo el mismo bloqueo: ausente deja la estructura actual, `null` responde 400, y un `combo` con slots reemplaza la estructura conservando la identidad de los slots e items que traen `slot_id`/`slot_item_id`. Cambiar `product_type` a `simple` borra la estructura en la misma transacción; un `combo` con slots pasa el producto a `combo`; `product_type: "combo"` sin estructura (o con `slots: []`) responde 422 `INVALID_COMBO`. La transacción bloquea la fila del producto (`SELECT ... FOR UPDATE`) antes de reemplazar, así que dos `PATCH` concurrentes no pueden mezclar precios, franjas, etiquetas, grupos ni la estructura del combo. Si el producto guardado no tiene SKU, el body debe incluir `sku`: 400 `SKU_REQUIRED`. La disponibilidad por local **no** se edita acá: se marca con `PUT /products/:productId/stores/:storeId/availability`. Respuesta 200: `Product` sin `sold_out`. Errores: 400 (`SKU_REQUIRED`, los cuatro códigos de etiquetas, la validación de franjas y la de precios incluidos, más de 10 grupos, un grupo repetido, o la forma del combo de la sección 6.4 incluido un `slot_id`/`slot_item_id` que no pertenece al producto); 404 (`PRODUCT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `OPTION_GROUP_NOT_FOUND` o un hijo del combo inexistente o de otro tenant); 409 `SKU_ALREADY_EXISTS` o `PRODUCT_IN_COMBO_USE` (cambiar a `combo` un producto que es hijo de otros combos); 422 `INVALID_PRICE`, `PRICE_OVERLAP`, `INVALID_SLOT`, `SLOT_OVERLAP`, `VARIANT_GROUP_ALREADY_ASSIGNED` o `INVALID_COMBO`.
 
 ### `DELETE /products/:productId`
-- Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen, sus etiquetas, franjas, precios y asignaciones de grupos de opciones (`CASCADE`) y lo quita de todos los menús y de sus filas de agotado (nuevos `ON DELETE CASCADE`). Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Errores: 404.
+- Permiso: `products:delete`. RF-011. Respuesta **204**. Borra también la imagen, sus etiquetas, franjas, precios, asignaciones de grupos de opciones (`CASCADE`) y, si es un combo, su estructura de slots e items (`CASCADE`); lo quita de todos los menús y de sus filas de agotado (nuevos `ON DELETE CASCADE`). Los pedidos anteriores conservan nombre y precio (snapshot en `order_items`). Un producto **hijo de un combo** no se borra: 409 `PRODUCT_IN_COMBO_USE` con `details: { "combo_count": 2 }` (FK `ON DELETE RESTRICT` de la estructura); hay que quitarlo de todos los combos primero. Errores: 404 `PRODUCT_NOT_FOUND`; 409 `PRODUCT_IN_COMBO_USE`.
 
 ### `PUT /products/:productId/stores/:storeId/availability`
 - Permiso: `products:availability` (nuevo; `root`, `owner` y `employee`). Marca o desmarca el producto como **agotado** en un local (sección 1.9). Es la única operación del catálogo que el empleado puede escribir, y solo en sus locales asignados (F4-N1).
@@ -929,6 +936,67 @@ Una variante debe ser `selection_type: "single"` con `min_select: 1` y `max_sele
 ### `DELETE /option-groups/:groupId`
 - Permiso: `option_groups:delete`. Respuesta **204**. Un grupo asignado a algún producto no se borra: 409 `OPTION_GROUP_IN_USE` (FK `ON DELETE RESTRICT` en `product_option_groups.group_id`) y las asignaciones quedan intactas; hay que desasignarlo de todos sus productos primero. Un grupo sin asignaciones se borra con sus opciones (`CASCADE`). Errores: 404 `OPTION_GROUP_NOT_FOUND`; 409 `OPTION_GROUP_IN_USE`.
 
+## 6.4 Backoffice: combos y sus hijos (`product_type`, `combo`)
+
+Catálogo avanzado F6 (sin RF). Un **combo** es un producto (`product_type: "combo"`) compuesto por hijos, que son otros productos **simples** del mismo tenant. La estructura vive en dos tablas de tenant (`combo_slots` y `combo_slot_items`, `docs/modelo-datos.md` 6.26 y 6.27) y se lee y se escribe embebida en `Product` como `combo`; no hay módulo ni permisos nuevos (se reutiliza `products:*`).
+
+Hay dos clases de slot:
+
+- **`fixed`**: composición cerrada. Un único hijo con su `quantity` y su `price_delta`; el servidor lo **expande** al registrar el pedido, así que el cliente no elige producto. El nombre del slot se autocompleta con el nombre del hijo.
+- **`choice`**: el cliente elige items **distintos** entre `min_select` y `max_select` (cuenta items, no cantidades, igual que F5). Cada item trae su `quantity` (unidades del hijo por unidad del combo) y su `price_delta`.
+
+El **upgrade** ("agrandar") no es un modificador de F5: es un slot `choice` con un item marcado `is_default`, que el cliente ve preseleccionado y puede cambiar por otro con recargo. A lo sumo **un** `is_default` por slot; el servidor no completa selecciones (la pre-selección es del cliente). Los grupos de F5 siguen pudiendo asignarse al combo (modificadores genéricos) y a cada hijo (sus propios modificadores).
+
+El **precio** del combo es su precio vigente F3 más los recargos: el `price_delta` de cada hijo elegido o fijo (por su cantidad) y el delta de las opciones de cada hijo y del combo. El precio base de un hijo (`products.price`) **no se cobra** dentro del combo: cambiar el precio del hijo suelto no cambia el combo.
+
+Esquema (`combo` en `Product`):
+
+```json
+"combo": {
+  "slots": [
+    { "slot_id": "a1b2…", "name": "Hamburguesa", "kind": "fixed", "min_select": 1, "max_select": 1, "sort_order": 0,
+      "items": [ { "slot_item_id": "c3d4…", "product_id": "e5f6…", "name": "Hamburguesa", "quantity": 1,
+                   "price_delta": "0.00", "is_default": true, "sort_order": 0 } ] },
+    { "slot_id": "b2c3…", "name": "Papas", "kind": "choice", "min_select": 1, "max_select": 1, "sort_order": 1,
+      "items": [
+        { "slot_item_id": "d4e5…", "product_id": "f6a7…", "name": "Papas medianas", "quantity": 1,
+          "price_delta": "0.00", "is_default": true, "sort_order": 0 },
+        { "slot_item_id": "e5f6…", "product_id": "a7b8…", "name": "Papas grandes", "quantity": 1,
+          "price_delta": "300.00", "is_default": false, "sort_order": 1 } ] }
+  ]
+}
+```
+
+| Campo | Regla |
+| --- | --- |
+| `slots` | hasta 8; el orden del arreglo es el `sort_order` (0-based) |
+| `slots[].slot_id` | UUID opcional; identifica un slot existente en el `PATCH` (sin id se crea; el ausente se borra) |
+| `slots[].name` | texto 1 a 80, se recorta; obligatorio en `choice`; en `fixed` lo fija el servidor con el nombre del hijo |
+| `slots[].kind` | `fixed` o `choice` |
+| `slots[].min_select` | entero 0 a 20; ausente = 1 en `fixed` y 0 en `choice`; `fixed` fuerza 1 |
+| `slots[].max_select` | entero 1 a 20; ausente = 1; `fixed` fuerza 1; `min_select <= max_select` |
+| `slots[].items` | hasta 20 items; en `fixed`, exactamente 1. Un slot `choice` puede guardarse sin items: si es obligatorio (`min_select >= 1`), el combo queda no pedible y se excluye del catálogo; si es opcional, se ofrece con el slot vacío |
+| `slots[].items[].slot_item_id` | UUID opcional; identifica un item existente de **ese** slot (sin id se crea; el ausente se borra) |
+| `slots[].items[].product_id` | UUID de un producto `simple` del tenant; no puede ser el propio combo (auto-referencia) ni un combo |
+| `slots[].items[].quantity` | entero 1 a 10; ausente = 1. Es la cantidad del hijo **por unidad del combo** |
+| `slots[].items[].price_delta` | dinero (ver 1.5) mayor o igual a 0; ausente = `"0.00"`; `0` = hijo incluido |
+| `slots[].items[].is_default` | booleano; ausente = `false`; a lo sumo uno por slot |
+
+- **Lectura:** `GET /products` (listado) y `GET /products/:productId` devuelven `combo` completo, con el nombre de cada hijo resuelto y los slots e items en orden canónico (`sort_order` y luego `slot_id`/`slot_item_id`). `combo` es `null` en los productos simples.
+- **Escritura:** `POST` con `product_type: "combo"` exige `combo` con al menos un slot; `product_type: "simple"` (o ausente) con una estructura con al menos un slot responde 400 (un `combo` con `slots: []` sin `product_type` se acepta como `simple` sin estructura). En el alta los ids no aplican (todo se crea): un `slot_id`/`slot_item_id` enviado responde 400 sin `code`. `PATCH` reemplaza la estructura por conjunto bajo el `FOR UPDATE` del producto: sin `combo` no cambia; un `combo` con `slots: []` solo se acepta cuando el producto queda `simple` (quita la estructura), mientras que en un combo responde 422 `INVALID_COMBO` (`combo_without_slots`). Un `slot_id`/`slot_item_id` que no pertenece a este combo (o a este slot) responde 400 sin `code`.
+- **Profundidad máxima 2:** un combo no puede ser hijo de otro combo. Cambiar a `combo` un producto que ya es hijo responde 409 `PRODUCT_IN_COMBO_USE` con `details: { "combo_count": n }`.
+- **Errores de forma** (400 sin `code`): `kind` desconocido, más de 8 slots o 20 items por slot, nombre de slot inválido, `min_select`/`max_select` fuera de rango, `quantity` fuera de 1..10, `price_delta` inválido, `slot_id`/`slot_item_id` repetido o ajeno, `simple` con una estructura con al menos un slot.
+- **Errores semánticos** (422 `INVALID_COMBO` con un objeto por problema en `details`; `slot_index` e `item_index` son 0-based):
+
+```json
+{ "statusCode": 422, "message": "The combo structure is invalid", "error": "Unprocessable Entity",
+  "code": "INVALID_COMBO",
+  "details": [ { "reason": "child_is_combo", "slot_index": 1, "item_index": 0, "product_id": "a7b8…" } ] }
+```
+
+  `reason` es `child_is_combo` (un hijo es combo), `self_reference` (el combo se referencia a sí mismo), `combo_without_slots` (combo sin estructura; sin `slot_index`), `fixed_slot_items` (slot `fixed` con más de un item), `fixed_slot_rules` (slot `fixed` con reglas distintas de 1/1), `min_greater_than_max` o `multiple_defaults` (más de un `is_default` en un slot).
+- **404** `PRODUCT_NOT_FOUND`: un hijo no existe o es de otro tenant. **409** `PRODUCT_IN_COMBO_USE`: el producto es hijo de otros combos y se intenta borrar o pasar a `combo`.
+
 ## 7. Backoffice: biblioteca de medios y playlists (`/content`, `/playlists`)
 
 La biblioteca y las playlists son **del tenant**, no de un local: un medio se sube una vez y se reutiliza en muchas playlists, y una playlist se asigna a pantallas de cualquier local del tenant (sección 8). Todo se filtra por el `tenant_id` del contexto; un id de otro tenant responde 404.
@@ -1134,7 +1202,9 @@ Esquema `OrderSummary` (lista):
 
 `status_changed_by` es el `user_id` de quien hizo el último cambio, `null` si aún no hubo cambios. `product_id` puede ser `null` si el producto se borró o si la línea es una opción (`line_type: "option"`).
 
-Las líneas llegan en orden `line_number`, que es **depth-first**: cada producto y, a continuación, sus opciones; el cliente indenta la hija bajo su `parent_line_number` y antepone `group_name` (por ejemplo "Tamaño: Grande"). `line_type` es `product`, `option` o `combo_child` (este último queda reservado sin uso). `group_name` es el snapshot del nombre del grupo, `option_id` la opción de origen —pasa a `null` si se borra la opción— y el nombre y el precio de la opción viajan en `product_name` y `unit_price`. Un pedido anterior a F5 se lee como hoy: líneas `product` con `parent_line_number`, `group_name` y `option_id` en `null`. `items_count` del listado y del detalle cuenta solo líneas `product` (las opciones no son ítems del pedido).
+Las líneas llegan en orden `line_number`, que es **depth-first**: cada producto, a continuación sus hijos de combo y las opciones de cada hijo, y después las opciones propias del producto; el cliente indenta cada línea bajo su `parent_line_number` y antepone `group_name` cuando existe (por ejemplo "Tamaño: Grande"). `line_type` es `product` (padre), `combo_child` (hijo de un combo) u `option` (opción elegida del producto o de un hijo). `group_name` es el snapshot del nombre del grupo, `option_id` la opción de origen —pasa a `null` si se borra la opción— y el nombre y el precio de la opción viajan en `product_name` y `unit_price`. Un pedido anterior a F5 se lee como hoy: líneas `product` con `parent_line_number`, `group_name` y `option_id` en `null`. `items_count` del listado y del detalle cuenta solo líneas `product` (las opciones y los hijos de combo no son ítems del pedido).
+
+Un pedido con combos tiene tres niveles: la línea `product` del combo, una línea `combo_child` por hijo (con `product_id` del hijo, nombre snapshot, `unit_price` = recargo y `quantity` = cantidad del hijo × cantidad del combo) y, bajo cada hijo, sus `option`. Las líneas `combo_child` no guardan `slot_id`/`slot_item_id`: la trazabilidad fina al item de la estructura se pierde si el combo se edita, pero el snapshot del pedido queda completo.
 
 ### 9.1 `GET /orders`
 - Permiso: `orders:read`. RF-031, HU-21.
@@ -1245,7 +1315,7 @@ Query:
 - `previous` tiene la misma forma que `summary` y mide la **misma porción transcurrida** del período anterior: `len = to - from`, extremo superior `min(to, ahora)` y nunca anterior a `from`, ventana `[from - len, extremo - len)`. Así "hoy hasta las 11:00" se compara con "ayer hasta las 11:00" y no con el día completo; un rango enteramente futuro deja `previous` vacío en vez de invertido.
 - Dinero y proporciones viajan como **cadena** (`"123450.00"`, `"0.0667"` con 4 decimales); conteos y segundos son números. `avg_ticket` es `null` sin ventas; `cancellation_rate` es `null` si no hay pedidos; `delivery_seconds_avg` es `null` si no hay pedidos entregados. `revenue` siempre lleva dos decimales (`"0.00"` en un período sin ventas).
 - Los arreglos de detalle son **dispersos**: solo traen los días, horas, orígenes y productos con datos (no rellenan ceros). `origin` es `backoffice` si la orden tiene `created_by` (la cargó un usuario desde `POST /orders`, sección 9.6), si no `qr` si el pedido se originó en una pantalla y `no_qr` si `source_screen_id` es `null`. `created_by` tiene prioridad sobre `source_screen_id`.
-- `top_products` devuelve hasta **10** productos, ordenados por cantidad descendente; a igual cantidad por ingresos descendentes y, si persiste el empate, por nombre. El nombre es el snapshot de `order_items.product_name`. Desde F5 solo cuenta líneas `line_type = 'product'`: las opciones no aparecen como productos ni inflan cantidades, y el revenue por producto es el de las líneas padre (los recargos de opciones no se atribuyen al producto).
+- `top_products` devuelve hasta **10** productos, ordenados por cantidad descendente; a igual cantidad por ingresos descendentes y, si persiste el empate, por nombre. El nombre es el snapshot de `order_items.product_name`. Desde F5 solo cuenta líneas `line_type = 'product'`: las opciones no aparecen como productos ni inflan cantidades, y el revenue por producto es el de las líneas padre (los recargos de opciones no se atribuyen al producto). Desde F6 un combo aparece como el producto vendido, con su precio vigente × cantidad; sus líneas `combo_child` y las opciones de los hijos tampoco se atribuyen (misma limitación documentada de F5).
 - Período sin ventas:
 
 ```json
@@ -1279,14 +1349,15 @@ Query:
 | Campo | Regla |
 | --- | --- |
 | `store_id` | UUID de un local activo del tenant, obligatorio. El empleado solo puede usar sus locales asignados |
-| `items`, `options`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders`: 1 a 50 líneas de producto —el mismo `product_id` puede repetirse con opciones distintas—, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres |
+| `items`, `options`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders`: 1 a 50 líneas de producto —el mismo `product_id` puede repetirse con una configuración distinta—, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres |
+| `items[].children` | hijos de un combo (sección 11): `{ slot_item_id, options? }` para elegir un item de un slot `choice` o `{ slot_id, options? }` para configurar los modificadores de un hijo `fixed`; ausente = `[]` |
 
 - Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
-- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, valida las opciones elegidas, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001) más los recargos de las opciones, toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, expande los slots fijos del combo, valida los slots de elección, las opciones elegidas (del combo y de cada hijo) y la disponibilidad de los hijos, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001) más los recargos de las opciones y de los hijos, toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
 - La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
 - No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
 - Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
-- Errores: 400 de validación; 400 `INVALID_OPTIONS` (selección de opciones inválida, con `details` por línea; sección 11); 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, fuera de horario → `"out_of_schedule"`, u opción desactivada → `"option_unavailable"` con `option_id`; misma regla que el autopedido).
+- Errores: 400 de validación; 400 `INVALID_OPTIONS` (selección de opciones o de hijos de combo inválida, con `details` por línea; sección 11); 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, fuera de horario → `"out_of_schedule"`, opción desactivada → `"option_unavailable"` con `option_id`, hijo de combo no disponible → `"child_unavailable"` con `child_product_id` y `child_name`; misma regla que el autopedido).
 
 ### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`, credenciales de Mercado Pago)
 
@@ -1403,7 +1474,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 ### `GET /public/stores/:storeSlug/catalog`
 - Auth: `@Public()`. RF-014, RF-025, RF-026, HU-09, HU-16, HU-17.
-- Respuesta 200: solo los productos del **menú** del local y tenant resueltos que no están **agotados** en ese local, agrupados por categoría derivada de esos productos, con el **nombre y el orden efectivos del menú** (`COALESCE(menu_categories.display_name, categories.name)` y `COALESCE(menu_categories.sort_order, categories.sort_order)`); las categorías sin productos ofrecidos no aparecen; hasta 200 productos por menú. Un local sin menú devuelve catálogo vacío.
+- Respuesta 200: solo los productos del **menú** del local y tenant resueltos que no están **agotados** en ese local (y los combos no bloqueados por un hijo no disponible o un slot sin mínimo), agrupados por categoría derivada de esos productos, con el **nombre y el orden efectivos del menú** (`COALESCE(menu_categories.display_name, categories.name)` y `COALESCE(menu_categories.sort_order, categories.sort_order)`); las categorías sin productos ofrecidos no aparecen; hasta 200 productos por menú. Un local sin menú devuelve catálogo vacío.
 
 ```json
 {
@@ -1430,7 +1501,8 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
             { "group_id": "5a0c…", "name": "Quitar ingredientes", "kind": "modifier", "selection_type": "multiple",
               "min_select": 0, "max_select": 3,
               "options": [ { "option_id": "1b2c…", "name": "Sin cebolla", "price_delta": "0.00",
-                             "is_default": false, "max_quantity": 1, "sort_order": 0 } ] } ] }
+                             "is_default": false, "max_quantity": 1, "sort_order": 0 } ] } ],
+          "combo": null }
       ] }
   ],
   "tags": {
@@ -1453,8 +1525,38 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 `products[].option_groups` son los grupos de opciones asignados al producto (catálogo avanzado F5, sección 6.3), con la forma `ProductOptionGroup` (sin `created_at`/`updated_at` y sin `is_active` en cada opción): `[]` = producto sin grupos. Se envía **solo lo asignado al producto** y **solo las opciones activas**; un grupo cuyas opciones están todas inactivas viaja con `"options": []` y el cliente avisa que el producto no se puede pedir si el grupo es obligatorio. El orden es determinista: grupos por `product_option_groups.sort_order` y `group_id`, opciones por `sort_order` y `option_id`. El cliente deriva "desde" cuando algún grupo tiene `kind: "variant"`; el precio base sigue siendo el de referencia y el delta se suma al elegir la opción.
 
+`products[].combo` es la estructura del combo (catálogo avanzado F6, sección 6.4); es `null` en los productos simples:
+
+```json
+"combo": {
+  "slots": [
+    { "slot_id": "a1b2…", "name": "Hamburguesa", "kind": "fixed", "min_select": 1, "max_select": 1, "sort_order": 0,
+      "items": [ { "slot_item_id": "c3d4…", "product_id": "e5f6…", "name": "Hamburguesa", "image_url": null, "quantity": 1,
+                   "price_delta": "0.00", "is_default": true, "sort_order": 0,
+                   "slots": [], "category_slots": [], "option_groups": [] } ] },
+    { "slot_id": "b2c3…", "name": "Papas", "kind": "choice", "min_select": 1, "max_select": 1, "sort_order": 1,
+      "items": [
+        { "slot_item_id": "d4e5…", "product_id": "f6a7…", "name": "Papas medianas", "image_url": "/media/…", "quantity": 1,
+          "price_delta": "0.00", "is_default": true, "sort_order": 0,
+          "slots": [], "category_slots": [ { "days": 127, "start": "09:00", "end": "23:00" } ],
+          "option_groups": [ { "group_id": "5a0c…", "name": "Aderezos", "kind": "modifier", "selection_type": "single",
+                               "min_select": 1, "max_select": 1,
+                               "options": [ { "option_id": "9e0f…", "name": "Cheddar", "price_delta": "100.00",
+                                              "is_default": true, "max_quantity": 1, "sort_order": 0 } ] } ] },
+        { "slot_item_id": "e5f6…", "product_id": "a7b8…", "name": "Papas grandes", "image_url": null, "quantity": 1,
+          "price_delta": "300.00", "is_default": false, "sort_order": 1,
+          "slots": [], "category_slots": [], "option_groups": [] } ] }
+  ]
+}
+```
+
+- Se envía **solo lo asignado al combo** y **solo los items cuyo producto no está agotado en ese local**; un combo bloqueado por agotado (un hijo `fixed` agotado o con un grupo F5 obligatorio sin opciones activas, o un slot `choice` cuyos items disponibles no alcanzan `min_select`) **se excluye del catálogo**, igual que un producto agotado, y una categoría que queda sin productos visibles no se expone. El nombre y la imagen del hijo salen del producto; el precio base del hijo **no** viaja ni se cobra (el combo cobra su precio más los `price_delta`).
+- `slots` y `category_slots` de cada item son las franjas F2 del hijo y de su categoría para que el cliente evalúe el horario con su reloj; el payload no lleva campos de tiempo. `option_groups` de cada item son los grupos F5 asignados al hijo, con el mismo filtrado que `option_groups` del producto: solo las opciones activas y sin `is_active` en el payload; un grupo con todas sus opciones inactivas viaja con `"options": []` (F6-N8). Permite ofrecer los modificadores de un hijo que no se vende suelto.
+- Orden canónico determinista: slots por `sort_order` y `slot_id`, items por `sort_order` y `slot_item_id`.
+- El cliente deriva "Desde" cuando algún item de elección tiene `price_delta` mayor que 0 o el combo tiene un grupo `variant` (misma convención que F5).
+
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el orden o el nombre propio de sus categorías, el agotado por local, el catálogo, las franjas, los precios condicionados, los grupos de opciones (nombre, reglas, opciones o asignación), las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, las categorías viajan por `COALESCE(menu_categories.sort_order, categories.sort_order)`, `categories.name`, `category_id`; los productos por `menu_items.sort_order`, `name`, `product_id`; los grupos por `sort_order` de la asignación y `group_id`, sus opciones por `sort_order` y `option_id`; y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el orden o el nombre propio de sus categorías, el agotado por local, el catálogo, las franjas, los precios condicionados, los grupos de opciones (nombre, reglas, opciones o asignación), la estructura de un combo o los datos de sus hijos (nombre, imagen, franjas, opciones o agotado), las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, las categorías viajan por `COALESCE(menu_categories.sort_order, categories.sort_order)`, `categories.name`, `category_id`; los productos por `menu_items.sort_order`, `name`, `product_id`; los grupos por `sort_order` de la asignación y `group_id`, sus opciones por `sort_order` y `option_id`; los slots de un combo por `sort_order` y `slot_id`, sus items por `sort_order` y `slot_item_id`; y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `GET /public/payment-methods`
@@ -1471,7 +1573,11 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "items": [ { "product_id": "7c2b…", "quantity": 2,
                "options": [ { "option_id": "8f1a…", "quantity": 1 } ] },
              { "product_id": "7c2b…", "quantity": 1,
-               "options": [ { "option_id": "7c3d…", "quantity": 1 }, { "option_id": "1b2c…", "quantity": 2 } ] } ],
+               "options": [ { "option_id": "7c3d…", "quantity": 1 }, { "option_id": "1b2c…", "quantity": 2 } ] },
+             { "product_id": "3f2a…", "quantity": 2,
+               "options": [ { "option_id": "e0a1…", "quantity": 1 } ],
+               "children": [ { "slot_id": "a1b2…", "options": [ { "option_id": "b3c4…", "quantity": 1 } ] },
+                             { "slot_item_id": "e5f6…", "options": [ { "option_id": "9e0f…", "quantity": 1 } ] } ] } ],
   "customer_name": "Ana",
   "note": "Sin hielo",
   "source_screen_id": "d4e5…",
@@ -1482,12 +1588,16 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 | Campo | Regla |
 | --- | --- |
-| `items` | arreglo de 1 a 50 líneas de producto, obligatorio (carrito vacío: 400). El mismo `product_id` puede repetirse si las opciones configuradas difieren (catálogo avanzado F5) |
+| `items` | arreglo de 1 a 50 líneas de producto, obligatorio (carrito vacío: 400). El mismo `product_id` puede repetirse si la configuración (opciones e hijos) difiere (catálogo avanzado F5/F6) |
 | `items[].product_id` | UUID de un producto del local |
 | `items[].quantity` | entero de **1 a 50** (RF-027) |
-| `items[].options` | arreglo opcional de opciones elegidas (ausente = `[]`); el grupo se infiere de la opción y no se envían precios |
+| `items[].options` | arreglo opcional de opciones elegidas del producto (ausente = `[]`); el grupo se infiere de la opción y no se envían precios |
 | `items[].options[].option_id` | UUID de una opción del tenant que pertenezca a un grupo asignado a ese producto |
 | `items[].options[].quantity` | entero de 1 a 10 (ausente = 1); el tope real lo impone `max_quantity` de la opción, validado por el servidor |
+| `items[].children` | arreglo opcional de hijos de un combo (ausente = `[]`): los `fixed` se expanden solos y solo se envían para configurar sus modificadores; de los slots `choice` se elige un item |
+| `items[].children[].slot_item_id` | UUID de un item de un slot `choice` **de ese combo**; exclusivo con `slot_id` |
+| `items[].children[].slot_id` | UUID de un slot `fixed` de ese combo; la entrada solo aporta `options` (el servidor expande el hijo igual); exclusivo con `slot_item_id` |
+| `items[].children[].options` | modificadores F5 del hijo (mismas reglas que `items[].options`); no son las opciones del combo, que van en `items[].options` |
 | `customer_name` | texto hasta **50** caracteres, opcional |
 | `note` | texto hasta **200** caracteres, opcional |
 | `source_screen_id` | UUID, opcional; el valor de `?src=` de la URL del QR. Si no existe, es de otro local/tenant o está desactivada, el pedido se guarda igual con origen `null` (no se bloquea al cliente) |
@@ -1497,8 +1607,9 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 | `location.accuracy` | número en metros, mayor o igual a 0 |
 
 - **Los precios no se envían ni se confían (integridad del pedido, RNF-001).** Cualquier `price`, `unit_price` o `total` que llegue en el body se descarta. El servidor, en una sola transacción: verifica que cada producto exista en el local y esté disponible; lee el precio **vigente** de cada producto (el condicionado que aplica en la fecha y hora local del local o, si ninguno, el base) y lo guarda como `unit_price`; calcula `line_total` y `total`; incrementa `tenants.last_order_number` para obtener `order_number`; guarda `orders` y `order_items` con estado `generada`; y arma el mensaje de WhatsApp. Un cambio de precio entre la confirmación del cliente y el alta no bloquea el pedido: se cobra el vigente al registrarlo.
-- **Opciones (catálogo avanzado F5).** Antes de calcular el precio, el servidor valida por línea que cada `option_id` exista, sea del tenant y pertenezca a un grupo asignado a ese producto; las reglas de cada grupo asignado (obligatorio cuando `min_select >= 1`, mínimo y máximo de opciones distintas); la cantidad por opción (1 a `max_quantity`, que también se lee de la base); que no haya una opción repetida en la línea; y que no haya dos líneas con la **misma configuración** (mismo `product_id` y mismo conjunto de opciones y cantidades, sin mirar el orden; la cantidad del padre no forma parte de la configuración). Los deltas que envíe el cliente se descartan: cada opción elegida se cobra como una línea hija de cantidad `cantidad_opción × cantidad_padre`, con el delta vigente. Las violaciones estructurales responden 400 `INVALID_OPTIONS` y no guardan nada (detalle abajo); una opción desactivada entre abrir el catálogo y confirmar responde 409 `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"`.
-- **Topes de líneas.** El body admite hasta 50 líneas de producto y el pedido hasta 500 líneas totales (padres más hijas de opción); más de 500 responde 400 `INVALID_OPTIONS` con `reason: "lines_limit"`. El servidor no limita la cantidad de líneas por producto: el tope de 50 lo aplica el cliente por configuración y el de 500 acota el total (deuda conocida de F5).
+- **Opciones (catálogo avanzado F5).** Antes de calcular el precio, el servidor valida por línea que cada `option_id` exista, sea del tenant y pertenezca a un grupo asignado a ese producto; las reglas de cada grupo asignado (obligatorio cuando `min_select >= 1`, mínimo y máximo de opciones distintas); la cantidad por opción (1 a `max_quantity`, que también se lee de la base); que no haya una opción repetida en la línea; y que no haya dos líneas con la **misma configuración** (mismo `product_id`, mismas opciones y mismos hijos, sin mirar el orden; la cantidad del padre no forma parte de la configuración). Los deltas que envíe el cliente se descartan: cada opción elegida se cobra como una línea hija de cantidad `cantidad_opción × cantidad_padre`, con el delta vigente. Las violaciones estructurales responden 400 `INVALID_OPTIONS` y no guardan nada (detalle abajo); una opción desactivada entre abrir el catálogo y confirmar responde 409 `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"`.
+- **Combos (catálogo avanzado F6).** El combo debe estar en el menú del local y no agotado; sus hijos **no** se validan contra el menú (un hijo puede no venderse suelto). El servidor expande los slots `fixed` de la estructura vigente (no se elige producto ni se envía precio ni cantidad) y, si la línea trae `{ slot_id, options }`, usa esa entrada solo para los modificadores del hijo. De los slots `choice`, cada `slot_item_id` debe existir, ser del tenant y pertenecer a un slot de elección **de ese combo**, sin repetidos, y la cantidad de items distintos debe quedar entre `min_select` y `max_select`. Las opciones de un hijo se validan contra los grupos F5 del hijo; un hijo `fixed` con un grupo obligatorio y sin entrada (o sin la opción obligatoria) es 400. Los precios, deltas y cantidades de hijos del body se descartan: la línea del combo cobra su precio vigente y cada hijo se cobra por su `price_delta` × `quantity` del item × cantidad del combo, con el delta de cada opción multiplicado por la cantidad de su línea padre. Un campo extra en `children` (por ejemplo `product_id`, `price_delta` o `quantity`) se descarta por la lista blanca del `ValidationPipe`, igual que los montos del cliente (F6-N9): la entrada se acepta y el hijo sale siempre de la estructura, pero no reemplaza al hijo fijo. Solo se rechaza con 400 cuando la entrada no trae `slot_item_id` ni `slot_id`, o trae ambos.
+- **Topes de líneas.** El body admite hasta 50 líneas de producto y el pedido hasta 500 líneas totales, contando la expansión real: por línea, la del producto más sus opciones, y por cada hijo (fijo expandido o elegido) su línea más las opciones del hijo; más de 500 responde 400 `INVALID_OPTIONS` con `reason: "lines_limit"`. El servidor no limita la cantidad de líneas por producto: el tope de 50 lo aplica el cliente por configuración y el de 500 acota el total (deuda conocida de F5).
 - Se registra el pedido **aunque el local no tenga `whatsapp_number`** (RF-029, RF-030).
 - **Verificación de ubicación (RF-037, R2).** Si el local tiene ubicación guardada (RF-036), antes de guardar el servidor valida `location`: la precisión debe ser de `LOCATION_MAX_ACCURACY_M` (100 m) o mejor y la distancia (Haversine) entre `location` y la ubicación del local debe ser de `ORDER_MAX_DISTANCE_M` (100 m) o menos; a exactamente 100 m se acepta. Son constantes del servidor (valor propuesto), sin configuración por local. Si el local no tiene ubicación guardada, la verificación no se aplica y `location` se ignora. Las coordenadas se usan solo para la verificación: no se guardan en la orden ni se registran en logs. Limitación conocida: el GPS del cliente puede falsearse; el control disuade pedidos remotos, no garantiza presencia.
 - Respuesta **201**:
@@ -1540,6 +1651,30 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 
 `items` trae las líneas jerárquicas en orden depth-first: cada línea `product` con su precio vigente y, a continuación, una línea `option` por opción elegida, con `parent_line_number`, `group_id`, `group_name`, `option_id`, `product_id: null`, el nombre de la opción en `product_name` y el delta en `unit_price`; la `quantity` de la hija es la cantidad por unidad del padre multiplicada por la del padre. `total` es la suma de `line_total` de todas las líneas (padre más hijas) calculada en centavos enteros, así que el delta de la variante se cobra una sola vez y en la hija. La respuesta del alta es la única que incluye `group_id`; el detalle del backoffice (9.2) solo trae `group_name` y `option_id`.
 
+Un pedido con un combo de cantidad 2 (hamburguesa fija, papas grandes con cheddar y un modificador del propio combo) devuelve tres niveles de líneas:
+
+```json
+"items": [
+  { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
+    "group_id": null, "option_id": null, "product_id": "3f2a…", "product_name": "Combo Mediodía",
+    "unit_price": "4500.00", "quantity": 2, "line_total": "9000.00" },
+  { "line_number": 2, "line_type": "combo_child", "parent_line_number": 1, "group_name": null,
+    "group_id": null, "option_id": null, "product_id": "e5f6…", "product_name": "Hamburguesa",
+    "unit_price": "0.00", "quantity": 2, "line_total": "0.00" },
+  { "line_number": 3, "line_type": "combo_child", "parent_line_number": 1, "group_name": null,
+    "group_id": null, "option_id": null, "product_id": "a7b8…", "product_name": "Papas grandes",
+    "unit_price": "300.00", "quantity": 2, "line_total": "600.00" },
+  { "line_number": 4, "line_type": "option", "parent_line_number": 3, "group_name": "Aderezos",
+    "group_id": "5a0c…", "option_id": "9e0f…", "product_id": null, "product_name": "Cheddar",
+    "unit_price": "100.00", "quantity": 2, "line_total": "200.00" },
+  { "line_number": 5, "line_type": "option", "parent_line_number": 1, "group_name": "Extras",
+    "group_id": "7a1b…", "option_id": "e0a1…", "product_id": null, "product_name": "Bacon",
+    "unit_price": "50.00", "quantity": 2, "line_total": "100.00" }
+]
+```
+
+La línea `combo_child` lleva el `product_id` del hijo, el nombre snapshot, el `price_delta` del item en `unit_price` y `quantity` = cantidad del item × cantidad del combo; sus opciones cuelgan de la línea del hijo con `quantity` = cantidad de la opción × cantidad de la línea hija (opción × item × combo). Las opciones propias del combo cuelgan de la línea `product`. Las líneas `combo_child` no llevan `slot_id` ni `slot_item_id`: la estructura no se guarda en `order_items`.
+
 `payment` refleja lo guardado: `method` es el medio elegido (o `null` si el comercio no ofrece ninguno) y `status` arranca en `pendiente`. Cuando hay un medio, el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`; sin medio, la línea se omite y el pedido se cobra en el local.
 
 `checkout_url` (HU-33, entrega 3) es la URL del checkout de Mercado Pago cuando el medio es `mercadopago` y Mercado Pago creó la orden; en cualquier otro caso es `null` (efectivo, sin medio, Mercado Pago no conectado/sin secreto o Mercado Pago caído al crear). La orden queda **siempre** en `generada` con el pago `pendiente`; el pago se confirma recién con el webhook o el estado público (11.2/11.3). Si `checkout_url` es `null`, el cliente paga en el local.
@@ -1557,6 +1692,14 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
 ```
 
   `line_index` es el índice de la línea del body (**0-based**) y falta en los errores de todo el pedido. `reason` es `option_not_found` (la opción no existe o es de otro tenant), `option_not_assigned` (existe, pero su grupo no está asignado a ese producto; si el grupo no está asignado a ningún producto del pedido, la opción tampoco se carga y se informa `option_not_found`), `group_missing` (un grupo obligatorio no tiene ninguna opción elegida, incluida la variante), `selection_min` o `selection_max` (se eligieron menos o más opciones distintas que `min_select` o `max_select`), `quantity_range` (la cantidad de la opción no es un entero entre 1 y `max_quantity`), `option_duplicated` (la misma opción dos veces en la línea), `line_duplicated` (dos líneas con el mismo producto y la misma configuración exacta) o `lines_limit` (más de 500 líneas totales, sin `line_index`). Los detalles de opción traen `option_id` y los de grupo, `group_id`.
+
+  Con combos (F6), `details` suma `child_index` (índice 0-based de la entrada en `children[]`, ausente en los errores del combo o de la línea) y `slot_id`. Las razones propias de los hijos son `slot_item_not_found` (el `slot_item_id` no existe o es de otro tenant), `slot_item_not_assigned` (pertenece a otro slot o combo; también cuando el hijo de la estructura no existe o no es simple), `slot_missing` (slot `choice` obligatorio sin selección), `slot_selection_min` o `slot_selection_max` (cantidad de items distintos fuera de rango), `slot_item_duplicated` (item repetido) y, para entradas de hijo `fixed`, `slot_not_found` (no es un slot `fixed` de ese combo) y `slot_duplicated` (entrada repetida). Las opciones de un hijo reutilizan las razones de F5 con `child_index`/`slot_id`; un hijo `fixed` con un grupo obligatorio sin entrada o sin la opción obligatoria informa `group_missing`/`selection_min`. Una entrada de `children` con `slot_item_id` y `slot_id` a la vez, o con ninguno, responde 400 sin `code`. Un producto simple que recibe `children` (con entradas bien formadas) responde 400 `INVALID_OPTIONS` (`slot_item_not_assigned` o `slot_not_found`). `line_duplicated` usa la clave canónica con las opciones **y** los hijos (items y entradas de hijo fijo, ordenados), así que dos líneas con la misma configuración exacta y otra cantidad del padre son duplicado, y cambiar cualquier hijo u opción las distingue.
+
+```json
+{ "statusCode": 400, "message": "Hay opciones invalidas en el pedido", "error": "Bad Request",
+  "code": "INVALID_OPTIONS",
+  "details": [ { "line_index": 0, "child_index": 0, "slot_item_id": "e5f6…", "reason": "slot_item_not_assigned" } ] }
+```
   - 404 `TENANT_NOT_FOUND` / `STORE_NOT_FOUND`.
   - 400 `PAYMENT_METHOD_REQUIRED` (HU-33): el comercio ofrece varios medios y el body no trae `payment_method`. No se guarda nada.
   - 400 `PAYMENT_METHOD_NOT_OFFERED` (HU-33): `payment_method` no es un medio ofrecido por el comercio; `details: { "payment_method": "mercadopago" }`. No se guarda nada.
@@ -1569,10 +1712,11 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
 ```json
 { "statusCode": 409, "message": "Hay productos que ya no están disponibles", "error": "Conflict",
   "code": "PRODUCTS_UNAVAILABLE",
-  "details": [ { "product_id": "7c2b…", "name": "Milanesa", "reason": "out_of_schedule" } ] }
+  "details": [ { "product_id": "3f2a…", "name": "Combo Mediodía", "reason": "child_unavailable",
+                 "child_product_id": "a7b8…", "child_name": "Papas grandes" } ] }
 ```
 
-  `reason` es `unavailable` (está en el menú del local pero agotado en él), `not_found` (no está en el menú del local; en ese caso no hay `name`), `out_of_schedule` (está en el menú y no agotado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría) u `option_unavailable` (una opción elegida se desactivó entre abrir el catálogo y confirmar; trae además `option_id`). Un mismo `details` solo trae razones de la fase que falló: primero menú y agotado, después la estructura de las opciones (400) y al final la opción inactiva y el horario. `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
+  `reason` es `unavailable` (está en el menú del local pero agotado en él), `not_found` (no está en el menú del local; en ese caso no hay `name`), `out_of_schedule` (está en el menú y no agotado, pero ahora cae fuera de la intersección de sus franjas con las de su categoría), `option_unavailable` (una opción elegida —del producto o de un hijo de combo— se desactivó entre abrir el catálogo y confirmar; trae además `option_id`) o `child_unavailable` (un hijo de combo está agotado en el local o fuera de sus franjas F2, o un slot `choice` no alcanza `min_select` con los items disponibles). `child_unavailable` trae `child_product_id` y `child_name` del hijo bloqueante, incluido el caso en que el slot queda bajo el mínimo por un item no disponible; solo identifica el combo sin hijo cuando no hay un hijo individual bloqueante, es decir, cuando `min_select` supera la cantidad de items de la estructura (por ejemplo, un slot sin items). Un mismo `details` solo trae razones de la fase que falló: primero menú y agotado del producto, después la estructura de las opciones y los hijos (400) y al final la opción inactiva, el horario y los hijos no disponibles (409). `out_of_schedule` se evalúa en la zona horaria del local, con borde `[start, end)` por minuto: a las `08:00` exactas con franja 08:00–12:00 está dentro; a las `12:00` exactas, fuera. Los pedidos del backoffice (`POST /orders`) devuelven el mismo código y los mismos `reason`.
 - Limitación conocida: no hay clave de idempotencia; un doble envío crea dos pedidos. La web deshabilita el botón mientras espera. El control de abuso (límite de solicitudes por IP) es R2.
 
 #### 11.1 Armado del mensaje de WhatsApp (RF-034)
@@ -1588,11 +1732,13 @@ Pago: Efectivo                   <- solo en la parte 1; "Pago: Mercado Pago" seg
                                  <- línea en blanco
 2 x Agua 500 ml — $3.000,00      <- una línea por ítem: "{cantidad} x {nombre} — {line_total}"
   + Grande ×2 — $1.000,00        <- hija con recargo: "  + {nombre} ×{cantidad} — {line_total}" (F5-N2)
-1 x Agua 500 ml — $1.500,00
-  · Mediana — $0,00              <- hija sin recargo: "  · {nombre} — {line_total}"
-  · Sin cebolla — $0,00
+1 x Combo Mediodía — $4.500,00
+  1 x Hamburguesa — $0,00        <- hijo de combo: "  {cantidad} x {nombre} — {line_total}" (F6-N2)
+  1 x Papas grandes — $300,00
+    · Cheddar — $0,00            <- opción de un hijo: un nivel más adentro (cuatro espacios)
+  + Bacon ×1 — $50,00            <- opción del combo: mismo nivel que F5 (dos espacios)
                                  <- línea en blanco
-Total: $5.500,00                 <- solo en la última parte
+Total: $8.850,00                 <- solo en la última parte
 ```
 
 Reglas de división:
@@ -1601,7 +1747,7 @@ Reglas de división:
 2. Si el texto completo cabe en 1500 caracteres sale una sola parte con encabezado `Pedido #123`.
 3. Si no cabe, se prueba con M = 2, 3, ... partes y se toma el primer M para el que el reparto resulta en M partes como máximo. Cada parte lleva el encabezado `Pedido #123 — parte i/M`, que cuenta dentro de su límite.
 4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, local, cliente, nota y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem.** La línea `Total` va al final de la última parte; si no entra en ella, abre una parte nueva.
-5. Las líneas de opción van indentadas con dos espacios bajo su producto (`+` y la cantidad si el recargo es mayor que 0, `·` si es 0) y son líneas propias: si no entran, pasan completas a la parte siguiente como cualquier ítem. Un pedido con muchas opciones genera más partes.
+5. Las líneas de opción van indentadas con dos espacios bajo su producto (`+` y la cantidad si el recargo es mayor que 0, `·` si es 0) y son líneas propias: si no entran, pasan completas a la parte siguiente como cualquier ítem. Las líneas `combo_child` van indentadas dos espacios bajo su combo con `{cantidad} x {nombre} — {line_total}` (el total de cada hijo es su recargo × cantidad, `$0,00` si está incluido) y las opciones de un hijo suman dos espacios más. Un pedido con combos genera más partes.
 6. `url` = `https://wa.me/<numero sin "+">?text=<encodeURIComponent(text)>`, por ejemplo número `+5491112345678` da `https://wa.me/5491112345678?text=...`. Tildes, `&` y saltos de línea quedan codificados.
 7. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.
 
@@ -1631,7 +1777,7 @@ Reglas de división:
 
 ## 12. Permisos
 
-Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`). El catálogo avanzado F4 (sin RF) siembra `menus:read`, `menus:create`, `menus:update` y `menus:delete` (solo `root` y `owner`) y `products:availability` (`root`, `owner` y `employee`) en `database/scripts/017_menus.sql`. El catálogo avanzado F5 (sin RF) siembra `option_groups:read`, `option_groups:create`, `option_groups:update` y `option_groups:delete` (solo `root` y `owner`) en `database/scripts/019_option_groups.sql`.
+Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, citado en `database/scripts/001_schema.sql`). Se usan con `@RequirePermissions('<codigo>')`; `PermissionsGuard` los lee de `roles_permissions` según el rol del usuario **en el tenant de la solicitud** (`users_tenants`) **más** sus permisos directos de `users_permissions` en ese tenant; `root` pasa siempre (sección 15, fila 4). Los códigos base se siembran en `database/scripts/001_schema.sql` (RF-007), `metrics:read` en `database/scripts/007_metrics_permissions.sql`, `users:read`, `users:update` y `platform:read` en `database/scripts/008_root_audit.sql` (R2), `catalog_theme:update` en `database/scripts/009_catalog_theme.sql` (R2, HU-31 sin RF), `orders:create` en `database/scripts/010_orders_created_by.sql` (R2, HU-32 sin RF; se otorga a `root`, `owner` y `employee`) y `payments:manage` en `database/scripts/011_payments_base.sql` (HU-33 sin RF; se otorga a `root` y `owner`). El catálogo avanzado F4 (sin RF) siembra `menus:read`, `menus:create`, `menus:update` y `menus:delete` (solo `root` y `owner`) y `products:availability` (`root`, `owner` y `employee`) en `database/scripts/017_menus.sql`. El catálogo avanzado F5 (sin RF) siembra `option_groups:read`, `option_groups:create`, `option_groups:update` y `option_groups:delete` (solo `root` y `owner`) en `database/scripts/019_option_groups.sql`. El catálogo avanzado F6 (sin RF) no siembra permisos: el combo se administra con `products:*` y el empleado lee su estructura (la necesita para cargar órdenes) con `products:read`.
 
 | Código | Endpoints | `owner` | `employee` |
 | --- | --- | --- | --- |
