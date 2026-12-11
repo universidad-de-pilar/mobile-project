@@ -210,7 +210,15 @@ export default function ScreenDetail() {
         </FormSection>
 
         <FormSection wide={wide} title="Televisor" description="Vinculá el televisor con su código o abrí el enlace en su navegador.">
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: tvOpen }} onPress={() => setTvOpen(!tvOpen)} style={styles.tvHead}>
+          {/* Queda local: flecha al final y sin padding ni hover, distinto de CollapsibleHeader. */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: tvOpen }}
+            // RNW 0.21 no traduce accessibilityState.expanded a aria-expanded.
+            aria-expanded={tvOpen}
+            onPress={() => setTvOpen(!tvOpen)}
+            style={styles.tvHead}
+          >
             <Text style={styles.value}>Conectar al televisor</Text>
             <Ionicons name={tvOpen ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.muted} />
           </Pressable>

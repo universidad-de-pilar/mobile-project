@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
+import { CollapsibleHeader } from '@/components/admin/collapsible-header';
 import { FieldGrid } from '@/components/admin/field-grid';
 import { FormSection, SaveBar } from '@/components/admin/form-section';
 import { ComboEditorSection, newSlotForm, slotFormFrom, type ComboSlotForm } from '@/components/admin/combo-editor-section';
@@ -559,21 +560,14 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
         return (
           <View key={p.id} style={styles.priceCard}>
             <View style={styles.priceHeader}>
-              <Pressable
-                accessibilityRole="button"
+              <CollapsibleHeader
+                variant="card"
+                expanded={open}
+                onToggle={() => togglePrice(p.id, forced)}
+                title={`Precio ${index + 1}`}
+                detail={summary}
                 accessibilityLabel={`Precio ${index + 1}: ${summary}${expired ? ', vencido' : ''}`}
-                accessibilityState={{ expanded: open }}
-                // RNW 0.21 no traduce accessibilityState.expanded a aria-expanded.
-                aria-expanded={open}
-                onPress={() => togglePrice(p.id, forced)}
-                style={({ hovered }) => [styles.priceToggle, hovered && styles.priceToggleHover]}
-              >
-                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
-                <Text style={styles.priceTitle}>{`Precio ${index + 1}`}</Text>
-                <Text numberOfLines={1} style={styles.priceSummary}>
-                  {summary}
-                </Text>
-              </Pressable>
+              />
               <View style={styles.priceHeaderActions}>
                 {expired ? (
                   <View style={styles.expiredBadge}>
@@ -952,20 +946,6 @@ const styles = StyleSheet.create({
   },
   priceHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
   priceHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
-  priceToggle: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 36,
-    marginLeft: -Spacing.xs,
-    paddingHorizontal: Spacing.xs,
-    borderRadius: Radius.sm,
-  },
-  priceToggleHover: { backgroundColor: Colors.subtle },
-  priceTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
-  priceSummary: { flex: 1, minWidth: 0, color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   fieldLabel: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: 13 },
   typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   confirmBox: {

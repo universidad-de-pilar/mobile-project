@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { HeaderCell, TABLE_ROW_PADDING, TableFrame, TableHeader } from '@/components/admin/data-table';
@@ -9,7 +9,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { fitGrid, useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { getPlatformMetrics, type PlatformMetrics } from '@/lib/admin-api';
 import { ApiError } from '@/lib/api';
@@ -34,15 +34,6 @@ const COLUMNS = {
 
 const dayMonth = (date: Date) =>
   `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
-
-// auto-fit colapsa las columnas vacías: con auto-fill, seis tarjetas dejan huecos.
-const fitGrid = (minColumn: number): ViewStyle =>
-  ({
-    display: 'grid',
-    gridTemplateColumns: `repeat(auto-fit, minmax(${minColumn}px, 1fr))`,
-    alignItems: 'start',
-    gap: Spacing.md,
-  }) as unknown as ViewStyle;
 
 /** Rango visible del período, en días locales: `"23/11 – 29/11"`. */
 function rangeLabel(period: PlatformMetrics['period']): string {

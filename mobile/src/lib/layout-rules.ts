@@ -9,6 +9,8 @@ export const BREAKPOINT_MEDIUM = 600;
 export const BREAKPOINT_EXPANDED = 900;
 export const BREAKPOINT_WIDE = 1280;
 
+/** Ancho del menú lateral del backoffice en pantalla ancha (`TabBar` vertical). */
+export const SIDEBAR_WIDTH = 232;
 /** Ancho del panel lateral de un formulario (`Layout.sidePanel`). */
 export const SIDE_PANEL_WIDTH = 320;
 /** Separación entre la columna principal y el panel lateral (igual a `Spacing.xl`). */

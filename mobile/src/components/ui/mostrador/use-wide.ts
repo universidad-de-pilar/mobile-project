@@ -1,12 +1,9 @@
 import { useCallback, useState } from 'react';
 import { Platform, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 
-import { breakpointFor, type Breakpoint } from '@/lib/layout-rules';
+import { SIDEBAR_WIDTH, breakpointFor, type Breakpoint } from '@/lib/layout-rules';
 
 import { Layout, Spacing } from './tokens';
-
-// Igual al ancho del menú lateral de tab-bar.tsx; mantener sincronizados.
-const SIDEBAR_WIDTH = 232;
 
 // Web only: native keeps the phone layout whatever the window size.
 export function useWide() {
@@ -53,6 +50,16 @@ export const wideGrid = (minColumn: number): ViewStyle =>
   ({
     display: 'grid',
     gridTemplateColumns: `repeat(auto-fill, minmax(${minColumn}px, 1fr))`,
+    alignItems: 'start',
+    gap: Spacing.md,
+  }) as unknown as ViewStyle;
+
+// auto-fit colapsa las columnas vacías: con auto-fill, pocas tarjetas, gráficos o tablas
+// dejan un tercio (o la mitad) del ancho sin usar en pantallas grandes. Solo web.
+export const fitGrid = (minColumn: number): ViewStyle =>
+  ({
+    display: 'grid',
+    gridTemplateColumns: `repeat(auto-fit, minmax(${minColumn}px, 1fr))`,
     alignItems: 'start',
     gap: Spacing.md,
   }) as unknown as ViewStyle;

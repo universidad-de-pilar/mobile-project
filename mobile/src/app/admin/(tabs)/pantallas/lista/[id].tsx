@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FormSection, formContent } from '@/components/admin/form-section';
+import { IconButton } from '@/components/admin/icon-button';
 import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { ShownOn } from '@/components/pantallas/shown-on';
@@ -247,21 +248,6 @@ export default function ListEditor() {
   );
 }
 
-function IconButton({ icon, label, disabled, onPress }: { icon: 'chevron-up' | 'chevron-down' | 'close'; label: string; disabled?: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={4}
-      style={({ hovered }) => [styles.icon, hovered && !disabled && styles.iconHover, disabled && styles.off]}
-    >
-      <Ionicons name={icon} size={18} color={Colors.ink} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   items: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
@@ -273,9 +259,6 @@ const styles = StyleSheet.create({
   itemName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   duration: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  icon: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
-  iconHover: { backgroundColor: Colors.subtle },
-  off: { opacity: 0.3 },
   start: { alignSelf: 'flex-start' },
   dangerText: { color: Colors.danger },
   panel: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.sm, backgroundColor: Colors.subtle },

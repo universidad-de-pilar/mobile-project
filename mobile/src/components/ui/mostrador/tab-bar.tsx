@@ -4,6 +4,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SIDEBAR_WIDTH } from '@/lib/layout-rules';
+
 import { useFocusRing } from './focus-ring';
 import { Colors, Fonts, Radius, Spacing, Typography } from './tokens';
 
@@ -95,7 +97,7 @@ const styles = StyleSheet.create({
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
   label: { fontFamily: Fonts.medium, fontSize: Typography.micro },
   side: {
-    width: 232,
+    width: SIDEBAR_WIDTH,
     backgroundColor: Colors.surface,
     borderRightWidth: 1,
     borderRightColor: Colors.border,

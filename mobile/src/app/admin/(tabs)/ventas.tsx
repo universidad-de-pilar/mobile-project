@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { BarChart } from '@/components/admin/bar-chart';
@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/mostrador/button';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { UnderlineTabs } from '@/components/ui/mostrador/underline-tabs';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { fitGrid, useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import { ApiError } from '@/lib/api';
 import { getSalesMetrics, type SalesMetrics } from '@/lib/admin-api';
@@ -38,16 +38,6 @@ const ORIGIN_LABELS: Record<string, string> = { qr: 'QR', no_qr: 'Sin QR', backo
 const ORIGIN_COLUMNS = { origin: { flex: 2 }, orders: { width: 72 }, revenue: { width: 104 } } as const;
 const PRODUCT_COLUMNS = { name: { flex: 2 }, quantity: { width: 72 }, revenue: { width: 104 } } as const;
 const PAYMENT_COLUMNS = { method: { flex: 2 }, orders: { width: 72 }, revenue: { width: 104 } } as const;
-
-// auto-fit colapsa las columnas vacías: con auto-fill, dos gráficos o tablas
-// dejan un tercio (o la mitad) del ancho sin usar en pantallas grandes.
-const fitGrid = (minColumn: number): ViewStyle =>
-  ({
-    display: 'grid',
-    gridTemplateColumns: `repeat(auto-fit, minmax(${minColumn}px, 1fr))`,
-    alignItems: 'start',
-    gap: Spacing.md,
-  }) as unknown as ViewStyle;
 
 const dayMonth = (date: Date) =>
   `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;

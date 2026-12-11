@@ -1,15 +1,15 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { Checkbox } from '@/components/admin/checkbox';
+import { CollapsibleHeader } from '@/components/admin/collapsible-header';
 import { FormSection, formContent } from '@/components/admin/form-section';
+import { IconButton } from '@/components/admin/icon-button';
 import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { Button } from '@/components/ui/mostrador/button';
-import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
@@ -654,34 +654,6 @@ export default function MenuEditor() {
   );
 }
 
-function IconButton({
-  icon,
-  label,
-  disabled,
-  onPress,
-}: {
-  icon: 'chevron-up' | 'chevron-down' | 'close' | 'trash-outline';
-  label: string;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const { focusProps, ringStyle } = useFocusRing();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={4}
-      {...focusProps}
-      style={({ hovered }) => [styles.icon, hovered && !disabled && styles.iconHover, ringStyle, disabled && styles.off]}
-    >
-      <Ionicons name={icon} size={18} color={Colors.ink} />
-    </Pressable>
-  );
-}
-
 /** Encabezado de una categoría del menú: plegado, flechas de orden y quitar. */
 function MenuCategoryHeader({
   name,
@@ -711,22 +683,18 @@ function MenuCategoryHeader({
   onMoveDown: () => void;
   onRemove: () => void;
 }) {
-  const { focusProps, ringStyle } = useFocusRing();
   const noun = count === 1 ? 'producto' : 'productos';
   return (
     <View style={styles.groupBar}>
-      <Pressable
-        accessibilityRole="button"
+      <CollapsibleHeader
+        variant="bar"
+        expanded={expanded}
+        onToggle={onToggle}
+        title={name}
+        detail={`${count} ${noun}`}
         accessibilityLabel={`${name}, ${count} ${noun}`}
-        accessibilityState={{ expanded }}
-        onPress={onToggle}
-        {...focusProps}
-        style={({ hovered }) => [styles.groupToggle, hovered && styles.groupHeadHover, ringStyle]}
-      >
-        <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
-        <Text style={styles.groupName}>{name}</Text>
-        <Text style={styles.groupCount}>{`${count} ${noun}`}</Text>
-      </Pressable>
+        style={styles.fill}
+      />
       {canUpdate && editable ? (
         <View style={styles.actions}>
           <IconButton icon="chevron-up" label={`Subir la categoría ${name}`} disabled={busy || !canMoveUp} onPress={onMoveUp} />
@@ -750,21 +718,17 @@ function MenuCategoryHeader({
 
 /** Encabezado plegable de una categoría: nombre, contador y flecha. */
 function GroupHeader({ name, count, expanded, onToggle }: { name: string; count: number; expanded: boolean; onToggle: () => void }) {
-  const { focusProps, ringStyle } = useFocusRing();
   const noun = count === 1 ? 'producto' : 'productos';
   return (
-    <Pressable
-      accessibilityRole="button"
+    <CollapsibleHeader
+      variant="bar"
+      expanded={expanded}
+      onToggle={onToggle}
+      title={name}
+      detail={`${count} ${noun}`}
       accessibilityLabel={`${name}, ${count} ${noun}`}
-      accessibilityState={{ expanded }}
-      onPress={onToggle}
-      {...focusProps}
-      style={({ hovered }) => [styles.groupHead, hovered && styles.groupHeadHover, ringStyle]}
-    >
-      <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
-      <Text style={styles.groupName}>{name}</Text>
-      <Text style={styles.groupCount}>{`${count} ${noun}`}</Text>
-    </Pressable>
+      style={styles.groupHead}
+    />
   );
 }
 
@@ -781,27 +745,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     backgroundColor: Colors.subtle,
   },
-  groupHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: Layout.minTouchTarget,
-    paddingHorizontal: Spacing.md,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.subtle,
-  },
-  groupToggle: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: Layout.minTouchTarget,
-    paddingHorizontal: Spacing.md,
-    borderRadius: Radius.sm,
-  },
-  groupHeadHover: { backgroundColor: Colors.border },
-  groupName: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
-  groupCount: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  groupHead: { backgroundColor: Colors.subtle },
+  fill: { flex: 1 },
   addBar: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   items: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
   item: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, backgroundColor: Colors.surface },
@@ -810,9 +755,6 @@ const styles = StyleSheet.create({
   info: { flex: 1, minWidth: 140, gap: 2 },
   itemName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  icon: { width: Layout.minTouchTarget, height: Layout.minTouchTarget, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
-  iconHover: { backgroundColor: Colors.subtle },
-  off: { opacity: 0.3 },
   checks: { gap: Spacing.xs },
   candidates: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, backgroundColor: Colors.surface, padding: Spacing.xs, gap: 2 },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },

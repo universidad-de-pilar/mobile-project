@@ -1,8 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
 import type { Dispatch, SetStateAction } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { Checkbox } from '@/components/admin/checkbox';
+import { CollapsibleHeader } from '@/components/admin/collapsible-header';
 import { FieldGrid } from '@/components/admin/field-grid';
 import { FormSection } from '@/components/admin/form-section';
 import { IconButton } from '@/components/admin/icon-button';
@@ -230,20 +230,14 @@ export function ComboEditorSection({
         return (
           <View key={slot.key} style={styles.comboCard}>
             <View style={styles.comboHeader}>
-              <Pressable
-                accessibilityRole="button"
+              <CollapsibleHeader
+                variant="card"
+                expanded={open}
+                onToggle={() => toggleSlot(slot.key, forced)}
+                title={summary}
+                titleLines={columns === 1 ? 2 : 1}
                 accessibilityLabel={summary}
-                accessibilityState={{ expanded: open }}
-                // RNW 0.21 no traduce accessibilityState.expanded a aria-expanded.
-                aria-expanded={open}
-                onPress={() => toggleSlot(slot.key, forced)}
-                style={({ hovered }) => [styles.slotToggle, hovered && styles.slotToggleHover]}
-              >
-                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
-                <Text numberOfLines={columns === 1 ? 2 : 1} style={styles.comboTitle}>
-                  {summary}
-                </Text>
-              </Pressable>
+              />
               <View style={styles.comboActions}>
                 <IconButton
                   icon="chevron-up"
@@ -512,19 +506,6 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bg,
   },
   comboHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
-  slotToggle: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 36,
-    marginLeft: -Spacing.xs,
-    paddingHorizontal: Spacing.xs,
-    borderRadius: Radius.sm,
-  },
-  slotToggleHover: { backgroundColor: Colors.subtle },
-  comboTitle: { flex: 1, minWidth: 0, color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   comboItemTitle: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.small },
   comboActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   comboItems: { gap: Spacing.md },

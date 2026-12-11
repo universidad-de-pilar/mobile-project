@@ -540,7 +540,7 @@ export default function AppearanceTab() {
             />
           </View>
         ) : (
-          <SaveBar message={formError} tone="error">
+          <SaveBar message={formError} tone="error" maxWidth={wide && editing ? Layout.page.formTwoPane : undefined}>
             <Button
               title="Descartar cambios"
               variant="secondary"
@@ -709,7 +709,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
     width: '100%',
-    maxWidth: 1200,
+    maxWidth: Layout.page.formTwoPane,
     alignSelf: 'center',
     padding: Layout.screenPadding,
     gap: Spacing.md,
@@ -724,7 +724,7 @@ const styles = StyleSheet.create({
   wideOptions: { flex: 1, minWidth: 280 },
   wideOptionsContent: { gap: Spacing.xl, paddingBottom: Spacing.xl },
   // ~462 = marco ideal de 430 + padding de la tarjeta. Se achica en ventanas chicas;
-  // el sidebar del backoffice ocupa 232 px antes de llegar a este contenedor.
+  // el sidebar del backoffice (SIDEBAR_WIDTH) ocupa su ancho antes de llegar a este contenedor.
   widePreview: {
     flexBasis: 462,
     flexGrow: 0,
