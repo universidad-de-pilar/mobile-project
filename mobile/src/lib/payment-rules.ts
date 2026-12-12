@@ -73,6 +73,10 @@ export function paymentErrorMessage(error: unknown, fallback = 'No se pudo actua
   return fallback;
 }
 
+/** Medios de pago: el efectivo elegido difiere del guardado (Mercado Pago se guarda aparte). */
+export const paymentMethodsDirty = (cash: boolean, config: { cash: { active: boolean } } | undefined): boolean =>
+  config ? cash !== config.cash.active : false;
+
 export type MercadoPagoConnection = 'none' | 'connected' | 'disconnected';
 
 /** Texto del estado de la conexión en Medios de pago. */

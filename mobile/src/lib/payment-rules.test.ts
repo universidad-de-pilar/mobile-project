@@ -6,6 +6,7 @@ import {
   paymentActions,
   paymentErrorMessage,
   paymentMethodLabel,
+  paymentMethodsDirty,
   paymentStatusLabel,
 } from './payment-rules';
 
@@ -138,5 +139,16 @@ describe('mercadopagoConnectionMessage', () => {
     expect(mercadopagoConnectionMessage('none')).toBe(
       'Cargá las credenciales de tu cuenta de Mercado Pago para ofrecerlo en el autopedido.',
     );
+  });
+});
+
+describe('paymentMethodsDirty', () => {
+  it('is clean while cash matches the saved config', () => {
+    expect(paymentMethodsDirty(true, { cash: { active: true } })).toBe(false);
+    expect(paymentMethodsDirty(true, undefined)).toBe(false);
+  });
+
+  it('detects a cash toggle that was not saved', () => {
+    expect(paymentMethodsDirty(false, { cash: { active: true } })).toBe(true);
   });
 });
