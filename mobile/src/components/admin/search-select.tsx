@@ -23,10 +23,23 @@ type SearchSelectProps = {
   error?: string;
   /** Etiqueta accesible que distingue el campo cuando hay varios iguales (p. ej. por fila). */
   accessibilityLabel?: string;
+  /** Sin etiqueta visible (p. ej. en una fila con encabezado de columna); el lector la sigue leyendo. */
+  hideLabel?: boolean;
 };
 
 /** Lista desplegable con buscador; pensada para listas largas (cientos o miles de opciones). */
-export function SearchSelect({ label, value, options, onChange, placeholder = 'Elegir', noneLabel, disabled = false, error, accessibilityLabel }: SearchSelectProps) {
+export function SearchSelect({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder = 'Elegir',
+  noneLabel,
+  disabled = false,
+  error,
+  accessibilityLabel,
+  hideLabel = false,
+}: SearchSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const { focusProps, ringStyle } = useFocusRing();
@@ -42,7 +55,7 @@ export function SearchSelect({ label, value, options, onChange, placeholder = 'E
 
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      {hideLabel ? null : <Text style={styles.label}>{label}</Text>}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${fieldLabel}: ${selected ?? placeholder}`}

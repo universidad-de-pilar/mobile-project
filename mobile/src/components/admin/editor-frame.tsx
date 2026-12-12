@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 
 import { Colors, Layout, Spacing } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
@@ -67,11 +67,23 @@ export function SplitPanes({ side, main, sideWidth, sidePosition }: SplitPanesPr
   );
 }
 
-/** Una sola columna con scroll; con `maxWidth` el contenido queda centrado. */
-export function ScrollPane({ children, maxWidth }: { children: ReactNode; maxWidth?: number }) {
+type ScrollPaneProps = {
+  children: ReactNode;
+  /** Con `maxWidth` el contenido queda centrado. */
+  maxWidth?: number;
+  /** Ancho medido del panel: decide si el contenido llega a toparse en `maxWidth`. */
+  availableWidth?: number;
+};
+
+/** Una sola columna con scroll. */
+export function ScrollPane({ children, maxWidth, availableWidth }: ScrollPaneProps) {
+  // La canaleta solo se reserva si el contenido queda topado y centrado: si ocupa todo
+  // el ancho, reservarla en ambos bordes lo correría respecto del encabezado.
+  const capped =
+    maxWidth !== undefined && availableWidth !== undefined && availableWidth >= maxWidth + SCROLLBAR_WIDTH * 2;
   return (
     <ScrollView
-      style={styles.fill}
+      style={[styles.fill, capped && centeredGutter]}
       contentContainerStyle={[styles.column, maxWidth !== undefined && [styles.centered, { maxWidth }]]}
       keyboardShouldPersistTaps="handled"
     >
@@ -79,6 +91,14 @@ export function ScrollPane({ children, maxWidth }: { children: ReactNode; maxWid
     </ScrollView>
   );
 }
+
+// Web: el contenido centrado se corría medio ancho de la barra de scroll respecto del
+// encabezado. Reservar la canaleta en los dos bordes mantiene el mismo eje.
+// Ancho de una barra clásica de escritorio en Chrome y Edge (las superpuestas no ocupan
+// lugar). Con barras de 17 px (Firefox) el desfase cerca del umbral es de 1 px.
+const SCROLLBAR_WIDTH = 15;
+const centeredGutter =
+  Platform.OS === 'web' ? ({ scrollbarGutter: 'stable both-edges' } as unknown as ViewStyle) : null;
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
