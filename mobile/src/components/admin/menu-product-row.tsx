@@ -1,8 +1,9 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import { IconButton } from '@/components/admin/icon-button';
 import { Thumb } from '@/components/admin/product-row';
-import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { ReorderActions } from '@/components/admin/reorder-actions';
+import { RowCard, RowPosition, RowText } from '@/components/admin/row-card';
+import { Colors, Fonts, Typography } from '@/components/ui/mostrador/tokens';
 import type { Product } from '@/lib/admin-api';
 import { formatPrice } from '@/lib/format-price';
 
@@ -47,55 +48,47 @@ export function MenuProductRow({
         .join(' · ')
     : '';
   return (
-    <View style={styles.row}>
-      <Text style={styles.position}>{position}</Text>
-      {showThumb ? <Thumb uri={product?.image_url ?? null} /> : null}
-      <View style={styles.info}>
-        <Text numberOfLines={1} style={styles.name}>{name}</Text>
-        {subtitle ? <Text numberOfLines={1} style={styles.meta}>{subtitle}</Text> : null}
-      </View>
-      {priceColumn ? (
-        <View style={styles.priceCell}>
-          {product ? (
-            <>
-              <Text style={styles.priceLabel}>Precio base</Text>
-              <Text style={styles.price}>{formatPrice(product.price)}</Text>
-            </>
+    <RowCard
+      leading={
+        <>
+          <RowPosition n={position} />
+          {showThumb ? <Thumb uri={product?.image_url ?? null} /> : null}
+        </>
+      }
+      trailing={
+        <>
+          {priceColumn ? (
+            <View style={styles.priceCell}>
+              {product ? (
+                <>
+                  <Text style={styles.priceLabel}>Precio base</Text>
+                  <Text style={styles.price}>{formatPrice(product.price)}</Text>
+                </>
+              ) : null}
+            </View>
           ) : null}
-        </View>
-      ) : null}
-      {canUpdate ? (
-        <View style={styles.actions}>
-          <IconButton icon="chevron-up" label={`Subir ${name} en ${groupName}`} disabled={isFirst || busy} onPress={onMoveUp} />
-          <IconButton icon="chevron-down" label={`Bajar ${name} en ${groupName}`} disabled={isLast || busy} onPress={onMoveDown} />
-          <IconButton icon="close" label={`Quitar ${name} de ${groupName}`} disabled={busy} onPress={onRemove} />
-        </View>
-      ) : null}
-    </View>
+          {canUpdate ? (
+            <ReorderActions
+              label={`${name} en ${groupName}`}
+              removeLabel={`Quitar ${name} de ${groupName}`}
+              isFirst={isFirst}
+              isLast={isLast}
+              disabled={busy}
+              onMoveUp={onMoveUp}
+              onMoveDown={onMoveDown}
+              onRemove={onRemove}
+            />
+          ) : null}
+        </>
+      }
+    >
+      <RowText title={name} subtitle={subtitle} />
+    </RowCard>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 60,
-    paddingLeft: Spacing.sm,
-    paddingRight: Spacing.xs,
-    paddingVertical: Spacing.xs,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderLeftWidth: 3,
-    borderRadius: Radius.sm,
-  },
-  position: { width: 20, color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  info: { flex: 1, minWidth: 0, gap: 2 },
-  name: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
-  meta: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   priceCell: { width: 96, alignItems: 'flex-end', gap: 1 },
   priceLabel: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.micro },
   price: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body, fontVariant: ['tabular-nums'] },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
 });

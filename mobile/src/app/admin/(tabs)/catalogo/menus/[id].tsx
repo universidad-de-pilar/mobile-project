@@ -1,14 +1,15 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
-import { IconButton } from '@/components/admin/icon-button';
+import { EditorFrame, ScrollPane, SplitPanes } from '@/components/admin/editor-frame';
+import { EditorHeader } from '@/components/admin/editor-header';
 import { MenuCategoryCard } from '@/components/admin/menu-category-card';
 import { MenuDataCard } from '@/components/admin/menu-data-card';
 import { MenuProductRow } from '@/components/admin/menu-product-row';
 import { MenuProductsSheet } from '@/components/admin/menu-products-sheet';
-import { PageHeader } from '@/components/admin/page-header';
+import { ReorderActions } from '@/components/admin/reorder-actions';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
@@ -16,7 +17,7 @@ import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components
 import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { pageContent, useMeasuredWidth } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
-import { SIDE_PANEL_GAP, masterDetailLayout } from '@/lib/layout-rules';
+import { masterDetailLayout } from '@/lib/layout-rules';
 import {
   deleteMenu,
   listCategories,
@@ -424,26 +425,16 @@ export default function MenuEditor() {
 
   // Arriba y fijo: estado del guardado y "Guardar productos" (el resto se guarda en su bloque).
   const header = (
-    <View style={styles.header}>
-      <PageHeader summary={statusText}>
-        {canUpdate ? (
-          <>
-            {dirty ? <Text style={styles.dirty}>Cambios sin guardar</Text> : null}
-            <Button
-              title="Guardar productos"
-              size="compact"
-              onPress={() => void saveItems()}
-              disabled={busy || duplicateName !== null}
-            />
-          </>
-        ) : null}
-      </PageHeader>
-      {statusError ? (
-        <View style={styles.errorBox}>
-          <Text accessibilityRole="alert" style={styles.error}>{statusError}</Text>
-        </View>
+    <EditorHeader summary={statusText} dirty={canUpdate && dirty} error={statusError}>
+      {canUpdate ? (
+        <Button
+          title="Guardar productos"
+          size="compact"
+          onPress={() => void saveItems()}
+          disabled={busy || duplicateName !== null}
+        />
       ) : null}
-    </View>
+    </EditorHeader>
   );
 
   const dataCard = (
@@ -531,29 +522,20 @@ export default function MenuEditor() {
       <View style={styles.detailHead}>
         <Text accessibilityRole="header" numberOfLines={2} style={styles.detailTitle}>{selectedGroup.name}</Text>
         {canUpdate && selectedGroup.category_id !== null ? (
-          <View style={styles.actions}>
-            <IconButton
-              icon="chevron-up"
-              label={`Subir la categoría ${selectedGroup.name}`}
-              disabled={busy || groupIndex === 0}
-              onPress={() => selectedGroup.category_id !== null && moveCategory(selectedGroup.category_id, -1)}
-            />
-            <IconButton
-              icon="chevron-down"
-              label={`Bajar la categoría ${selectedGroup.name}`}
-              disabled={busy || !(groups[groupIndex + 1] && groups[groupIndex + 1].category_id !== null)}
-              onPress={() => selectedGroup.category_id !== null && moveCategory(selectedGroup.category_id, 1)}
-            />
-            <IconButton
-              icon="trash-outline"
-              label={`Quitar la categoría ${selectedGroup.name} del menú`}
-              disabled={busy}
-              onPress={() =>
-                selectedGroup.category_id !== null &&
-                setPendingRemoval({ categoryId: selectedGroup.category_id, productId: null })
-              }
-            />
-          </View>
+          <ReorderActions
+            label={`la categoría ${selectedGroup.name}`}
+            removeLabel={`Quitar la categoría ${selectedGroup.name} del menú`}
+            removeIcon="trash-outline"
+            isFirst={groupIndex === 0}
+            isLast={!(groups[groupIndex + 1] && groups[groupIndex + 1].category_id !== null)}
+            disabled={busy}
+            onMoveUp={() => selectedGroup.category_id !== null && moveCategory(selectedGroup.category_id, -1)}
+            onMoveDown={() => selectedGroup.category_id !== null && moveCategory(selectedGroup.category_id, 1)}
+            onRemove={() =>
+              selectedGroup.category_id !== null &&
+              setPendingRemoval({ categoryId: selectedGroup.category_id, productId: null })
+            }
+          />
         ) : null}
       </View>
       {selectedGroup.category_id === null && selectedGroup.items.length > 0 ? (
@@ -629,46 +611,24 @@ export default function MenuEditor() {
   null;
 
   return (
-    <View style={styles.screen}>
-      <TopBar title="Menú" onBack={back} />
-      {/* Como Apariencia: cuerpo de alto fijo con scroll propio en cada columna. */}
-      <View style={styles.body}>
-        {header}
-        {/* Ancho útil de la página, común a todas las vistas: de acá sale el maestro-detalle. */}
-        <View style={styles.measure} onLayout={onLayout} />
-        {md.split ? (
-          <View style={styles.split}>
-            <ScrollView
-              style={[styles.master, { width: md.masterWidth }]}
-              contentContainerStyle={styles.column}
-              keyboardShouldPersistTaps="handled"
-            >
-              {master}
-            </ScrollView>
-            <ScrollView style={styles.detail} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
-              {detailContent}
-            </ScrollView>
-          </View>
-        ) : phoneDetail && selectedGroup ? (
-          <>
-            <Button
-              title="‹ Categorías"
-              accessibilityLabel="Volver a categorías"
-              variant="ghost"
-              size="compact"
-              onPress={() => setPhoneDetail(false)}
-              style={styles.back}
-            />
-            <ScrollView style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
-              {detailContent}
-            </ScrollView>
-          </>
-        ) : (
-          <ScrollView style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
-            {master}
-          </ScrollView>
-        )}
-      </View>
+    <EditorFrame title="Menú" onBack={back} maxWidth={Layout.page.list} header={header} onLayout={onLayout}>
+      {md.split ? (
+        <SplitPanes side={master} main={detailContent} sideWidth={md.masterWidth} sidePosition="left" />
+      ) : phoneDetail && selectedGroup ? (
+        <>
+          <Button
+            title="‹ Categorías"
+            accessibilityLabel="Volver a categorías"
+            variant="ghost"
+            size="compact"
+            onPress={() => setPhoneDetail(false)}
+            style={styles.back}
+          />
+          <ScrollPane>{detailContent}</ScrollPane>
+        </>
+      ) : (
+        <ScrollPane>{master}</ScrollPane>
+      )}
       {adding ? (
         <MenuProductsSheet
           query={query}
@@ -694,29 +654,12 @@ export default function MenuEditor() {
           }}
         />
       ) : null}
-    </View>
+    </EditorFrame>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  body: {
-    flex: 1,
-    minHeight: 0,
-    width: '100%',
-    maxWidth: Layout.page.list,
-    alignSelf: 'center',
-    paddingHorizontal: Layout.screenPadding,
-  },
-  header: { paddingTop: Layout.screenPadding, paddingBottom: Spacing.sm, gap: Spacing.sm },
-  dirty: { alignSelf: 'center', color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
-  measure: { height: 0, alignSelf: 'stretch' },
-  split: { flex: 1, minHeight: 0, flexDirection: 'row', gap: SIDE_PANEL_GAP },
-  // Ancho fijo: el ScrollView de RNW crece por defecto.
-  master: { flexGrow: 0, flexShrink: 0 },
-  detail: { flex: 1, minWidth: 0 },
-  fill: { flex: 1 },
-  column: { paddingTop: Spacing.sm, paddingBottom: Layout.screenPadding, gap: Spacing.lg },
   back: { alignSelf: 'flex-start', minHeight: Layout.minTouchTarget },
   start: { alignSelf: 'flex-start' },
   block: { gap: Spacing.sm },
@@ -734,9 +677,7 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   products: { gap: Spacing.xs },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
-  errorBox: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
   warning: {
     color: Colors.ink,

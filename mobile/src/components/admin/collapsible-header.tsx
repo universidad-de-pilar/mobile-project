@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
@@ -18,6 +18,8 @@ type CollapsibleHeaderProps = {
   titleLines?: number;
   /** Texto secundario: resumen (`card`) o contador (`bar`). */
   detail?: string;
+  /** Solo `card`: el resumen va en una segunda línea bajo el título (encabezados angostos con acciones). */
+  detailBelow?: boolean;
   accessibilityLabel: string;
   /** Estilo extra del área tocable (p. ej. fondo o `flex: 1` dentro de una fila con acciones). */
   style?: StyleProp<ViewStyle>;
@@ -31,11 +33,13 @@ export function CollapsibleHeader({
   title,
   titleLines,
   detail,
+  detailBelow = false,
   accessibilityLabel,
   style,
 }: CollapsibleHeaderProps) {
   const { focusProps, ringStyle } = useFocusRing();
   const card = variant === 'card';
+  const stacked = card && detailBelow && detail !== undefined;
   return (
     <Pressable
       accessibilityRole="button"
@@ -47,23 +51,46 @@ export function CollapsibleHeader({
       {...focusProps}
       style={({ hovered }) => [
         card ? styles.card : styles.bar,
+        stacked && styles.cardStacked,
         style,
         hovered && (card ? styles.cardHover : styles.barHover),
         ringStyle,
       ]}
     >
       <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={Colors.muted} />
-      <Text
-        numberOfLines={titleLines}
-        style={card ? [styles.cardTitle, detail === undefined && styles.fill] : styles.barTitle}
-      >
-        {title}
-      </Text>
-      {detail !== undefined ? (
-        <Text numberOfLines={1} style={[styles.detail, card ? styles.fill : styles.keep]}>
-          {detail}
-        </Text>
-      ) : null}
+      {stacked ? (
+        <View style={styles.stack}>
+          <Text numberOfLines={titleLines ?? 1} style={styles.cardTitle}>
+            {title}
+          </Text>
+          <Text numberOfLines={1} style={styles.detail}>
+            {detail}
+          </Text>
+        </View>
+      ) : (
+        <>
+          <Text
+            numberOfLines={titleLines}
+            style={
+              card
+                ? [
+                    styles.cardTitle,
+                    detail === undefined && styles.fill,
+                    // Título largo con resumen (p. ej. una opción): se corta y deja lugar al resumen.
+                    detail !== undefined && titleLines !== undefined && styles.titleShrink,
+                  ]
+                : styles.barTitle
+            }
+          >
+            {title}
+          </Text>
+          {detail !== undefined ? (
+            <Text numberOfLines={1} style={[styles.detail, card ? styles.fill : styles.keep]}>
+              {detail}
+            </Text>
+          ) : null}
+        </>
+      )}
     </Pressable>
   );
 }
@@ -81,6 +108,9 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
   },
   cardHover: { backgroundColor: Colors.subtle },
+  // Dos líneas: crece con el texto y conserva el área táctil de 44 px.
+  cardStacked: { minHeight: Layout.minTouchTarget, paddingVertical: Spacing.xs },
+  stack: { flex: 1, minWidth: 0, gap: 2 },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -93,6 +123,7 @@ const styles = StyleSheet.create({
   cardTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   barTitle: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   fill: { flex: 1, minWidth: 0 },
+  titleShrink: { flexShrink: 1, minWidth: 0, maxWidth: '60%' },
   // El contador no se achica ni se parte: el título es el que se corta.
   keep: { flexShrink: 0 },
   detail: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },

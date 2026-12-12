@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api-error';
+import { formatPrice } from '@/lib/format-price';
 import { parseMoney, priceToInput } from '@/lib/money-rules';
 
 /**
@@ -344,6 +345,8 @@ export function orderRows(lines: readonly OrderLine[]): OrderRow[] {
 export type OptionDraft = {
   /** Identidad de una opción existente; el PATCH la reenvía para no borrarla (F5-N6). */
   option_id?: string;
+  /** Clave solo del cliente para una opción nueva (fila y plegado); no viaja al servidor. */
+  key?: string;
   name: string;
   amount: string;
   is_default: boolean;
@@ -421,34 +424,14 @@ export function toOptionGroupInput(draft: OptionGroupDraft): OptionGroupInput {
   };
 }
 
-/**
- * Revisa el borrador antes de guardar. Repite los 400/422 del servidor para no ir y volver:
- * nombre, cantidad de opciones, un solo predeterminado, mín/máx y las reglas de la variante.
- */
-export function groupDraftError(draft: OptionGroupDraft): string | null {
+function groupNameError(draft: OptionGroupDraft): string | null {
   const name = draft.name.trim();
   if (!name) return 'Ingresá el nombre del grupo.';
   if (name.length > 80) return 'El nombre admite hasta 80 caracteres.';
-  if (draft.options.length > MAX_OPTIONS_PER_GROUP) {
-    return `Un grupo admite hasta ${MAX_OPTIONS_PER_GROUP} opciones.`;
-  }
-  if (draft.options.filter((option) => option.is_default).length > 1) {
-    return 'Marcá una sola opción predeterminada.';
-  }
-  for (const [index, option] of draft.options.entries()) {
-    const label = `Opción ${index + 1}`;
-    const optionName = option.name.trim();
-    if (!optionName) return `${label}: ingresá el nombre.`;
-    if (optionName.length > 80) return `${label}: el nombre admite hasta 80 caracteres.`;
-    if (parseMoney(option.amount) === null) return `${label}: el recargo no es válido.`;
-    if (
-      !Number.isInteger(option.max_quantity) ||
-      option.max_quantity < 1 ||
-      option.max_quantity > MAX_OPTION_QUANTITY
-    ) {
-      return `${label}: la cantidad máxima va de 1 a ${MAX_OPTION_QUANTITY}.`;
-    }
-  }
+  return null;
+}
+
+function groupSelectError(draft: OptionGroupDraft): string | null {
   if (!Number.isInteger(draft.min_select) || draft.min_select < 0 || draft.min_select > MAX_OPTIONS_PER_GROUP) {
     return `El mínimo va de 0 a ${MAX_OPTIONS_PER_GROUP}.`;
   }
@@ -461,6 +444,80 @@ export function groupDraftError(draft: OptionGroupDraft): string | null {
     return 'Con selección única, el máximo es 1.';
   }
   return null;
+}
+
+/** Error de una opción del borrador (nombre, recargo, cantidad máxima); null si es válida. */
+export function optionDraftError(option: OptionDraft, index: number): string | null {
+  const label = `Opción ${index + 1}`;
+  const optionName = option.name.trim();
+  if (!optionName) return `${label}: ingresá el nombre.`;
+  if (optionName.length > 80) return `${label}: el nombre admite hasta 80 caracteres.`;
+  if (parseMoney(option.amount) === null) return `${label}: el recargo no es válido.`;
+  if (!Number.isInteger(option.max_quantity) || option.max_quantity < 1 || option.max_quantity > MAX_OPTION_QUANTITY) {
+    return `${label}: la cantidad máxima va de 1 a ${MAX_OPTION_QUANTITY}.`;
+  }
+  return null;
+}
+
+/** Primera opción con error (para mostrarla abierta); null si todas son válidas. */
+export function optionDraftErrorIndex(draft: OptionGroupDraft): number | null {
+  const index = draft.options.findIndex((option, i) => optionDraftError(option, i) !== null);
+  return index < 0 ? null : index;
+}
+
+/** Error de las reglas del grupo (nombre, mínimo, máximo, selección); null si son válidas. */
+export function groupRulesError(draft: OptionGroupDraft): string | null {
+  return groupNameError(draft) ?? groupSelectError(draft);
+}
+
+/**
+ * Revisa el borrador antes de guardar. Repite los 400/422 del servidor para no ir y volver:
+ * nombre, cantidad de opciones, un solo predeterminado, mín/máx y las reglas de la variante.
+ */
+export function groupDraftError(draft: OptionGroupDraft): string | null {
+  const nameError = groupNameError(draft);
+  if (nameError) return nameError;
+  if (draft.options.length > MAX_OPTIONS_PER_GROUP) {
+    return `Un grupo admite hasta ${MAX_OPTIONS_PER_GROUP} opciones.`;
+  }
+  if (draft.options.filter((option) => option.is_default).length > 1) {
+    return 'Marcá una sola opción predeterminada.';
+  }
+  for (const [index, option] of draft.options.entries()) {
+    const optionError = optionDraftError(option, index);
+    if (optionError) return optionError;
+  }
+  return groupSelectError(draft);
+}
+
+/**
+ * Hay cambios sin guardar: compara lo que se enviaría al guardar. Un recargo inválido
+ * cuenta como cambio (el payload lo mandaría como 0).
+ */
+export function groupDraftDirty(draft: OptionGroupDraft, saved: OptionGroupDraft): boolean {
+  const comparable = (value: OptionGroupDraft) => {
+    const input = toOptionGroupInput(value);
+    return {
+      ...input,
+      options: input.options.map((option, index) => ({
+        ...option,
+        price_delta: parseMoney(value.options[index].amount) ?? `invalid:${value.options[index].amount}`,
+      })),
+    };
+  };
+  return JSON.stringify(comparable(draft)) !== JSON.stringify(comparable(saved));
+}
+
+/** Resumen de una opción plegada: «+$150 · máx 3 · Predeterminada». */
+export function optionSummary(option: OptionDraft): string {
+  const amount = parseMoney(option.amount);
+  const cents = amount === null ? 0 : Math.round(Number(amount) * 100);
+  const parts = [
+    cents === 0 ? null : `${cents < 0 ? '-' : '+'}${formatPrice((Math.abs(cents) / 100).toFixed(2))}`,
+    option.max_quantity > 1 ? `máx ${option.max_quantity}` : null,
+    option.is_default ? 'Predeterminada' : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : 'Sin recargo';
 }
 
 /** Reglas fijas de la variante: selección única, obligatoria y de a una opción (F5-D-2). */

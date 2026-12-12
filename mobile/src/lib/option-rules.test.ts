@@ -6,15 +6,20 @@ import {
   defaultSelection,
   defaultSelections,
   emptyOptionDraft,
+  groupDraftDirty,
   groupDraftError,
   groupDraftFrom,
   groupHint,
+  groupRulesError,
   hasVariantGroup,
   invalidOptionsMessage,
   keepValidConfigurations,
   lineUnitCents,
   lineUnitPrice,
+  optionDraftError,
+  optionDraftErrorIndex,
   optionGroupErrorMessage,
+  optionSummary,
   orderRows,
   productGroupsError,
   requiredGroupsWarning,
@@ -270,6 +275,53 @@ describe('borrador del editor', () => {
       'Opción 1: el recargo no es válido.',
     );
     expect(groupDraftError(draft())).toBeNull();
+  });
+
+  it('no envía la clave del cliente de una opción nueva', () => {
+    const input = toOptionGroupInput(draft({ options: [{ ...emptyOptionDraft(), key: 'nueva-1', name: 'Queso' }] }));
+    expect(input.options[0]).not.toHaveProperty('key');
+  });
+
+  it('valida cada opción por separado y ubica la primera con error', () => {
+    expect(optionDraftError({ ...emptyOptionDraft(), name: ' ' }, 1)).toBe('Opción 2: ingresá el nombre.');
+    expect(optionDraftError({ ...emptyOptionDraft(), name: 'X', max_quantity: 11 }, 0)).toBe(
+      'Opción 1: la cantidad máxima va de 1 a 10.',
+    );
+    expect(optionDraftError({ ...emptyOptionDraft(), name: 'X' }, 0)).toBeNull();
+    const options = [{ ...emptyOptionDraft(), name: 'A' }, { ...emptyOptionDraft(), name: 'B', amount: 'abc' }];
+    expect(optionDraftErrorIndex(draft({ options }))).toBe(1);
+    expect(optionDraftErrorIndex(draft())).toBeNull();
+  });
+
+  it('separa el error de las reglas del de las opciones', () => {
+    expect(groupRulesError(draft({ name: '' }))).toBe('Ingresá el nombre del grupo.');
+    expect(groupRulesError(draft({ min_select: 3, max_select: 2 }))).toBe('El mínimo no puede ser mayor que el máximo.');
+    expect(groupRulesError(draft({ options: [{ ...emptyOptionDraft(), name: '' }] }))).toBeNull();
+    expect(groupRulesError(draft())).toBeNull();
+  });
+
+  it('detecta cambios sin guardar comparando lo que se enviaría', () => {
+    const saved = draft();
+    expect(groupDraftDirty(draft(), saved)).toBe(false);
+    expect(groupDraftDirty(draft({ name: '  Extras ' }), saved)).toBe(false);
+    expect(groupDraftDirty(draft({ options: [{ ...saved.options[0], amount: '1,5' }] }), saved)).toBe(false);
+    expect(groupDraftDirty(draft({ options: [{ ...saved.options[0], key: 'nueva-1' }] }), saved)).toBe(false);
+    expect(groupDraftDirty(draft({ name: 'Salsas' }), saved)).toBe(true);
+    expect(groupDraftDirty(draft({ options: [{ ...saved.options[0], is_active: false }] }), saved)).toBe(true);
+    expect(groupDraftDirty(draft({ options: [] }), saved)).toBe(true);
+  });
+
+  it('cuenta un recargo inválido como cambio aunque el payload lo mande en 0', () => {
+    const saved = draft({ options: [{ ...emptyOptionDraft(), name: 'Queso' }] });
+    expect(groupDraftDirty(draft({ options: [{ ...saved.options[0], amount: 'abc' }] }), saved)).toBe(true);
+  });
+
+  it('resume una opción plegada', () => {
+    expect(optionSummary({ ...emptyOptionDraft(), amount: '150', max_quantity: 3, is_default: true })).toBe(
+      '+$150 · máx 3 · Predeterminada',
+    );
+    expect(optionSummary({ ...emptyOptionDraft(), amount: '1,50' })).toBe('+$1,50');
+    expect(optionSummary(emptyOptionDraft())).toBe('Sin recargo');
   });
 });
 

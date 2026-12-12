@@ -1,4 +1,13 @@
-import { DENSE_ROW_MIN, SINGLE_COLUMN_MAX, breakpointFor, chunk, formLayout, masterDetailLayout } from './layout-rules';
+import {
+  DENSE_ROW_MIN,
+  OPTION_SIDE_MIN,
+  SINGLE_COLUMN_MAX,
+  breakpointFor,
+  chunk,
+  formLayout,
+  masterDetailLayout,
+  splitLayout,
+} from './layout-rules';
 
 describe('breakpointFor', () => {
   it.each([
@@ -70,6 +79,22 @@ describe('masterDetailLayout', () => {
     // 863 - 304 = 559; 864 - 304 = 560.
     expect(masterDetailLayout(863)).toMatchObject({ detailWidth: 559, priceColumn: false });
     expect(masterDetailLayout(864)).toMatchObject({ detailWidth: 560, priceColumn: true });
+  });
+});
+
+describe('splitLayout', () => {
+  const options = { sideWidth: 320, mainMin: DENSE_ROW_MIN };
+
+  it('moves the side panel aside from OPTION_SIDE_MIN keeping dense rows', () => {
+    expect(OPTION_SIDE_MIN).toBe(1104);
+    // 1103 - 344 = 759: sin panel, la columna principal es todo el contenido.
+    expect(splitLayout(1103, options)).toEqual({ split: false, mainWidth: 1103, denseRows: true });
+    expect(splitLayout(1104, options)).toEqual({ split: true, mainWidth: 760, denseRows: true });
+  });
+
+  it('enables dense rows from DENSE_ROW_MIN of main column', () => {
+    expect(splitLayout(759, options)).toEqual({ split: false, mainWidth: 759, denseRows: false });
+    expect(splitLayout(760, options)).toEqual({ split: false, mainWidth: 760, denseRows: true });
   });
 });
 

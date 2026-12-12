@@ -51,6 +51,23 @@ export function masterDetailLayout(width: number): MasterDetailLayout {
   return { split: true, masterWidth, detailWidth, priceColumn: detailWidth >= DETAIL_PRICE_MIN };
 }
 
+/** Ancho de contenido desde el que las reglas de un grupo van al costado y las opciones siguen densas (1104). */
+export const OPTION_SIDE_MIN = DENSE_ROW_MIN + SIDE_PANEL_WIDTH + SIDE_PANEL_GAP;
+
+export type SplitLayout = {
+  split: boolean;
+  /** Ancho de la columna principal: el contenido menos el panel lateral (si lo hay). */
+  mainWidth: number;
+  denseRows: boolean;
+};
+
+/** Panel lateral solo si la columna principal conserva `mainMin`; filas densas desde DENSE_ROW_MIN. */
+export function splitLayout(contentWidth: number, { sideWidth, mainMin }: { sideWidth: number; mainMin: number }): SplitLayout {
+  const split = contentWidth - sideWidth - SIDE_PANEL_GAP >= mainMin;
+  const mainWidth = split ? contentWidth - sideWidth - SIDE_PANEL_GAP : contentWidth;
+  return { split, mainWidth, denseRows: mainWidth >= DENSE_ROW_MIN };
+}
+
 export type FormLayout = {
   columns: 1 | 2 | 3;
   sidePanel: boolean;
