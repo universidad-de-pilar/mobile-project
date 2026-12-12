@@ -4,13 +4,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
-import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
-import { PageHeader } from '@/components/admin/page-header';
+import { EditorFrame, ScrollPane } from '@/components/admin/editor-frame';
+import { EditorHeader } from '@/components/admin/editor-header';
+import { FormSection, SwitchRow } from '@/components/admin/form-section';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { Colors, Fonts, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Layout, Typography } from '@/components/ui/mostrador/tokens';
+import { pageContent, useMeasuredWidth } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import {
   getPaymentMethods,
@@ -18,7 +20,8 @@ import {
   updatePaymentMethods,
   type PaymentMethodsConfig,
 } from '@/lib/admin-api';
-import { mercadopagoConnectionMessage, paymentErrorMessage } from '@/lib/payment-rules';
+import { SINGLE_COLUMN_MAX } from '@/lib/layout-rules';
+import { mercadopagoConnectionMessage, paymentErrorMessage, paymentMethodsDirty } from '@/lib/payment-rules';
 
 type Loaded = { key: string; config?: PaymentMethodsConfig };
 
@@ -28,6 +31,7 @@ const TOKEN_TOO_SHORT = 'Ingresá el Access Token de tu cuenta de Mercado Pago.'
 export default function PaymentMethodsTab() {
   const { store, me } = useSession();
   const canManage = Boolean(me?.permissions.includes('payments:manage'));
+  const { width, onLayout } = useMeasuredWidth(Layout.page.form);
   const [attempt, setAttempt] = useState(0);
   const [focused, setFocused] = useState(false);
   useFocusEffect(
@@ -69,7 +73,7 @@ export default function PaymentMethodsTab() {
   const config = ready?.config;
   const connection = config?.mercadopago.connection;
   const account = config?.mercadopago.account;
-  const dirty = config ? cash !== config.cash.active : false;
+  const dirty = paymentMethodsDirty(cash, config);
   const showForm = formOpen || connection === 'none';
 
   function applyConfig(updated: PaymentMethodsConfig) {
@@ -321,43 +325,47 @@ export default function PaymentMethodsTab() {
     );
   }
 
+  // Sin configuración (sin permiso, cargando o error) no hay formulario: solo el estado.
+  if (!config || !canManage) {
+    return (
+      <View style={styles.screen}>
+        <TopBar title="Medios de pago" store={store?.name} />
+        <ScrollView contentContainerStyle={pageContent('narrow')}>{body}</ScrollView>
+      </View>
+    );
+  }
+
+  const header = (
+    <EditorHeader
+      summary={
+        connection === 'disconnected'
+          ? 'Mercado Pago desconectado'
+          : config.cash.active
+            ? 'Efectivo activo'
+            : 'Efectivo desactivado'
+      }
+      dirty={dirty}
+      error={message}
+      success={!message && saved ? 'Cambios guardados.' : null}
+    >
+      <Button
+        title="Guardar cambios"
+        size="compact"
+        disabled={!dirty || mpBusy}
+        loading={saving}
+        onPress={() => void save()}
+      />
+    </EditorHeader>
+  );
+
   return (
-    <View style={styles.screen}>
-      <TopBar title="Medios de pago" store={store?.name} />
-      <ScrollView contentContainerStyle={formContent}>
-        <PageHeader
-          summary={
-            !config
-              ? undefined
-              : dirty
-                ? 'Hay cambios sin guardar'
-                : connection === 'disconnected'
-                  ? 'Mercado Pago desconectado'
-                  : config.cash.active
-                    ? 'Efectivo activo'
-                    : 'Efectivo desactivado'
-          }
-        />
+    <EditorFrame title="Medios de pago" store={store?.name} maxWidth={Layout.page.form} header={header} onLayout={onLayout}>
+      <ScrollPane maxWidth={SINGLE_COLUMN_MAX} availableWidth={width}>
         {body}
-      </ScrollView>
-      {config && canManage ? (
-        <SaveBar
-          message={message ?? (saved ? 'Cambios guardados.' : null)}
-          tone={message ? 'error' : 'success'}
-        >
-          <Button
-            title="Guardar cambios"
-            size="compact"
-            disabled={!dirty || mpBusy}
-            loading={saving}
-            onPress={() => void save()}
-          />
-        </SaveBar>
-      ) : null}
-    </View>
+      </ScrollPane>
+    </EditorFrame>
   );
 }
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
