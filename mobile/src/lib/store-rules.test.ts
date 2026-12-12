@@ -1,5 +1,5 @@
 import { ApiError } from './api';
-import { formatWhatsapp, parseWhatsapp, storeErrorMessage } from './store-rules';
+import { formatWhatsapp, parseWhatsapp, storeErrorMessage, storeSettingsDirty } from './store-rules';
 
 describe('parseWhatsapp', () => {
   it('normalizes a formatted number to E.164', () => {
@@ -34,5 +34,25 @@ describe('storeErrorMessage', () => {
 
   it('names an invalid time zone', () => {
     expect(storeErrorMessage(new ApiError(400, 'INVALID_TIME_ZONE', 'x'))).toBe('Esa zona horaria no es válida.');
+  });
+});
+
+describe('storeSettingsDirty', () => {
+  const store = { name: 'Palermo', whatsapp_number: '+5491155550142', timezone: 'America/Argentina/Buenos_Aires' };
+  const form = { name: 'Palermo', whatsapp: '+54 9 11 5555-0142', timezone: 'America/Argentina/Buenos_Aires' };
+
+  it('is clean with the saved values, spaces in the name or the same number in another format', () => {
+    expect(storeSettingsDirty(form, store)).toBe(false);
+    expect(storeSettingsDirty({ ...form, name: '  Palermo ' }, store)).toBe(false);
+    expect(storeSettingsDirty({ ...form, whatsapp: '+5491155550142' }, store)).toBe(false);
+  });
+
+  it('counts an invalid WhatsApp as a change', () => {
+    expect(storeSettingsDirty({ ...form, whatsapp: '11 5555' }, store)).toBe(true);
+  });
+
+  it('detects a changed timezone and a missing saved one', () => {
+    expect(storeSettingsDirty({ ...form, timezone: 'America/Montevideo' }, store)).toBe(true);
+    expect(storeSettingsDirty({ ...form, timezone: '' }, { ...store, timezone: null })).toBe(false);
   });
 });

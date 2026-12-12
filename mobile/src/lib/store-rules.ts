@@ -20,6 +20,23 @@ export function formatWhatsapp(value: string | null): string {
   return m ? `+54 9 ${m[1]} ${m[2]}-${m[3]}` : value;
 }
 
+/**
+ * Cambios sin guardar en Ajustes: nombre sin espacios de más, WhatsApp normalizado (un
+ * número inválido se compara como texto contra el guardado formateado) y zona horaria.
+ */
+export function storeSettingsDirty(
+  form: { name: string; whatsapp: string; timezone: string },
+  store: { name: string; whatsapp_number: string | null; timezone: string | null },
+): boolean {
+  if (form.name.trim() !== store.name) return true;
+  const parsed = parseWhatsapp(form.whatsapp);
+  const whatsappChanged = parsed.error
+    ? form.whatsapp !== formatWhatsapp(store.whatsapp_number)
+    : parsed.value !== store.whatsapp_number;
+  if (whatsappChanged) return true;
+  return form.timezone !== (store.timezone ?? '');
+}
+
 export function storeErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_TIME_ZONE') return 'Esa zona horaria no es válida.';
