@@ -2,11 +2,15 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { CollapsibleHeader } from '@/components/admin/collapsible-header';
+import { EditorFrame, ScrollPane } from '@/components/admin/editor-frame';
+import { EditorHeader } from '@/components/admin/editor-header';
+import { IconButton } from '@/components/admin/icon-button';
+import { RowCard, RowText } from '@/components/admin/row-card';
 import { SearchSelect } from '@/components/admin/search-select';
-import { FormSection, formContent } from '@/components/admin/form-section';
-import { PageHeader } from '@/components/admin/page-header';
+import { FormSection } from '@/components/admin/form-section';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { FirstUpload } from '@/components/pantallas/first-upload';
 import { SlotSheet } from '@/components/pantallas/slot-sheet';
@@ -15,8 +19,9 @@ import { AdminState } from '@/components/admin/admin-state';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { pageContent, useMeasuredWidth } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
+import { SINGLE_COLUMN_MAX } from '@/lib/layout-rules';
 import { getSchedule, listPlaylists, listScreens, pairScreen, saveSchedule, type Playlist, type Screen } from '@/lib/admin-api';
 import { normalizePairingInput, pairErrorMessage } from '@/lib/pairing-rules';
 import { addSlot, removeSlotAt, scheduleErrorMessage, setDefault, slotLabel, toInput, updateSlot, type ScheduleInput, type SlotInput } from '@/lib/schedule-rules';
@@ -28,7 +33,7 @@ type Sheet = { index: number | null };
 export default function ScreenDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const wide = useWide();
+  const { width, onLayout } = useMeasuredWidth(Layout.page.form);
   const { store, me } = useSession();
   const can = (code: string) => Boolean(me?.permissions.includes(code));
   const canEdit = can('screens:update');
@@ -111,7 +116,7 @@ export default function ScreenDetail() {
     return (
       <View style={styles.screen}>
         <TopBar title="Pantalla" onBack={() => router.back()} />
-        <View style={formContent}>
+        <View style={pageContent('narrow')}>
           {failed ? (
             <AdminState type="error" title="No pudimos cargar la pantalla" message="Revisá la conexión e intentá nuevamente." actionLabel="Volver" onAction={() => router.back()} />
           ) : (
@@ -130,12 +135,12 @@ export default function ScreenDetail() {
   const statusText =
     status === 'saving' ? 'Guardando...' : status === 'saved' ? 'Guardado' : canEdit ? 'Los cambios se guardan solos.' : undefined;
 
+  // Autoguardado: el encabezado solo muestra el estado, sin acciones ni "cambios sin guardar".
+  const header = <EditorHeader summary={statusText} error={typeof status === 'object' ? status.error : null} />;
+
   return (
-    <View style={styles.screen}>
-      <TopBar title={screen.name} onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
-        <PageHeader summary={statusText} />
-        {typeof status === 'object' ? <Text accessibilityRole="alert" style={styles.error}>{status.error}</Text> : null}
+    <EditorFrame title={screen.name} onBack={() => router.back()} maxWidth={Layout.page.form} header={header} onLayout={onLayout}>
+      <ScrollPane maxWidth={SINGLE_COLUMN_MAX} availableWidth={width}>
 
         {empty && canEdit && can('content:create') ? (
           <FirstUpload
@@ -147,7 +152,7 @@ export default function ScreenDetail() {
           />
         ) : null}
 
-        <FormSection wide={wide} title="Siempre muestra" description="Es lo que se ve cuando no hay un horario especial.">
+        <FormSection wide={false} title="Siempre muestra" description="Es lo que se ve cuando no hay un horario especial.">
           {canPick ? (
             <SearchSelect
               label="Lista"
@@ -163,12 +168,24 @@ export default function ScreenDetail() {
           {canEdit && playlists.length === 0 ? <Text style={styles.hint}>Primero creá una lista en la pestaña Listas.</Text> : null}
         </FormSection>
 
-        <FormSection wide={wide} title="Horarios especiales" description="Por ejemplo, desayunos de lunes a viernes por la mañana.">
+        <FormSection wide={false} title="Horarios especiales" description="Por ejemplo, desayunos de lunes a viernes por la mañana.">
           {schedule.slots.length === 0 ? <Text style={styles.hint}>No hay horarios especiales.</Text> : null}
           {schedule.slots.map((s, i) => (
             <View key={`${s.playlist_id}:${s.days}:${s.start}:${i}`} style={styles.slot}>
-              <View style={styles.line}>
-                <Ionicons name="time-outline" size={18} color={Colors.muted} />
+              <RowCard
+                leading={<Ionicons name="time-outline" size={18} color={Colors.muted} />}
+                trailing={
+                  canEdit ? (
+                    <IconButton
+                      icon="trash-outline"
+                      label={`Quitar horario ${slotLabel(s.days, s.start, s.end)}`}
+                      disabled={saving}
+                      onPress={() => setConfirmIndex(i)}
+                    />
+                  ) : null
+                }
+              >
+                {/* La fila no es tocable entera: solo el texto abre el editor del horario. */}
                 <Pressable
                   accessibilityRole={canEdit ? 'button' : undefined}
                   accessibilityLabel={canEdit ? `Editar horario ${slotLabel(s.days, s.start, s.end)}` : undefined}
@@ -176,21 +193,9 @@ export default function ScreenDetail() {
                   onPress={() => setSheet({ index: i })}
                   style={styles.slotText}
                 >
-                  <Text style={styles.value}>{slotLabel(s.days, s.start, s.end)}</Text>
-                  <Text numberOfLines={1} style={styles.hint}>{nameOf(s.playlist_id)}</Text>
+                  <RowText title={slotLabel(s.days, s.start, s.end)} subtitle={nameOf(s.playlist_id)} />
                 </Pressable>
-                {canEdit ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Quitar horario ${slotLabel(s.days, s.start, s.end)}`}
-                    disabled={saving}
-                    onPress={() => setConfirmIndex(i)}
-                    style={({ hovered }) => [styles.remove, hovered && styles.removeHover]}
-                  >
-                    <Ionicons name="trash-outline" size={18} color={Colors.muted} />
-                  </Pressable>
-                ) : null}
-              </View>
+              </RowCard>
               {confirmIndex === i ? (
                 <ConfirmPanel
                   message="¿Quitar este horario?"
@@ -209,19 +214,16 @@ export default function ScreenDetail() {
           ) : null}
         </FormSection>
 
-        <FormSection wide={wide} title="Televisor" description="Vinculá el televisor con su código o abrí el enlace en su navegador.">
-          {/* Queda local: flecha al final y sin padding ni hover, distinto de CollapsibleHeader. */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: tvOpen }}
-            // RNW 0.21 no traduce accessibilityState.expanded a aria-expanded.
-            aria-expanded={tvOpen}
-            onPress={() => setTvOpen(!tvOpen)}
-            style={styles.tvHead}
-          >
-            <Text style={styles.value}>Conectar al televisor</Text>
-            <Ionicons name={tvOpen ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.muted} />
-          </Pressable>
+        <FormSection wide={false} title="Televisor" description="Vinculá el televisor con su código o abrí el enlace en su navegador.">
+          <View style={styles.tvHead}>
+            <CollapsibleHeader
+              variant="card"
+              expanded={tvOpen}
+              onToggle={() => setTvOpen(!tvOpen)}
+              title="Conectar al televisor"
+              accessibilityLabel="Conectar al televisor"
+            />
+          </View>
           {tvOpen ? (
             <>
               {canEdit ? (
@@ -264,11 +266,11 @@ export default function ScreenDetail() {
             </>
           ) : null}
         </FormSection>
-      </ScrollView>
+      </ScrollPane>
       {sheet ? (
         <SlotSheet initial={sheet.index === null ? null : schedule.slots[sheet.index]} playlists={playlists} onSave={saveSlot} onClose={() => setSheet(null)} />
       ) : null}
-    </View>
+    </EditorFrame>
   );
 }
 
@@ -276,21 +278,11 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   value: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   slot: { gap: Spacing.sm },
-  line: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-    paddingHorizontal: Spacing.md,
-    borderRadius: Radius.sm,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
-  },
-  slotText: { flex: 1, minHeight: 52, justifyContent: 'center', gap: 1 },
-  remove: { width: 36, height: 36, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
-  removeHover: { backgroundColor: Colors.dangerSoft },
+  // El texto ocupa el ancho libre de la fila (RowText adentro se corta en una línea).
+  slotText: { flex: 1, minWidth: 0, minHeight: 52, flexDirection: 'row', alignItems: 'center' },
   start: { alignSelf: 'flex-start' },
-  tvHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: Layout.minTouchTarget },
+  // CollapsibleHeader de tarjeta va en una fila (ocupa el ancho con flex: 1).
+  tvHead: { flexDirection: 'row', alignItems: 'center' },
   pair: { gap: Spacing.sm },
   pairRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: Spacing.sm },
   code: { flex: 1, width: 'auto', minWidth: 180 },
