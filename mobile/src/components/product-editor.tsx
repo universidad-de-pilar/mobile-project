@@ -11,7 +11,7 @@ import { FormSection, SaveBar } from '@/components/admin/form-section';
 import { ComboEditorSection, newSlotForm, slotFormFrom, type ComboSlotForm } from '@/components/admin/combo-editor-section';
 import { SegmentButton } from '@/components/admin/choice';
 import { AvailabilitySlotList } from '@/components/admin/availability-slots';
-import { DateField, PARTIAL_DATE } from '@/components/admin/date-field';
+import { DateField } from '@/components/admin/date-field';
 import { SearchSelect } from '@/components/admin/search-select';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
@@ -36,16 +36,9 @@ import {
   type Product,
   type Tag,
 } from '@/lib/admin-api';
-import {
-  comboDraftError,
-  comboDraftFrom,
-  toComboStructureInput,
-  type ProductType,
-} from '@/lib/combo-rules';
+import { comboDraftError, type ProductType } from '@/lib/combo-rules';
 import {
   checkImage,
-  parsePrice,
-  priceToInput,
   productErrorMessage,
   uploadErrorMessage,
   validateProduct,
@@ -57,10 +50,17 @@ import {
   MAX_PRICE_SLOTS,
   isExpiredPrice,
   isValidCalendarDate,
-  validatePrices,
-  type PriceIssue,
 } from '@/lib/price-rules';
 import { activeOptions, productGroupsError, requiredGroupsWarning, type OptionGroupRef } from '@/lib/option-rules';
+import {
+  newPriceRowId,
+  priceFormErrors,
+  productDescription,
+  productFormFrom,
+  toProductFields,
+  type PriceForm,
+  type ProductFormState,
+} from '@/lib/product-form-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { SIDE_PANEL_GAP, SINGLE_COLUMN_MAX, formLayout } from '@/lib/layout-rules';
 import { priceSummary } from '@/lib/price-summary';
@@ -182,39 +182,6 @@ type FormProps = {
   onCancel: () => void;
 };
 
-/** Precio condicionado en el estado del formulario: el monto se edita como texto (coma decimal). */
-type PriceForm = {
-  /** Id local solo para la lista (key estable); nunca se envía al backend. */
-  id: string;
-  amount: string;
-  from: string | null;
-  to: string | null;
-  slots: AvailabilitySlot[];
-};
-
-let priceRowId = 0;
-const newPriceRowId = () => `price-${priceRowId++}`;
-
-const hasPartialDate = (p: PriceForm) => p.from === PARTIAL_DATE || p.to === PARTIAL_DATE;
-
-// Mensaje en español del aviso local; el backend devuelve los mismos casos como 422.
-function priceIssueMessage(issue: PriceIssue, prices: PriceForm[]): string {
-  if (issue.type === 'price_overlap') return 'Dos precios se superponen.';
-  const prefix = issue.index !== undefined ? `Precio ${issue.index + 1}: ` : '';
-  if (issue.type === 'slot') {
-    return issue.code === 'invalid_slot'
-      ? `${prefix}el fin de cada horario debe ser posterior al inicio.`
-      : `${prefix}dos horarios se superponen.`;
-  }
-  const index = issue.index ?? 0;
-  const p = prices[index];
-  if (p && p.from !== null && p.to !== null && p.from > p.to) {
-    return `Precio ${index + 1}: la fecha de inicio es posterior a la de fin.`;
-  }
-  return `${prefix}cada precio necesita fechas u horarios.`;
-}
-
-/** Fila del editor de combo: clave local estable para las listas (nunca se envía). */
 function Form({ categories, tags, groups, products, product, timeZone, onCancel }: FormProps) {
   const router = useRouter();
   // Se mide el ancho útil de la página más ancha: el layout de una columna se angosta adentro,
@@ -222,30 +189,22 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
   const { width, onLayout } = useMeasuredWidth(Layout.page.formTwoPane);
   const { columns, sidePanel, denseRows } = formLayout(width);
   const { me } = useSession();
-  const [name, setName] = useState(product?.name ?? '');
-  const [description, setDescription] = useState(product?.description ?? '');
-  const [price, setPrice] = useState(product ? priceToInput(product.price) : '');
-  const [categoryId, setCategoryId] = useState(product?.category_id ?? '');
-  const [sku, setSku] = useState(product?.sku ?? '');
-  const [selectedTags, setSelectedTags] = useState<string[]>(product?.tags ?? []);
-  const [slots, setSlots] = useState<AvailabilitySlot[]>(product?.slots ?? []);
-  const [prices, setPrices] = useState<PriceForm[]>(() =>
-    (product?.prices ?? []).map((p) => ({
-      id: newPriceRowId(),
-      amount: priceToInput(p.amount),
-      from: p.from,
-      to: p.to,
-      slots: p.slots,
-    })),
-  );
+  // Estado inicial del formulario (una sola vez: los precios reciben ids locales).
+  const [initial] = useState(() => productFormFrom(product));
+  const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description);
+  const [price, setPrice] = useState(initial.price);
+  const [categoryId, setCategoryId] = useState(initial.categoryId);
+  const [sku, setSku] = useState(initial.sku);
+  const [selectedTags, setSelectedTags] = useState<string[]>(initial.selectedTags);
+  const [slots, setSlots] = useState<AvailabilitySlot[]>(initial.slots);
+  const [prices, setPrices] = useState<PriceForm[]>(initial.prices);
   const [image, setImage] = useState<PickedImage | null>(null);
   // Grupos asignados en el orden del producto; el arreglo es el sort_order (F5).
-  const [groupIds, setGroupIds] = useState<string[]>(() => (product?.option_groups ?? []).map((group) => group.group_id));
+  const [groupIds, setGroupIds] = useState<string[]>(initial.groupIds);
   // Tipo y estructura del combo (F6); el orden de `comboSlots` es el sort_order.
-  const [productType, setProductType] = useState<ProductType>(product?.product_type ?? 'simple');
-  const [comboSlots, setComboSlots] = useState<ComboSlotForm[]>(() =>
-    comboDraftFrom(product?.combo ?? null).slots.map(slotFormFrom),
-  );
+  const [productType, setProductType] = useState<ProductType>(initial.productType);
+  const [comboSlots, setComboSlots] = useState<ComboSlotForm[]>(() => initial.comboSlots.map(slotFormFrom));
   // Pasar a simple borra la estructura: se confirma en línea (Alert no funciona en web).
   const [confirmingSimple, setConfirmingSimple] = useState(false);
   // Estado solo de presentación: precios y slots del combo desplegados (los nuevos abren solos).
@@ -271,34 +230,8 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
 
   // Validación local de los condicionados (mismo orden que el backend). Bloquea el guardado.
   const today = toLocalDate(new Date(), timeZone);
-  const priceAmounts = prices.map((p) => parsePrice(p.amount));
-  const amountErrorIndex = prices.length === 0 ? -1 : priceAmounts.findIndex((v) => v === null);
-  const dateErrorIndex = prices.findIndex(
-    (p) => (p.from !== null && !isValidCalendarDate(p.from)) || (p.to !== null && !isValidCalendarDate(p.to)),
-  );
-  const priceIssue =
-    prices.length === 0
-      ? null
-      : validatePrices(
-          prices.map((p, i) => ({ amount: priceAmounts[i] ?? '0.00', from: p.from, to: p.to, slots: p.slots })),
-        );
-  const priceError =
-    amountErrorIndex >= 0
-      ? `Precio ${amountErrorIndex + 1}: el monto debe ser mayor que 0.`
-      : dateErrorIndex >= 0
-        ? hasPartialDate(prices[dateErrorIndex])
-          ? `Precio ${dateErrorIndex + 1}: completá la fecha o dejala vacía.`
-          : `Precio ${dateErrorIndex + 1}: la fecha no es válida.`
-        : priceIssue
-          ? priceIssueMessage(priceIssue, prices)
-          : null;
   // Los precios del error mostrado quedan desplegados aunque se hayan plegado (el solape nombra dos).
-  const forcedPriceIndexes =
-    amountErrorIndex >= 0
-      ? [amountErrorIndex]
-      : dateErrorIndex >= 0
-        ? [dateErrorIndex]
-        : (priceIssue?.pair ?? (priceIssue?.index !== undefined ? [priceIssue.index] : []));
+  const { priceError, amountErrorIndex, forcedIndexes: forcedPriceIndexes } = priceFormErrors(prices);
 
   // Uno forzado no se pliega: se guarda abierto para que no se cierre (y pierda el foco) al corregir el error.
   function togglePrice(priceId: string, forced: boolean) {
@@ -409,6 +342,21 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
     if (!message) setImage(asset);
   }
 
+  // Formulario actual como datos puros (lo que se envía al guardar).
+  const currentForm = (): ProductFormState => ({
+    name,
+    description,
+    price,
+    categoryId,
+    sku,
+    selectedTags,
+    slots,
+    prices,
+    groupIds,
+    productType,
+    comboSlots,
+  });
+
   function fail(message: string) {
     setError(message);
     lock.release();
@@ -439,26 +387,12 @@ function Form({ categories, tags, groups, products, product, timeZone, onCancel 
     if (!lock.acquire()) return;
     setSending(true);
     try {
-      const fields = {
-        category_id: categoryId,
-        name: name.trim(),
-        price: parsePrice(price)!,
-        sku: sku.trim(),
-        // Orden canónico por sort_order, como lo devuelve el servidor.
-        tags: tags.filter((tag) => selectedTags.includes(tag.code)).map((tag) => tag.code),
-        slots,
-        // Reemplazo de conjunto: [] quita todos los condicionados.
-        prices: prices.map((p) => ({ amount: parsePrice(p.amount)!, from: p.from, to: p.to, slots: p.slots })),
-        // Reemplazo de conjunto: el orden del arreglo es el sort_order del producto.
-        option_groups: groupIds,
-        // F6: pasar a simple viaja con [] y el servidor borra la estructura en la misma transacción.
-        product_type: productType,
-        combo: productType === 'combo' ? toComboStructureInput(comboSlots) : { slots: [] },
-      };
+      const form = currentForm();
+      const fields = toProductFields(form, tags);
       if (savedId.current) {
-        await updateProduct(savedId.current, { ...fields, description: description.trim() || null });
+        await updateProduct(savedId.current, { ...fields, description: productDescription(form, 'update') });
       } else {
-        const created = await createProduct({ ...fields, description: description.trim() || undefined });
+        const created = await createProduct({ ...fields, description: productDescription(form, 'create') });
         savedId.current = created.product_id;
       }
     } catch (e) {

@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 
 import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
-import { isValidCalendarDate } from '@/lib/price-rules';
+import { isValidCalendarDate, PARTIAL_DATE } from '@/lib/price-rules';
 
 /**
  * Fecha calendario `YYYY-MM-DD` sin dependencias (F3-N2):
@@ -27,11 +27,7 @@ type DateFieldProps = {
   containerStyle?: StyleProp<ViewStyle>;
 };
 
-/**
- * Valor interno para una fecha nativa a medio completar: el editor lo trata como
- * fecha inválida (bloquea Guardar) y nunca se envía al backend.
- */
-export const PARTIAL_DATE = '0000-00-00';
+export { PARTIAL_DATE };
 
 export type DateInput = {
   /** `null` = abierta (vacía); `PARTIAL_DATE` = parcial. */

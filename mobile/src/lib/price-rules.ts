@@ -31,6 +31,12 @@ export type ConditionalPrice = {
 };
 
 // Validez de calendario real (rechaza 2026-02-30); espejo de la regla del DTO/backend.
+/**
+ * Valor interno para una fecha nativa a medio completar: el editor lo trata como
+ * fecha inválida (bloquea Guardar) y nunca se envía al backend.
+ */
+export const PARTIAL_DATE = '0000-00-00';
+
 export const isValidCalendarDate = (value: string): boolean => {
   if (!DATE_RE.test(value)) return false;
   const [y, m, d] = value.split('-').map(Number);
