@@ -118,7 +118,8 @@ export function ProductRow({ product, category, layout, showSku, onPress, onTogg
   );
 }
 
-function Thumb({ uri }: { uri: string | null }) {
+/** Miniatura de 36 px del producto; sin imagen (o con imagen rota) muestra un ícono. */
+export function Thumb({ uri }: { uri: string | null }) {
   const [broken, setBroken] = useState(false);
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.thumb}>

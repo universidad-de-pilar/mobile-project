@@ -60,7 +60,7 @@ export function CollapsibleHeader({
         {title}
       </Text>
       {detail !== undefined ? (
-        <Text numberOfLines={card ? 1 : undefined} style={[styles.detail, card && styles.fill]}>
+        <Text numberOfLines={1} style={[styles.detail, card ? styles.fill : styles.keep]}>
           {detail}
         </Text>
       ) : null}
@@ -93,5 +93,7 @@ const styles = StyleSheet.create({
   cardTitle: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },
   barTitle: { flex: 1, color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   fill: { flex: 1, minWidth: 0 },
+  // El contador no se achica ni se parte: el título es el que se corta.
+  keep: { flexShrink: 0 },
   detail: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
 });

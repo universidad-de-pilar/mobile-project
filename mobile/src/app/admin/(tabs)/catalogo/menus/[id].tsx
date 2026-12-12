@@ -3,18 +3,20 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
-import { Checkbox } from '@/components/admin/checkbox';
-import { CollapsibleHeader } from '@/components/admin/collapsible-header';
-import { FormSection, formContent } from '@/components/admin/form-section';
 import { IconButton } from '@/components/admin/icon-button';
+import { MenuCategoryCard } from '@/components/admin/menu-category-card';
+import { MenuDataCard } from '@/components/admin/menu-data-card';
+import { MenuProductRow } from '@/components/admin/menu-product-row';
+import { MenuProductsSheet } from '@/components/admin/menu-products-sheet';
 import { PageHeader } from '@/components/admin/page-header';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { pageContent, useMeasuredWidth } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
+import { SIDE_PANEL_GAP, masterDetailLayout } from '@/lib/layout-rules';
 import {
   deleteMenu,
   listCategories,
@@ -37,13 +39,17 @@ import {
   groupsStartExpanded,
   menuCategoryRefs,
   menuErrorMessage,
+  menuGroupKey,
   menuItemLimitMessage,
+  menuItemsDirty,
   menuOrphanItems,
   moveMenuCategory,
   moveMenuItem,
   removeMenuCategory,
   removeMenuItem,
   removesCategoryWithLastItem,
+  resolveSelectedGroup,
+  selectionAfterRemoval,
   setCategoryDisplayName,
   storesReassigned,
   storesRemoved,
@@ -55,9 +61,6 @@ import {
 import { adminHref } from '@/lib/tenant';
 
 type Status = 'idle' | 'saving' | 'saved' | { error: string };
-
-/** Clave estable de un grupo: la categoría desconocida usa un id propio. */
-const groupKey = (categoryId: string | null) => categoryId ?? 'sin-categoria';
 
 /** Grupos del editor: categorías del menú en su orden, las nuevas al final y sus productos. */
 function menuGroupsFrom(
@@ -72,7 +75,8 @@ function menuGroupsFrom(
 export default function MenuEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const wide = useWide();
+  const { width, onLayout } = useMeasuredWidth(Layout.page.list);
+  const md = masterDetailLayout(width);
   const { me } = useSession();
   const can = (code: string) => Boolean(me?.permissions.includes(code));
   const canRead = can('menus:read');
@@ -92,8 +96,14 @@ export default function MenuEditor() {
   const [menuNames, setMenuNames] = useState<Map<string, string>>(new Map());
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
-  // Plegado manual por categoría; sin entrada rige el umbral de MENU_COLLAPSE_AT.
-  const [openMenuGroups, setOpenMenuGroups] = useState<Record<string, boolean>>({});
+  // Categoría elegida en el maestro (clave de menuGroupKey); null = la primera.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // Celular: lista de categorías o detail de la elegida, dentro de la misma pantalla.
+  const [phoneDetail, setPhoneDetail] = useState(false);
+  const [wasSplit, setWasSplit] = useState(md.split);
+  const [dataOpen, setDataOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  // Plegado manual por grupo de candidatos; sin entrada rige el umbral de MENU_COLLAPSE_AT.
   const [openCandidateGroups, setOpenCandidateGroups] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<Status>('idle');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -123,6 +133,24 @@ export default function MenuEditor() {
     () => allCandidates.filter((product) => pickedSet.has(product.product_id)),
     [allCandidates, pickedSet],
   );
+  // Miniatura, SKU y precio base de cada fila salen del catálogo ya cargado (sin pedidos extra).
+  const productById = useMemo(
+    () => new Map((catalog ?? []).map((product) => [product.product_id, product])),
+    [catalog],
+  );
+  // Último estado guardado: detail se actualiza con cada guardado de productos y categorías.
+  const savedGroups = useMemo(
+    () => (detail && catalog ? menuGroupsFrom(detail, categories, catalog) : null),
+    [detail, categories, catalog],
+  );
+  const dirty = savedGroups !== null && menuItemsDirty(groups, savedGroups);
+  const effectiveKey = resolveSelectedGroup(groups, selectedKey);
+
+  // Al pasar de dos columnas al celular con una categoría elegida, se ve su detalle.
+  if (wasSplit !== md.split) {
+    setWasSplit(md.split);
+    if (!md.split && selectedKey !== null) setPhoneDetail(true);
+  }
 
   useEffect(() => {
     if (!canRead) return;
@@ -237,7 +265,15 @@ export default function MenuEditor() {
     });
   }
 
+  // Si la categoría elegida desaparece, la selección pasa a la vecina (se calcula antes de quitarla).
+  function reselectIfRemoved(categoryId: string | null, removesGroup: boolean) {
+    const key = menuGroupKey(categoryId);
+    if (removesGroup && key === effectiveKey) setSelectedKey(selectionAfterRemoval(groups, key));
+  }
+
   function removeProduct(categoryId: string | null, productId: string) {
+    const group = groups.find((candidate) => candidate.category_id === categoryId);
+    reselectIfRemoved(categoryId, group?.items.length === 1 && group.items[0].product_id === productId);
     setLimitError(null);
     setGroups((current) => removeMenuItem(current, categoryId, productId));
   }
@@ -259,11 +295,15 @@ export default function MenuEditor() {
     else removeProduct(categoryId, productId);
   }
 
+  // Solo se mueve la categoría elegida (desde su detalle): se fija la selección para que
+  // el detalle la siga aunque la selección fuera la implícita "primera".
   function moveCategory(categoryId: string, direction: -1 | 1) {
+    setSelectedKey(menuGroupKey(categoryId));
     setGroups((current) => moveMenuCategory(current, categoryId, direction));
   }
 
   function removeCategory(categoryId: string) {
+    reselectIfRemoved(categoryId, true);
     setLimitError(null);
     setGroups((current) => removeMenuCategory(current, categoryId));
   }
@@ -286,29 +326,42 @@ export default function MenuEditor() {
   }
 
   // Suma en lote con tope: si no entra nada, el error explica cuántos productos más sí entran.
-  function addProducts(products: Product[]) {
+  // Devuelve si sumó algo: la hoja se cierra solo en ese caso.
+  function addProducts(products: Product[]): boolean {
     const result = addProductsToGroups(groups, products, categories);
-    if (result.error) return setLimitError(result.error);
+    if (result.error) {
+      setLimitError(result.error);
+      return false;
+    }
     setLimitError(null);
-    if (result.added === 0) return;
+    if (result.added === 0) return false;
     setGroups(result.groups);
     const added = new Set(products.map((product) => product.product_id));
     setPicked((current) => current.filter((id) => !added.has(id)));
+    return true;
+  }
+
+  function addFromSheet(products: Product[]) {
+    if (addProducts(products)) setAdding(false);
+  }
+
+  function selectCategory(key: string) {
+    setSelectedKey(key);
+    if (!md.split) setPhoneDetail(true);
   }
 
   const back = () => (router.canGoBack() ? router.back() : router.replace(adminHref('/catalogo/menus')));
   const busy = status === 'saving';
 
-  // Con listas grandes las categorías arrancan plegadas (ver MENU_COLLAPSE_AT).
   const totalItems = groups.reduce((count, group) => count + group.items.length, 0);
-  const menuExpanded = groupsStartExpanded(totalItems);
+  // Con muchos candidatos los grupos de la hoja arrancan plegados (ver MENU_COLLAPSE_AT).
   const candidatesExpanded = groupsStartExpanded(candidates.length);
 
   if (!canRead) {
     return (
       <View style={styles.screen}>
         <TopBar title="Menú" onBack={back} />
-        <View style={formContent}>
+        <View style={pageContent('narrow')}>
           <AdminState type="error" title="Sin permiso" message="Tu usuario no puede administrar menús." />
         </View>
       </View>
@@ -319,7 +372,7 @@ export default function MenuEditor() {
     return (
       <View style={styles.screen}>
         <TopBar title="Menú" onBack={back} />
-        <View style={formContent}>
+        <View style={pageContent('narrow')}>
           {failed ? (
             <AdminState type="error" title="No pudimos cargar el menú" message="Puede que ya no exista." actionLabel="Volver" onAction={back} />
           ) : (
@@ -361,402 +414,327 @@ export default function MenuEditor() {
           : undefined;
   const statusError = typeof status === 'object' ? status.error : null;
 
-  return (
-    <View style={styles.screen}>
-      <TopBar title="Menú" onBack={back} />
-      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
-        <PageHeader summary={statusText} />
-        {statusError ? (
-          <View style={styles.errorBox}>
-            <Text accessibilityRole="alert" style={styles.error}>{statusError}</Text>
-          </View>
-        ) : null}
+  const selectedNames = selectedStoreIds.map((storeId) => storeNames.get(storeId) ?? 'un local');
+  const storesSummary =
+    selectedNames.length === 0
+      ? 'Sin locales'
+      : `${selectedNames.join(', ')} · ${selectedNames.length} ${selectedNames.length === 1 ? 'local' : 'locales'}`;
+  const groupIndex = groups.findIndex((group) => menuGroupKey(group.category_id) === effectiveKey);
+  const selectedGroup = groupIndex >= 0 ? groups[groupIndex] : undefined;
 
-        <FormSection wide={wide} title="Nombre">
-          <TextField label="Nombre del menú" value={name} onChangeText={setName} editable={canUpdate && !busy} maxLength={80} />
-          {canUpdate ? (
-            <Button title="Guardar nombre" variant="secondary" size="compact" onPress={() => void saveName()} disabled={busy} style={styles.start} />
-          ) : null}
-        </FormSection>
-
-        <FormSection
-          wide={wide}
-          title="Locales"
-          description="Un local tiene a lo sumo un menú. Si ya tiene otro, al guardar pasa a este; los locales sin menú no venden."
-        >
-          {stores.length === 0 ? (
-            <Text style={styles.hint}>No hay locales para asignar.</Text>
-          ) : (
-            <View style={styles.checks}>
-              {stores.map((store) => (
-                <Checkbox
-                  key={store.store_id}
-                  label={store.name}
-                  checked={selectedStoreIds.includes(store.store_id)}
-                  onChange={() => toggleStore(store.store_id)}
-                  disabled={!canUpdate || busy}
-                />
-              ))}
-            </View>
-          )}
-          {reassigned.length > 0 ? (
-            <Text style={styles.warning}>
-              {`Al guardar, estos locales pasan a este menú y el que tenían deja de mostrarlos: ${reassignedText}.`}
-            </Text>
-          ) : null}
-          {confirmingStoreRemoval ? (
-            <ConfirmPanel
-              message={`Al guardar, estos locales quedan sin catálogo hasta que les asignes otro menú: ${removedText}.`}
-              confirmLabel="Sí, guardar locales"
-              onConfirm={() => {
-                setConfirmingStoreRemoval(false);
-                void saveStores();
-              }}
-              onCancel={() => setConfirmingStoreRemoval(false)}
-            />
-          ) : canUpdate ? (
-            <Button
-              title="Guardar locales"
-              variant="secondary"
-              size="compact"
-              onPress={() => (removed.length > 0 ? setConfirmingStoreRemoval(true) : void saveStores())}
-              disabled={busy}
-              style={styles.start}
-            />
-          ) : null}
-        </FormSection>
-
-        <FormSection
-          wide={wide}
-          title="Categorías y productos"
-          description={`Ordená las categorías del menú, poné un nombre propio o quitá las que no van. Hasta ${MAX_MENU_ITEMS} productos.`}
-        >
-          {groups.length === 0 ? <Text style={styles.hint}>Todavía no hay productos en este menú.</Text> : null}
-          {groups.map((group, groupIndex) => {
-            const key = groupKey(group.category_id);
-            const expanded = openMenuGroups[key] ?? menuExpanded;
-            const next = groups[groupIndex + 1];
-            const removing = group.category_id !== null && pendingRemoval?.categoryId === group.category_id;
-            const lastProduct = pendingRemoval?.productId
-              ? group.items.find((row) => row.product_id === pendingRemoval.productId)
-              : undefined;
-            return (
-              <View key={key} style={styles.group}>
-                <MenuCategoryHeader
-                  name={group.name}
-                  count={group.items.length}
-                  expanded={expanded}
-                  canUpdate={canUpdate}
-                  busy={busy}
-                  editable={group.category_id !== null}
-                  canMoveUp={groupIndex > 0}
-                  canMoveDown={Boolean(next && next.category_id !== null)}
-                  onToggle={() => setOpenMenuGroups((current) => ({ ...current, [key]: !expanded }))}
-                  onMoveUp={() => group.category_id !== null && moveCategory(group.category_id, -1)}
-                  onMoveDown={() => group.category_id !== null && moveCategory(group.category_id, 1)}
-                  onRemove={() =>
-                    group.category_id !== null &&
-                    setPendingRemoval({ categoryId: group.category_id, productId: null })
-                  }
-                />
-                {group.category_id === null && group.items.length > 0 ? (
-                  <Text style={styles.hint}>
-                    Estos productos no tienen una categoría del comercio y se quitan del menú al guardar.
-                  </Text>
-                ) : null}
-                {removing ? (
-                  <ConfirmPanel
-                    message={
-                      pendingRemoval?.productId
-                        ? `${lastProduct?.name ?? 'Este producto'} es el último producto de ${group.name}. Si lo quitás, la categoría sale del menú y se pierden su nombre propio y su posición.`
-                        : `¿Quitar la categoría "${group.name}" del menú? Se quitan también ${
-                            group.items.length === 1 ? 'su producto' : `sus ${group.items.length} productos`
-                          } y su nombre propio; la categoría del comercio no se borra.`
-                    }
-                    confirmLabel={pendingRemoval?.productId ? 'Sí, quitar producto' : 'Sí, quitarla del menú'}
-                    onConfirm={confirmRemoval}
-                    onCancel={() => setPendingRemoval(null)}
-                  />
-                ) : null}
-                {expanded ? (
-                  <>
-                    {group.category_id !== null && canUpdate ? (
-                      <TextField
-                        accessibilityLabel={`Nombre de la categoría ${group.tenant_name} en este menú`}
-                        placeholder={`${group.tenant_name} (nombre del comercio)`}
-                        value={group.display_name ?? ''}
-                        onChangeText={(value) => group.category_id !== null && renameCategory(group.category_id, value)}
-                        editable={!busy}
-                        maxLength={80}
-                      />
-                    ) : null}
-                    <View style={styles.items}>
-                      {group.items.map((row, index) => (
-                        <View key={row.product_id} style={[styles.item, index > 0 && styles.itemDivider]}>
-                          <Text style={styles.position}>{index + 1}</Text>
-                          <View style={styles.info}>
-                            <Text numberOfLines={1} style={styles.itemName}>{row.name}</Text>
-                          </View>
-                          {canUpdate ? (
-                            <View style={styles.actions}>
-                              <IconButton
-                                icon="chevron-up"
-                                label={`Subir ${row.name} en ${group.name}`}
-                                disabled={index === 0 || busy}
-                                onPress={() => moveProduct(group.category_id, row.product_id, -1)}
-                              />
-                              <IconButton
-                                icon="chevron-down"
-                                label={`Bajar ${row.name} en ${group.name}`}
-                                disabled={index === group.items.length - 1 || busy}
-                                onPress={() => moveProduct(group.category_id, row.product_id, 1)}
-                              />
-                              <IconButton
-                                icon="close"
-                                label={`Quitar ${row.name} de ${group.name}`}
-                                disabled={busy}
-                                onPress={() => requestRemoveProduct(group.category_id, row.product_id)}
-                              />
-                            </View>
-                          ) : null}
-                        </View>
-                      ))}
-                    </View>
-                  </>
-                ) : null}
-              </View>
-            );
-          })}
-          {duplicateName ? (
-            <Text accessibilityRole="alert" style={styles.error}>{duplicateName}</Text>
-          ) : null}
-          {orphanCount > 0 ? (
-            <Text style={styles.warning}>
-              {orphanCount === 1
-                ? 'Hay 1 producto sin categoría del comercio: se quita del menú al guardar.'
-                : `Hay ${orphanCount} productos sin categoría del comercio: se quitan del menú al guardar.`}
-            </Text>
-          ) : null}
-          {limit ? <Text style={styles.hint}>{limit}</Text> : null}
-          {canUpdate ? (
+  // Arriba y fijo: estado del guardado y "Guardar productos" (el resto se guarda en su bloque).
+  const header = (
+    <View style={styles.header}>
+      <PageHeader summary={statusText}>
+        {canUpdate ? (
+          <>
+            {dirty ? <Text style={styles.dirty}>Cambios sin guardar</Text> : null}
             <Button
               title="Guardar productos"
-              variant="secondary"
               size="compact"
               onPress={() => void saveItems()}
               disabled={busy || duplicateName !== null}
-              style={styles.start}
             />
-          ) : null}
-        </FormSection>
-
-        {canUpdate ? (
-          <FormSection
-            wide={wide}
-            title="Agregar productos"
-            description="Elegí productos del catálogo del comercio; se suman al final de su categoría."
-          >
-            <TextField
-              accessibilityLabel="Buscar producto para agregar"
-              placeholder="Buscar por nombre o SKU"
-              value={query}
-              onChangeText={setQuery}
-              editable={!busy}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <View style={styles.addBar}>
-              <Button
-                title={`Agregar seleccionados (${pendingPicked.length})`}
-                size="compact"
-                disabled={busy || pendingPicked.length === 0}
-                onPress={() => addProducts(pendingPicked)}
-              />
-              {allCandidates.length > 0 ? (
-                <Button
-                  title="Agregar todo el catálogo"
-                  variant="secondary"
-                  size="compact"
-                  disabled={busy}
-                  onPress={() => addProducts(allCandidates)}
-                />
-              ) : null}
-            </View>
-            {limitError ? <Text accessibilityRole="alert" style={styles.error}>{limitError}</Text> : null}
-            {!catalog ? (
-              <Text style={styles.hint}>Cargando catálogo...</Text>
-            ) : candidateGroups.length === 0 ? (
-              <Text style={styles.hint}>
-                {query.trim() ? 'Ningún producto coincide con la búsqueda.' : 'No quedan productos para agregar.'}
-              </Text>
-            ) : (
-              candidateGroups.map((group) => {
-                const key = groupKey(group.category_id);
-                const expanded = openCandidateGroups[key] ?? candidatesExpanded;
-                const allPicked = group.products.every((product) => pickedSet.has(product.product_id));
-                return (
-                  <View key={key} style={styles.group}>
-                    <GroupHeader
-                      name={group.name}
-                      count={group.products.length}
-                      expanded={expanded}
-                      onToggle={() => setOpenCandidateGroups((current) => ({ ...current, [key]: !expanded }))}
-                    />
-                    {expanded ? (
-                      <View style={styles.candidates}>
-                        <Button
-                          title={allPicked ? 'Quitar selección' : 'Seleccionar todos'}
-                          accessibilityLabel={
-                            allPicked
-                              ? `Quitar selección de ${group.name}`
-                              : `Seleccionar todos los productos de ${group.name}`
-                          }
-                          variant="ghost"
-                          size="compact"
-                          disabled={busy}
-                          onPress={() => selectGroup(group.products, !allPicked)}
-                          style={styles.start}
-                        />
-                        {group.products.map((product) => (
-                          <Checkbox
-                            key={product.product_id}
-                            label={product.sku ? `${product.name} · ${product.sku}` : product.name}
-                            checked={pickedSet.has(product.product_id)}
-                            onChange={(checked) => togglePicked(product.product_id, checked)}
-                            disabled={busy}
-                          />
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })
-            )}
-          </FormSection>
+          </>
         ) : null}
-
-        {canDelete ? (
-          <FormSection wide={wide} title="Eliminar menú" description="El menú se quita de sus locales y ellos quedan sin catálogo.">
-            {confirmingDelete ? (
-              <ConfirmPanel
-                message={`¿Eliminar "${detail.name}"? Los locales asignados quedan sin catálogo hasta que les asignes otro menú.`}
-                confirmLabel="Sí, eliminar menú"
-                onConfirm={() => void remove()}
-                onCancel={() => setConfirmingDelete(false)}
-              />
-            ) : (
-              <Button title="Eliminar menú" variant="secondary" size="compact" onPress={() => setConfirmingDelete(true)} style={styles.start} textStyle={styles.dangerText} />
-            )}
-          </FormSection>
-        ) : null}
-      </ScrollView>
+      </PageHeader>
+      {statusError ? (
+        <View style={styles.errorBox}>
+          <Text accessibilityRole="alert" style={styles.error}>{statusError}</Text>
+        </View>
+      ) : null}
     </View>
   );
-}
 
-/** Encabezado de una categoría del menú: plegado, flechas de orden y quitar. */
-function MenuCategoryHeader({
-  name,
-  count,
-  expanded,
-  canUpdate,
-  busy,
-  editable,
-  canMoveUp,
-  canMoveDown,
-  onToggle,
-  onMoveUp,
-  onMoveDown,
-  onRemove,
-}: {
-  name: string;
-  count: number;
-  expanded: boolean;
-  canUpdate: boolean;
-  busy: boolean;
-  /** Falso en "Sin categoría": no se ordena, no se renombra ni se quita. */
-  editable: boolean;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
-  onToggle: () => void;
-  onMoveUp: () => void;
-  onMoveDown: () => void;
-  onRemove: () => void;
-}) {
-  const noun = count === 1 ? 'producto' : 'productos';
-  return (
-    <View style={styles.groupBar}>
-      <CollapsibleHeader
-        variant="bar"
-        expanded={expanded}
-        onToggle={onToggle}
-        title={name}
-        detail={`${count} ${noun}`}
-        accessibilityLabel={`${name}, ${count} ${noun}`}
-        style={styles.fill}
-      />
-      {canUpdate && editable ? (
-        <View style={styles.actions}>
-          <IconButton icon="chevron-up" label={`Subir la categoría ${name}`} disabled={busy || !canMoveUp} onPress={onMoveUp} />
-          <IconButton
-            icon="chevron-down"
-            label={`Bajar la categoría ${name}`}
-            disabled={busy || !canMoveDown}
-            onPress={onMoveDown}
-          />
-          <IconButton
-            icon="trash-outline"
-            label={`Quitar la categoría ${name} del menú`}
-            disabled={busy}
-            onPress={onRemove}
-          />
+  const dataCard = (
+    <MenuDataCard
+      open={dataOpen}
+      onToggle={() => setDataOpen(!dataOpen)}
+      storesSummary={storesSummary}
+      canUpdate={canUpdate}
+      canDelete={canDelete}
+      busy={busy}
+      name={name}
+      onNameChange={setName}
+      onSaveName={() => void saveName()}
+      stores={stores}
+      selectedStoreIds={selectedStoreIds}
+      onToggleStore={toggleStore}
+      reassignedText={reassigned.length > 0 ? reassignedText : null}
+      confirmingStoreRemoval={confirmingStoreRemoval}
+      removedText={removedText}
+      onConfirmStoreRemoval={() => {
+        setConfirmingStoreRemoval(false);
+        void saveStores();
+      }}
+      onCancelStoreRemoval={() => setConfirmingStoreRemoval(false)}
+      onSaveStores={() => (removed.length > 0 ? setConfirmingStoreRemoval(true) : void saveStores())}
+      menuName={detail.name}
+      confirmingDelete={confirmingDelete}
+      onRequestDelete={() => setConfirmingDelete(true)}
+      onConfirmDelete={() => void remove()}
+      onCancelDelete={() => setConfirmingDelete(false)}
+    />
+  );
+
+  const addButton = canUpdate ? (
+    <Button
+      title="+ Agregar productos"
+      accessibilityLabel="Agregar productos"
+      variant="secondary"
+      size="compact"
+      onPress={() => setAdding(true)}
+    />
+  ) : null;
+
+  const master = (
+    <>
+      {dataCard}
+      <View style={styles.listHead}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Categorías</Text>
+        <Text
+          accessibilityLabel={`${groups.length} categorías, ${totalItems} de ${MAX_MENU_ITEMS} productos`}
+          style={styles.count}
+        >
+          {`${groups.length} · ${totalItems}/${MAX_MENU_ITEMS}`}
+        </Text>
+      </View>
+      {groups.length === 0 ? (
+        // Menú vacío: sin categoría que elegir, el alta se ofrece desde acá.
+        <View style={styles.block}>
+          <Text style={styles.hint}>Todavía no hay productos en este menú.</Text>
+          {addButton ? <View style={styles.start}>{addButton}</View> : null}
         </View>
+      ) : (
+        <View style={styles.categoryList}>
+          {groups.map((group, index) => {
+            const key = menuGroupKey(group.category_id);
+            return (
+              <MenuCategoryCard
+                key={key}
+                position={index + 1}
+                name={group.name}
+                count={group.items.length}
+                selected={key === effectiveKey}
+                chevron={!md.split}
+                onPress={() => selectCategory(key)}
+              />
+            );
+          })}
+        </View>
+      )}
+    </>
+  );
+
+  const detailContent = selectedGroup ? (
+    <>
+      <View style={styles.detailHead}>
+        <Text accessibilityRole="header" numberOfLines={2} style={styles.detailTitle}>{selectedGroup.name}</Text>
+        {canUpdate && selectedGroup.category_id !== null ? (
+          <View style={styles.actions}>
+            <IconButton
+              icon="chevron-up"
+              label={`Subir la categoría ${selectedGroup.name}`}
+              disabled={busy || groupIndex === 0}
+              onPress={() => selectedGroup.category_id !== null && moveCategory(selectedGroup.category_id, -1)}
+            />
+            <IconButton
+              icon="chevron-down"
+              label={`Bajar la categoría ${selectedGroup.name}`}
+              disabled={busy || !(groups[groupIndex + 1] && groups[groupIndex + 1].category_id !== null)}
+              onPress={() => selectedGroup.category_id !== null && moveCategory(selectedGroup.category_id, 1)}
+            />
+            <IconButton
+              icon="trash-outline"
+              label={`Quitar la categoría ${selectedGroup.name} del menú`}
+              disabled={busy}
+              onPress={() =>
+                selectedGroup.category_id !== null &&
+                setPendingRemoval({ categoryId: selectedGroup.category_id, productId: null })
+              }
+            />
+          </View>
+        ) : null}
+      </View>
+      {selectedGroup.category_id === null && selectedGroup.items.length > 0 ? (
+        <Text style={styles.hint}>
+          Estos productos no tienen una categoría del comercio y se quitan del menú al guardar.
+        </Text>
+      ) : null}
+      {selectedGroup.category_id !== null && canUpdate ? (
+        <TextField
+          accessibilityLabel={`Nombre de la categoría ${selectedGroup.tenant_name} en este menú`}
+          placeholder={`${selectedGroup.tenant_name} (nombre del comercio)`}
+          value={selectedGroup.display_name ?? ''}
+          onChangeText={(value) => selectedGroup.category_id !== null && renameCategory(selectedGroup.category_id, value)}
+          editable={!busy}
+          maxLength={80}
+        />
+      ) : null}
+      <View style={styles.productsHead}>
+        <Text style={styles.count}>
+          {`${selectedGroup.items.length} ${selectedGroup.items.length === 1 ? 'producto' : 'productos'}`}
+        </Text>
+        {addButton}
+      </View>
+      {selectedGroup.category_id !== null && pendingRemoval?.categoryId === selectedGroup.category_id ? (
+        <ConfirmPanel
+          message={
+            pendingRemoval.productId
+              ? `${selectedGroup.items.find((row) => row.product_id === pendingRemoval.productId)?.name ?? 'Este producto'} es el último producto de ${selectedGroup.name}. Si lo quitás, la categoría sale del menú y se pierden su nombre propio y su posición.`
+              : `¿Quitar la categoría "${selectedGroup.name}" del menú? Se quitan también ${
+                  selectedGroup.items.length === 1 ? 'su producto' : `sus ${selectedGroup.items.length} productos`
+                } y su nombre propio; la categoría del comercio no se borra.`
+          }
+          confirmLabel={pendingRemoval.productId ? 'Sí, quitar producto' : 'Sí, quitarla del menú'}
+          onConfirm={confirmRemoval}
+          onCancel={() => setPendingRemoval(null)}
+        />
+      ) : null}
+      <View style={styles.products}>
+        {selectedGroup.items.map((row, index) => (
+          <MenuProductRow
+            key={row.product_id}
+            position={index + 1}
+            name={row.name}
+            groupName={selectedGroup.name}
+            // Sin categoría o fuera del catálogo: sin miniatura, SKU ni precio.
+            product={selectedGroup.category_id === null ? undefined : productById.get(row.product_id)}
+            // En el celular la miniatura se oculta para dejarle ancho al nombre.
+            showThumb={md.split}
+            priceColumn={md.priceColumn}
+            canUpdate={canUpdate}
+            busy={busy}
+            isFirst={index === 0}
+            isLast={index === selectedGroup.items.length - 1}
+            onMoveUp={() => moveProduct(selectedGroup.category_id, row.product_id, -1)}
+            onMoveDown={() => moveProduct(selectedGroup.category_id, row.product_id, 1)}
+            onRemove={() => requestRemoveProduct(selectedGroup.category_id, row.product_id)}
+          />
+        ))}
+      </View>
+      {duplicateName ? (
+        <Text accessibilityRole="alert" style={styles.error}>{duplicateName}</Text>
+      ) : null}
+      {orphanCount > 0 ? (
+        <Text style={styles.warning}>
+          {orphanCount === 1
+            ? 'Hay 1 producto sin categoría del comercio: se quita del menú al guardar.'
+            : `Hay ${orphanCount} productos sin categoría del comercio: se quitan del menú al guardar.`}
+        </Text>
+      ) : null}
+      {limit ? <Text style={styles.hint}>{limit}</Text> : null}
+    </>
+  ) : // Menú vacío: el aviso y el alta ya están en el maestro.
+  null;
+
+  return (
+    <View style={styles.screen}>
+      <TopBar title="Menú" onBack={back} />
+      {/* Como Apariencia: cuerpo de alto fijo con scroll propio en cada columna. */}
+      <View style={styles.body}>
+        {header}
+        {/* Ancho útil de la página, común a todas las vistas: de acá sale el maestro-detalle. */}
+        <View style={styles.measure} onLayout={onLayout} />
+        {md.split ? (
+          <View style={styles.split}>
+            <ScrollView
+              style={[styles.master, { width: md.masterWidth }]}
+              contentContainerStyle={styles.column}
+              keyboardShouldPersistTaps="handled"
+            >
+              {master}
+            </ScrollView>
+            <ScrollView style={styles.detail} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
+              {detailContent}
+            </ScrollView>
+          </View>
+        ) : phoneDetail && selectedGroup ? (
+          <>
+            <Button
+              title="‹ Categorías"
+              accessibilityLabel="Volver a categorías"
+              variant="ghost"
+              size="compact"
+              onPress={() => setPhoneDetail(false)}
+              style={styles.back}
+            />
+            <ScrollView style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
+              {detailContent}
+            </ScrollView>
+          </>
+        ) : (
+          <ScrollView style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
+            {master}
+          </ScrollView>
+        )}
+      </View>
+      {adding ? (
+        <MenuProductsSheet
+          query={query}
+          onQueryChange={setQuery}
+          busy={busy}
+          limitError={limitError}
+          loading={!catalog}
+          candidateGroups={candidateGroups}
+          openGroups={openCandidateGroups}
+          groupsExpanded={candidatesExpanded}
+          onToggleGroup={(key, expanded) => setOpenCandidateGroups((current) => ({ ...current, [key]: expanded }))}
+          picked={pickedSet}
+          onTogglePicked={togglePicked}
+          onSelectGroup={selectGroup}
+          pendingCount={pendingPicked.length}
+          canAddAll={allCandidates.length > 0}
+          onAddPicked={() => addFromSheet(pendingPicked)}
+          onAddAll={() => addFromSheet(allCandidates)}
+          onClose={() => {
+            // El error de tope solo se muestra en la hoja: al cerrarla deja de aplicar.
+            setLimitError(null);
+            setAdding(false);
+          }}
+        />
       ) : null}
     </View>
   );
 }
 
-/** Encabezado plegable de una categoría: nombre, contador y flecha. */
-function GroupHeader({ name, count, expanded, onToggle }: { name: string; count: number; expanded: boolean; onToggle: () => void }) {
-  const noun = count === 1 ? 'producto' : 'productos';
-  return (
-    <CollapsibleHeader
-      variant="bar"
-      expanded={expanded}
-      onToggle={onToggle}
-      title={name}
-      detail={`${count} ${noun}`}
-      accessibilityLabel={`${name}, ${count} ${noun}`}
-      style={styles.groupHead}
-    />
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  start: { alignSelf: 'flex-start' },
-  group: { gap: Spacing.sm },
-  groupBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-    minHeight: Layout.minTouchTarget,
-    paddingRight: Spacing.xs,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.subtle,
+  body: {
+    flex: 1,
+    minHeight: 0,
+    width: '100%',
+    maxWidth: Layout.page.list,
+    alignSelf: 'center',
+    paddingHorizontal: Layout.screenPadding,
   },
-  groupHead: { backgroundColor: Colors.subtle },
+  header: { paddingTop: Layout.screenPadding, paddingBottom: Spacing.sm, gap: Spacing.sm },
+  dirty: { alignSelf: 'center', color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
+  measure: { height: 0, alignSelf: 'stretch' },
+  split: { flex: 1, minHeight: 0, flexDirection: 'row', gap: SIDE_PANEL_GAP },
+  // Ancho fijo: el ScrollView de RNW crece por defecto.
+  master: { flexGrow: 0, flexShrink: 0 },
+  detail: { flex: 1, minWidth: 0 },
   fill: { flex: 1 },
-  addBar: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
-  items: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
-  item: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, backgroundColor: Colors.surface },
-  itemDivider: { borderTopWidth: 1, borderTopColor: Colors.border },
-  position: { width: 20, color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  info: { flex: 1, minWidth: 140, gap: 2 },
-  itemName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
+  column: { paddingTop: Spacing.sm, paddingBottom: Layout.screenPadding, gap: Spacing.lg },
+  back: { alignSelf: 'flex-start', minHeight: Layout.minTouchTarget },
+  start: { alignSelf: 'flex-start' },
+  block: { gap: Spacing.sm },
+  listHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: Spacing.sm },
+  sectionTitle: { color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.regular },
+  count: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption, fontVariant: ['tabular-nums'] },
+  categoryList: { gap: Spacing.xs },
+  detailHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
+  detailTitle: { flex: 1, minWidth: 0, color: Colors.ink, fontFamily: Fonts.subtitle, fontSize: Typography.regular },
+  productsHead: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  products: { gap: Spacing.xs },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  checks: { gap: Spacing.xs },
-  candidates: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, backgroundColor: Colors.surface, padding: Spacing.xs, gap: 2 },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   errorBox: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md },
   error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
@@ -768,5 +746,4 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     padding: Spacing.sm,
   },
-  dangerText: { color: Colors.danger },
 });

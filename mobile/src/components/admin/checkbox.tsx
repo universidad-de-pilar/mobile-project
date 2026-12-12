@@ -9,10 +9,12 @@ type CheckboxProps = {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
+  /** Líneas máximas de la etiqueta; con valor, se corta con puntos suspensivos. Sin valor, no se corta. */
+  labelLines?: number;
 };
 
 /** Casilla de selección múltiple del backoffice (reemplaza a las pastillas en formularios). */
-export function Checkbox({ label, checked, onChange, disabled = false }: CheckboxProps) {
+export function Checkbox({ label, checked, onChange, disabled = false, labelLines }: CheckboxProps) {
   const { focusProps, ringStyle } = useFocusRing();
   return (
     <Pressable
@@ -27,7 +29,9 @@ export function Checkbox({ label, checked, onChange, disabled = false }: Checkbo
       <View style={[styles.box, checked && styles.boxChecked]}>
         {checked ? <Ionicons name="checkmark" size={14} color={Colors.surface} /> : null}
       </View>
-      <Text style={styles.label}>{label}</Text>
+      <Text numberOfLines={labelLines} style={[styles.label, labelLines !== undefined && styles.labelFill]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -47,4 +51,5 @@ const styles = StyleSheet.create({
   },
   boxChecked: { backgroundColor: Colors.ink, borderColor: Colors.ink },
   label: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.body },
+  labelFill: { flex: 1, minWidth: 0 },
 });

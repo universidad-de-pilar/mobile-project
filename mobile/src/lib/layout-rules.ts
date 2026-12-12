@@ -28,6 +28,29 @@ export const SINGLE_COLUMN_MAX = 760 - 2 * 24;
  */
 export const DENSE_ROW_MIN = 760;
 
+/** Ancho de contenido desde el que una pantalla maestro-detalle muestra las dos columnas. */
+export const MASTER_DETAIL_MIN = 720;
+/** Ancho de contenido desde el que la columna maestra pasa de 280 a 320. */
+export const MASTER_WIDE_MIN = 1000;
+/** Ancho del detalle desde el que el precio va en su propia columna. */
+export const DETAIL_PRICE_MIN = 560;
+
+export type MasterDetailLayout = {
+  /** Maestro y detalle lado a lado; si no, se navega de la lista al detalle. */
+  split: boolean;
+  masterWidth: number;
+  detailWidth: number;
+  priceColumn: boolean;
+};
+
+/** Columnas de una pantalla maestro-detalle según el ancho medido del contenido. */
+export function masterDetailLayout(width: number): MasterDetailLayout {
+  if (width < MASTER_DETAIL_MIN) return { split: false, masterWidth: width, detailWidth: width, priceColumn: false };
+  const masterWidth = width >= MASTER_WIDE_MIN ? 320 : 280;
+  const detailWidth = width - masterWidth - SIDE_PANEL_GAP;
+  return { split: true, masterWidth, detailWidth, priceColumn: detailWidth >= DETAIL_PRICE_MIN };
+}
+
 export type FormLayout = {
   columns: 1 | 2 | 3;
   sidePanel: boolean;

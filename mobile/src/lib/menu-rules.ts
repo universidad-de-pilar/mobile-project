@@ -185,6 +185,31 @@ export function toMenuItemsPayload(groups: readonly MenuGroup[]): MenuCategoryIn
     }));
 }
 
+/**
+ * Hay cambios sin guardar en categorías y productos: compara lo que se enviaría al guardar.
+ * Lo que el payload no incluye (productos sin categoría) no cuenta como cambio.
+ */
+export function menuItemsDirty(current: readonly MenuGroup[], saved: readonly MenuGroup[]): boolean {
+  return JSON.stringify(toMenuItemsPayload(current)) !== JSON.stringify(toMenuItemsPayload(saved));
+}
+
+/** Clave estable de un grupo: la categoría desconocida usa un id propio. */
+export const menuGroupKey = (categoryId: string | null) => categoryId ?? 'sin-categoria';
+
+/** Categoría elegida en el maestro-detalle: la pedida si sigue en el menú, si no la primera. */
+export function resolveSelectedGroup(groups: readonly MenuGroup[], selectedKey: string | null): string | null {
+  if (selectedKey !== null && groups.some((group) => menuGroupKey(group.category_id) === selectedKey)) return selectedKey;
+  return groups.length > 0 ? menuGroupKey(groups[0].category_id) : null;
+}
+
+/** Selección al quitar una categoría (se calcula antes de quitarla): la siguiente, si no la anterior. */
+export function selectionAfterRemoval(groups: readonly MenuGroup[], removedKey: string): string | null {
+  const index = groups.findIndex((group) => menuGroupKey(group.category_id) === removedKey);
+  if (index < 0) return null;
+  const neighbor = groups[index + 1] ?? groups[index - 1];
+  return neighbor ? menuGroupKey(neighbor.category_id) : null;
+}
+
 /** Productos que no se pueden guardar por no tener categoría resoluble: el menú los quita al guardar. */
 export function menuOrphanItems(groups: readonly MenuGroup[]): MenuItem[] {
   return groups.filter((group) => group.category_id === null).flatMap((group) => group.items);

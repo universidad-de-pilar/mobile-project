@@ -13,7 +13,9 @@ import {
   groupsStartExpanded,
   menuCategoryRefs,
   menuErrorMessage,
+  menuGroupKey,
   menuItemLimitMessage,
+  menuItemsDirty,
   menuOrphanItems,
   menuSelectionLimitMessage,
   moveMenuCategory,
@@ -21,6 +23,8 @@ import {
   removeMenuCategory,
   removeMenuItem,
   removesCategoryWithLastItem,
+  resolveSelectedGroup,
+  selectionAfterRemoval,
   setCategoryDisplayName,
   storesReassigned,
   storesRemoved,
@@ -283,6 +287,77 @@ describe('toMenuItemsPayload', () => {
     ];
 
     expect(toMenuItemsPayload(groups)).toEqual([{ category_id: 'c1', display_name: null, product_ids: ['flan'] }]);
+  });
+});
+
+describe('menuItemsDirty', () => {
+  const saved: MenuGroup[] = [
+    group('c1', 'Comidas', [item('flan'), item('milanesa')]),
+    group('c2', 'Bebidas', [item('agua')], { name: 'Tragos', display_name: 'Tragos' }),
+  ];
+
+  it('is clean when nothing changed', () => {
+    expect(menuItemsDirty(saved.map((g) => ({ ...g, items: [...g.items] })), saved)).toBe(false);
+  });
+
+  it('detects a moved product or category', () => {
+    expect(menuItemsDirty(moveMenuItem(saved, 'c1', 0, 1), saved)).toBe(true);
+    expect(menuItemsDirty(moveMenuCategory(saved, 'c2', -1), saved)).toBe(true);
+  });
+
+  it('detects added and removed products', () => {
+    const added = addProductsToGroups(saved, [make('vino', { category_id: 'c2' })], tenantCategories).groups;
+    expect(menuItemsDirty(added, saved)).toBe(true);
+    expect(menuItemsDirty(removeMenuItem(saved, 'c1', 'flan'), saved)).toBe(true);
+  });
+
+  it('detects a changed display name', () => {
+    expect(menuItemsDirty(setCategoryDisplayName(saved, 'c1', 'Platos'), saved)).toBe(true);
+  });
+
+  it('ignores surrounding whitespace and treats an empty name like null', () => {
+    expect(menuItemsDirty(setCategoryDisplayName(saved, 'c2', '  Tragos '), saved)).toBe(false);
+    expect(menuItemsDirty(setCategoryDisplayName(saved, 'c1', ''), saved)).toBe(false);
+    expect(menuItemsDirty(setCategoryDisplayName(saved, 'c1', '   '), saved)).toBe(false);
+  });
+
+  // Limitación conocida: los productos sin categoría no van en el payload, quitarlos no cuenta.
+  it('ignores removing an uncategorized product (known limitation: not part of the payload)', () => {
+    const withOrphan = [...saved, group(null, SIN_CATEGORIA, [item('misterio')])];
+    expect(menuItemsDirty(removeMenuItem(withOrphan, null, 'misterio'), withOrphan)).toBe(false);
+  });
+});
+
+describe('resolveSelectedGroup', () => {
+  const groups = [group('c1', 'Comidas', [item('flan')]), group(null, SIN_CATEGORIA, [item('misterio')])];
+
+  it('keeps a key that is still in the menu', () => {
+    expect(resolveSelectedGroup(groups, menuGroupKey(null))).toBe(menuGroupKey(null));
+  });
+
+  it('falls back to the first group when the key is missing', () => {
+    expect(resolveSelectedGroup(groups, 'c9')).toBe('c1');
+    expect(resolveSelectedGroup(groups, null)).toBe('c1');
+  });
+
+  it('returns null without groups', () => {
+    expect(resolveSelectedGroup([], 'c1')).toBeNull();
+  });
+});
+
+describe('selectionAfterRemoval', () => {
+  const groups = [group('c1', 'Comidas', []), group('c2', 'Bebidas', []), group('c3', 'Postres', [])];
+
+  it('selects the next category when removing one in the middle', () => {
+    expect(selectionAfterRemoval(groups, 'c2')).toBe('c3');
+  });
+
+  it('selects the previous category when removing the last one', () => {
+    expect(selectionAfterRemoval(groups, 'c3')).toBe('c2');
+  });
+
+  it('returns null when removing the only category', () => {
+    expect(selectionAfterRemoval([groups[0]], 'c1')).toBeNull();
   });
 });
 

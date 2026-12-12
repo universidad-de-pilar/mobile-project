@@ -1,4 +1,4 @@
-import { DENSE_ROW_MIN, SINGLE_COLUMN_MAX, breakpointFor, chunk, formLayout } from './layout-rules';
+import { DENSE_ROW_MIN, SINGLE_COLUMN_MAX, breakpointFor, chunk, formLayout, masterDetailLayout } from './layout-rules';
 
 describe('breakpointFor', () => {
   it.each([
@@ -48,6 +48,28 @@ describe('formLayout', () => {
     // Ventana de 1280 con menú lateral: contenido 1000, columna principal 656.
     expect(formLayout(1000)).toMatchObject({ mainWidth: 656, denseRows: false });
     expect(DENSE_ROW_MIN).toBe(760);
+  });
+});
+
+describe('masterDetailLayout', () => {
+  it('navigates from list to detail below 720', () => {
+    expect(masterDetailLayout(719)).toEqual({ split: false, masterWidth: 719, detailWidth: 719, priceColumn: false });
+  });
+
+  it('splits from 720 with a 280 master', () => {
+    // 720 - 280 - 24 = 416.
+    expect(masterDetailLayout(720)).toEqual({ split: true, masterWidth: 280, detailWidth: 416, priceColumn: false });
+  });
+
+  it('widens the master to 320 from 1000', () => {
+    expect(masterDetailLayout(999)).toMatchObject({ masterWidth: 280, detailWidth: 695 });
+    expect(masterDetailLayout(1000)).toMatchObject({ masterWidth: 320, detailWidth: 656 });
+  });
+
+  it('shows the price column from a 560 detail', () => {
+    // 863 - 304 = 559; 864 - 304 = 560.
+    expect(masterDetailLayout(863)).toMatchObject({ detailWidth: 559, priceColumn: false });
+    expect(masterDetailLayout(864)).toMatchObject({ detailWidth: 560, priceColumn: true });
   });
 });
 
