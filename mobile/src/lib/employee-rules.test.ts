@@ -1,5 +1,5 @@
 import { ApiError } from './api';
-import { canChangeRole, employeeErrorMessage, memberRoleLabel, storesError, storesSummary, toggleStore, validateEmployee } from './employee-rules';
+import { canChangeRole, employeeDraftDirty, employeeErrorMessage, memberRoleLabel, storesError, storesSummary, toggleStore, validateEmployee } from './employee-rules';
 
 const valid = { email: ' ana@acme.com ', firstName: ' Ana ', lastName: 'Pérez', password: 'Abcdef1!', storeIds: ['s1'], role: 'employee' as const };
 
@@ -78,5 +78,26 @@ describe('employeeErrorMessage', () => {
     [new Error('x'), 'No se pudo completar la operación.'],
   ])('maps %p', (error, message) => {
     expect(employeeErrorMessage(error)).toBe(message);
+  });
+});
+
+describe('employeeDraftDirty', () => {
+  const saved = { first_name: 'Ana', last_name: 'Pérez', store_ids: ['s1', 's2'] };
+  const form = { firstName: 'Ana', lastName: 'Pérez', storeIds: ['s1', 's2'] };
+
+  it('is clean when nothing changed or only spaces were added', () => {
+    expect(employeeDraftDirty(form, saved)).toBe(false);
+    expect(employeeDraftDirty({ ...form, firstName: ' Ana ', lastName: 'Pérez  ' }, saved)).toBe(false);
+  });
+
+  it('detects a different name', () => {
+    expect(employeeDraftDirty({ ...form, firstName: 'Anabel' }, saved)).toBe(true);
+    expect(employeeDraftDirty({ ...form, lastName: 'Gómez' }, saved)).toBe(true);
+  });
+
+  it('compares stores as a set', () => {
+    expect(employeeDraftDirty({ ...form, storeIds: ['s2', 's1'] }, saved)).toBe(false);
+    expect(employeeDraftDirty({ ...form, storeIds: ['s1', 's2', 's3'] }, saved)).toBe(true);
+    expect(employeeDraftDirty({ ...form, storeIds: ['s1'] }, saved)).toBe(true);
   });
 });

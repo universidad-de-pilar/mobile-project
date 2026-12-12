@@ -41,6 +41,21 @@ export function validateEmployee(form: EmployeeForm): { input?: NewEmployeeInput
   };
 }
 
+/**
+ * Cambios sin guardar en la edición de un empleado: nombre y apellido (sin espacios de
+ * más) y los locales como conjunto (el orden de la selección no importa).
+ */
+export function employeeDraftDirty(
+  form: Pick<EmployeeForm, 'firstName' | 'lastName' | 'storeIds'>,
+  employee: { first_name: string; last_name: string; store_ids: string[] },
+): boolean {
+  if (form.firstName.trim() !== employee.first_name.trim()) return true;
+  if (form.lastName.trim() !== employee.last_name.trim()) return true;
+  const saved = new Set(employee.store_ids);
+  const current = new Set(form.storeIds);
+  return current.size !== saved.size || [...current].some((id) => !saved.has(id));
+}
+
 // En el equipo del comercio el owner se muestra como "Admin".
 export const memberRoleLabel = (role: string) => (role === 'owner' ? 'Admin' : 'Empleado');
 

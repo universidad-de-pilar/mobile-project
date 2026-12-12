@@ -1,21 +1,24 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { Checkbox } from '@/components/admin/checkbox';
 import { SegmentButton } from '@/components/admin/choice';
-import { FieldRow, fieldInRow } from '@/components/admin/form-panel';
-import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
+import { EditorFrame, ScrollPane } from '@/components/admin/editor-frame';
+import { EditorHeader } from '@/components/admin/editor-header';
+import { FieldGrid } from '@/components/admin/field-grid';
+import { FormSection, SwitchRow } from '@/components/admin/form-section';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { Colors, Fonts, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { Toggle } from '@/components/ui/mostrador/toggle';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { pageContent, useMeasuredWidth } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import { createEmployee, listEmployees, setEmployeeMetrics, setEmployeeRole, setEmployeeStores, updateEmployee, type Employee } from '@/lib/admin-api';
-import { employeeErrorMessage, nameError, storesError, toggleStore, validateEmployee, type EmployeeForm } from '@/lib/employee-rules';
+import { employeeDraftDirty, employeeErrorMessage, nameError, storesError, toggleStore, validateEmployee, type EmployeeForm } from '@/lib/employee-rules';
+import { SINGLE_COLUMN_MAX, formLayout } from '@/lib/layout-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 
@@ -73,30 +76,35 @@ export function EmployeeEditor({ id }: { id?: string }) {
 
   const title = id ? (loaded?.employee ? `${loaded.employee.first_name} ${loaded.employee.last_name}` : 'Editar empleado') : 'Nuevo empleado';
 
-  return (
-    <View style={styles.screen}>
-      <TopBar title={title} onBack={back} />
-      {body ? (
-        <View style={formContent}>{body}</View>
-      ) : loaded?.employee?.role === 'owner' ? (
-        <OwnerForm owner={loaded.employee} onChanged={(employee) => setLoaded({ employee })} onDone={back} />
-      ) : (
-        <Form
-          employee={loaded?.employee}
-          canChangeRole={!!loaded?.employee && loaded.employee.user_id !== myId}
-          onChanged={(employee) => setLoaded({ employee })}
-          onDone={back}
-        />
-      )}
-    </View>
+  if (body) {
+    return (
+      <View style={styles.screen}>
+        <TopBar title={title} onBack={back} />
+        <View style={pageContent('narrow')}>{body}</View>
+      </View>
+    );
+  }
+
+  // Cada formulario arma su página (EditorFrame) con la barra superior.
+  return loaded?.employee?.role === 'owner' ? (
+    <OwnerForm title={title} owner={loaded.employee} onChanged={(employee) => setLoaded({ employee })} onDone={back} />
+  ) : (
+    <Form
+      title={title}
+      employee={loaded?.employee}
+      canChangeRole={!!loaded?.employee && loaded.employee.user_id !== myId}
+      onChanged={(employee) => setLoaded({ employee })}
+      onDone={back}
+    />
   );
 }
 
-type FormProps = { employee?: Employee; canChangeRole: boolean; onChanged: (employee: Employee) => void; onDone: () => void };
+type FormProps = { title: string; employee?: Employee; canChangeRole: boolean; onChanged: (employee: Employee) => void; onDone: () => void };
 
-function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
+function Form({ title, employee, canChangeRole, onChanged, onDone }: FormProps) {
   const { me } = useSession();
-  const wide = useWide();
+  const { width, onLayout } = useMeasuredWidth(Layout.page.form);
+  const { columns } = formLayout(width);
   const stores = me?.stores ?? [];
   const [form, setForm] = useState<EmployeeForm>(
     employee ? { ...EMPTY, firstName: employee.first_name, lastName: employee.last_name, storeIds: employee.store_ids } : EMPTY,
@@ -175,20 +183,29 @@ function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
     }
   }
 
+  // Solo en una edición: el alta y el permiso de métricas (se guarda al tocarlo) no cuentan.
+  const dirty = employee ? employeeDraftDirty(form, employee) : false;
+  const header = (
+    <EditorHeader dirty={dirty} error={error}>
+      <Button title="Cancelar" variant="secondary" size="compact" onPress={onDone} disabled={sending} />
+      <Button title={employee ? 'Guardar cambios' : isOwner ? 'Crear admin' : 'Crear empleado'} size="compact" onPress={() => void save()} loading={sending} />
+    </EditorHeader>
+  );
+
   return (
-    <>
-      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
+    <EditorFrame title={title} onBack={onDone} maxWidth={Layout.page.form} header={header} onLayout={onLayout}>
+      <ScrollPane maxWidth={SINGLE_COLUMN_MAX} availableWidth={width}>
         {employee ? (
-          <FormSection wide={wide} title="Datos personales" description={employee.email}>
-            <FieldRow wide={wide}>
-              <TextField label="Nombre" value={form.firstName} onChangeText={(v) => set({ firstName: v })} error={fieldErrors.firstName} editable={!sending} containerStyle={wide && fieldInRow} />
-              <TextField label="Apellido" value={form.lastName} onChangeText={(v) => set({ lastName: v })} error={fieldErrors.lastName} editable={!sending} containerStyle={wide && fieldInRow} />
-            </FieldRow>
+          <FormSection wide={false} title="Datos personales" description={employee.email}>
+            <FieldGrid columns={columns}>
+              <TextField label="Nombre" value={form.firstName} onChangeText={(v) => set({ firstName: v })} error={fieldErrors.firstName} editable={!sending} />
+              <TextField label="Apellido" value={form.lastName} onChangeText={(v) => set({ lastName: v })} error={fieldErrors.lastName} editable={!sending} />
+            </FieldGrid>
           </FormSection>
         ) : (
           <>
-            <FormSection wide={wide} title="Acceso" description="Entra al backoffice con su email y esta contraseña.">
-              <FieldRow wide={wide}>
+            <FormSection wide={false} title="Acceso" description="Entra al backoffice con su email y esta contraseña.">
+              <FieldGrid columns={columns}>
                 <TextField
                   label="Email"
                   value={form.email}
@@ -197,7 +214,7 @@ function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
                   editable={!sending}
                   autoCapitalize="none"
                   keyboardType="email-address"
-                  containerStyle={wide && fieldInRow}
+                 
                 />
                 <TextField
                   label="Contraseña inicial"
@@ -207,17 +224,17 @@ function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
                   editable={!sending}
                   autoCapitalize="none"
                   secureTextEntry
-                  containerStyle={wide && fieldInRow}
+                 
                 />
-              </FieldRow>
+              </FieldGrid>
             </FormSection>
-            <FormSection wide={wide} title="Datos personales">
-              <FieldRow wide={wide}>
-                <TextField label="Nombre" value={form.firstName} onChangeText={(v) => set({ firstName: v })} error={fieldErrors.firstName} editable={!sending} containerStyle={wide && fieldInRow} />
-                <TextField label="Apellido" value={form.lastName} onChangeText={(v) => set({ lastName: v })} error={fieldErrors.lastName} editable={!sending} containerStyle={wide && fieldInRow} />
-              </FieldRow>
+            <FormSection wide={false} title="Datos personales">
+              <FieldGrid columns={columns}>
+                <TextField label="Nombre" value={form.firstName} onChangeText={(v) => set({ firstName: v })} error={fieldErrors.firstName} editable={!sending} />
+                <TextField label="Apellido" value={form.lastName} onChangeText={(v) => set({ lastName: v })} error={fieldErrors.lastName} editable={!sending} />
+              </FieldGrid>
             </FormSection>
-            <FormSection wide={wide} title="Rol" description={isOwner ? ADMIN_HINT : 'Trabaja en los locales que elijas.'}>
+            <FormSection wide={false} title="Rol" description={isOwner ? ADMIN_HINT : 'Trabaja en los locales que elijas.'}>
               <View style={styles.segments}>
                 <SegmentButton label="Empleado" selected={!isOwner} disabled={sending} onPress={() => set({ role: 'employee' })} />
                 <SegmentButton label="Admin" selected={isOwner} disabled={sending} onPress={() => set({ role: 'owner' })} />
@@ -226,10 +243,10 @@ function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
           </>
         )}
         {isOwner ? null : (
-          <StoresSection wide={wide} stores={stores} selected={form.storeIds} error={fieldErrors.storeIds} disabled={sending} onChange={(storeIds) => set({ storeIds })} />
+          <StoresSection stores={stores} selected={form.storeIds} error={fieldErrors.storeIds} disabled={sending} onChange={(storeIds) => set({ storeIds })} />
         )}
         {employee && canChangeRole ? (
-          <FormSection wide={wide} title="Rol" description="Si lo hacés admin, va a administrar todo el comercio y ver todos los locales.">
+          <FormSection wide={false} title="Rol" description="Si lo hacés admin, va a administrar todo el comercio y ver todos los locales.">
             <View style={styles.actions}>
               {confirmPromote ? (
                 <>
@@ -243,7 +260,7 @@ function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
           </FormSection>
         ) : null}
         {employee ? (
-          <FormSection wide={wide} title="Permisos" description="Además de las órdenes, qué puede ver este empleado.">
+          <FormSection wide={false} title="Permisos" description="Además de las órdenes, qué puede ver este empleado.">
             <SwitchRow label="Ver métricas" hint="Puede abrir la pantalla Ventas y ver los totales del local.">
               <Toggle
                 label={`Ver métricas de ${employee.first_name}`}
@@ -254,17 +271,12 @@ function Form({ employee, canChangeRole, onChanged, onDone }: FormProps) {
             </SwitchRow>
           </FormSection>
         ) : null}
-      </ScrollView>
-      <SaveBar message={error}>
-        <Button title="Cancelar" variant="secondary" size="compact" onPress={onDone} disabled={sending} />
-        <Button title={employee ? 'Guardar cambios' : isOwner ? 'Crear admin' : 'Crear empleado'} size="compact" onPress={() => void save()} loading={sending} />
-      </SaveBar>
-    </>
+      </ScrollPane>
+    </EditorFrame>
   );
 }
 
 type StoresSectionProps = {
-  wide: boolean;
   stores: { store_id: string; name: string }[];
   selected: string[];
   error?: string;
@@ -273,9 +285,9 @@ type StoresSectionProps = {
   description?: string;
 };
 
-function StoresSection({ wide, stores, selected, error, disabled, onChange, description = 'Locales donde trabaja.' }: StoresSectionProps) {
+function StoresSection({ stores, selected, error, disabled, onChange, description = 'Locales donde trabaja.' }: StoresSectionProps) {
   return (
-    <FormSection wide={wide} title="Locales" description={description}>
+    <FormSection wide={false} title="Locales" description={description}>
       <View style={styles.checks}>
         {stores.map((s) => (
           <Checkbox
@@ -292,12 +304,12 @@ function StoresSection({ wide, stores, selected, error, disabled, onChange, desc
   );
 }
 
-type OwnerFormProps = { owner: Employee; onChanged: (employee: Employee) => void; onDone: () => void };
+type OwnerFormProps = { title: string; owner: Employee; onChanged: (employee: Employee) => void; onDone: () => void };
 
 /** Un admin no se edita: solo se le puede quitar el rol eligiendo sus locales. */
-function OwnerForm({ owner, onChanged, onDone }: OwnerFormProps) {
+function OwnerForm({ title, owner, onChanged, onDone }: OwnerFormProps) {
   const { me } = useSession();
-  const wide = useWide();
+  const { width, onLayout } = useMeasuredWidth(Layout.page.form);
   const [demoting, setDemoting] = useState(false);
   const [storeIds, setStoreIds] = useState<string[]>([]);
   const [storeError, setStoreError] = useState<string | undefined>();
@@ -321,10 +333,23 @@ function OwnerForm({ owner, onChanged, onDone }: OwnerFormProps) {
     }
   }
 
+  const header = (
+    <EditorHeader error={error}>
+      {demoting ? (
+        <>
+          <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setDemoting(false)} disabled={sending} />
+          <Button title="Confirmar: quitar admin" size="compact" onPress={() => void demote()} loading={sending} />
+        </>
+      ) : (
+        <Button title="Volver" variant="secondary" size="compact" onPress={onDone} />
+      )}
+    </EditorHeader>
+  );
+
   return (
-    <>
-      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
-        <FormSection wide={wide} title="Rol" description={`Admin · ${owner.email}. ${ADMIN_HINT}`}>
+    <EditorFrame title={title} onBack={onDone} maxWidth={Layout.page.form} header={header} onLayout={onLayout}>
+      <ScrollPane maxWidth={SINGLE_COLUMN_MAX} availableWidth={width}>
+        <FormSection wide={false} title="Rol" description={`Admin · ${owner.email}. ${ADMIN_HINT}`}>
           {demoting ? (
             <Text style={styles.hint}>Para quitarle el rol de admin, elegí en qué locales va a trabajar como empleado.</Text>
           ) : (
@@ -335,7 +360,6 @@ function OwnerForm({ owner, onChanged, onDone }: OwnerFormProps) {
         </FormSection>
         {demoting ? (
           <StoresSection
-            wide={wide}
             stores={me?.stores ?? []}
             selected={storeIds}
             error={storeError}
@@ -344,18 +368,8 @@ function OwnerForm({ owner, onChanged, onDone }: OwnerFormProps) {
             description="Locales donde va a trabajar como empleado."
           />
         ) : null}
-      </ScrollView>
-      <SaveBar message={error}>
-        {demoting ? (
-          <>
-            <Button title="Cancelar" variant="secondary" size="compact" onPress={() => setDemoting(false)} disabled={sending} />
-            <Button title="Confirmar: quitar admin" size="compact" onPress={() => void demote()} loading={sending} />
-          </>
-        ) : (
-          <Button title="Volver" variant="secondary" size="compact" onPress={onDone} />
-        )}
-      </SaveBar>
-    </>
+      </ScrollPane>
+    </EditorFrame>
   );
 }
 
