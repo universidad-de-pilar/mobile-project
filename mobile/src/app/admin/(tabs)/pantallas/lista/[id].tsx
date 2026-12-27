@@ -1,24 +1,28 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { FormSection, formContent } from '@/components/admin/form-section';
-import { IconButton } from '@/components/admin/icon-button';
-import { PageHeader } from '@/components/admin/page-header';
+import { AdminState } from '@/components/admin/admin-state';
+import { EditorFrame, ScrollPane, SplitPanes } from '@/components/admin/editor-frame';
+import { EditorHeader } from '@/components/admin/editor-header';
+import { FormSection } from '@/components/admin/form-section';
+import { ReorderActions } from '@/components/admin/reorder-actions';
+import { RowCard, RowPosition, RowText } from '@/components/admin/row-card';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { ShownOn } from '@/components/pantallas/shown-on';
 import { Thumb } from '@/components/pantallas/thumb';
 import { Button } from '@/components/ui/mostrador/button';
-import { AdminState } from '@/components/admin/admin-state';
 import { Stepper } from '@/components/ui/mostrador/stepper';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { pageContent, useMeasuredWidth, useWide, wideGrid } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
 import { deletePlaylist, getPlaylist, listMedia, renamePlaylist, savePlaylistItems, type Media, type PlaylistItem } from '@/lib/admin-api';
 import { contentErrorMessage, contentSubtitle, DEFAULT_IMAGE_SECONDS, itemsPayload, moveItem, validateScreenName } from '@/lib/content-rules';
+import { SINGLE_COLUMN_MAX, formLayout } from '@/lib/layout-rules';
 import { pickAndUpload, uploadErrorMessage } from '@/lib/upload-media';
 
 const SAVE_DELAY_MS = 600;
@@ -30,6 +34,8 @@ export default function ListEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const wide = useWide();
+  const { width, onLayout } = useMeasuredWidth(Layout.page.formTwoPane);
+  const { columns, sidePanel } = formLayout(width);
   const { me } = useSession();
   const can = (code: string) => Boolean(me?.permissions.includes(code));
   const canEdit = can('content:update');
@@ -132,7 +138,7 @@ export default function ListEditor() {
     return (
       <View style={styles.screen}>
         <TopBar title="Lista" onBack={() => router.back()} />
-        <View style={formContent}>
+        <View style={pageContent('narrow')}>
           {failed ? (
             <AdminState type="error" title="No pudimos cargar la lista" message="Puede que ya no exista." actionLabel="Volver" onAction={() => router.back()} />
           ) : (
@@ -143,122 +149,194 @@ export default function ListEditor() {
     );
   }
 
-  return (
-    <View style={styles.screen}>
-      <TopBar title="Lista" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={formContent} keyboardShouldPersistTaps="handled">
-        <PageHeader
-          summary={status === 'saving' ? 'Guardando...' : status === 'saved' ? 'Guardado' : canEdit ? 'Los cambios se guardan solos.' : undefined}
-        />
-        {typeof status === 'object' ? (
-          <View style={styles.errorBox}>
-            <Text accessibilityRole="alert" style={styles.error}>{status.error}</Text>
-            {rows.length > 0 && canEdit ? <Button title="Reintentar" variant="secondary" size="compact" onPress={() => void put(rows)} /> : null}
-          </View>
+  const statusText = status === 'saving' ? 'Guardando...' : status === 'saved' ? 'Guardado' : canEdit ? 'Los cambios se guardan solos.' : undefined;
+  const statusError = typeof status === 'object' ? status.error : null;
+
+  const header = (
+    // Una columna: el encabezado se alinea con el contenido angosto (el marco se mide al ancho total).
+    <View style={sidePanel ? null : styles.narrowHeader}>
+      <EditorHeader summary={statusText} error={statusError}>
+        {statusError && rows.length > 0 && canEdit ? (
+          <Button title="Reintentar" variant="secondary" size="compact" onPress={() => void put(rows)} />
         ) : null}
+      </EditorHeader>
+    </View>
+  );
 
-        <FormSection wide={wide} title="Nombre">
-          <TextField label="Nombre de la lista" value={name} onChangeText={setName} onBlur={() => canEdit && void rename()} editable={canEdit} maxLength={80} />
-        </FormSection>
+  const nameSection = (
+    <FormSection wide={false} title="Nombre">
+      <TextField label="Nombre de la lista" value={name} onChangeText={setName} onBlur={() => canEdit && void rename()} editable={canEdit} maxLength={80} />
+    </FormSection>
+  );
 
-        <FormSection wide={wide} title="Qué se muestra" description="Se reproduce en este orden. Las imágenes duran los segundos que elijas.">
-          {rows.length === 0 ? <Text style={styles.hint}>Todavía no hay nada. Agregá una imagen o un video.</Text> : null}
-          {rows.length > 0 ? (
-            <View style={styles.items}>
-              {rows.map((r, i) => (
-                <View key={`${r.media_id}:${i}`} style={[styles.item, i > 0 && styles.itemDivider]}>
-                  <Text style={styles.position}>{i + 1}</Text>
-                  <Thumb item={r} size={48} />
-                  <View style={styles.info}>
-                    <Text numberOfLines={1} style={styles.itemName}>{r.original_name}</Text>
-                    {r.type === 'image' && canEdit ? null : <Text style={styles.hint}>{contentSubtitle(r)}</Text>}
+  const itemsSection = (
+    <FormSection wide={false} title="Qué se muestra" description="Se reproduce en este orden. Las imágenes duran los segundos que elijas.">
+      {rows.length === 0 ? <Text style={styles.hint}>Todavía no hay nada. Agregá una imagen o un video.</Text> : null}
+      {rows.length > 0 ? (
+        <View style={styles.items}>
+          {rows.map((r, i) => {
+            const editableImage = r.type === 'image' && canEdit;
+            const duration = editableImage ? (
+              <View style={styles.duration}>
+                <Stepper tone="neutral" value={r.duration_seconds} min={3} max={60} onChange={(v) => change(rows.map((x, j) => (j === i ? { ...x, duration_seconds: v } : x)))} />
+                <Text style={styles.hint}>s</Text>
+              </View>
+            ) : null;
+            const text = <RowText title={r.original_name} subtitle={editableImage ? undefined : contentSubtitle(r)} />;
+            const leading = (
+              <>
+                <RowPosition n={i + 1} />
+                <Thumb item={r} size={40} />
+              </>
+            );
+            const actions = canEdit ? (
+              <ReorderActions
+                label={r.original_name}
+                isFirst={i === 0}
+                isLast={i === rows.length - 1}
+                onMoveUp={() => change(moveItem(rows, i, -1))}
+                onMoveDown={() => change(moveItem(rows, i, 1))}
+                onRemove={() => change(rows.filter((_, j) => j !== i))}
+              />
+            ) : null;
+            if (columns >= 2) {
+              return (
+                <RowCard key={`${r.media_id}:${i}`} leading={leading} trailing={actions}>
+                  {text}
+                  {duration}
+                </RowCard>
+              );
+            }
+            // Angosto: dos líneas. Arriba posición, miniatura, nombre y acciones; abajo la
+            // duración alineada con el nombre, así no se pisan con las flechas.
+            return (
+              <RowCard key={`${r.media_id}:${i}`}>
+                <View style={styles.twoLines}>
+                  <View style={styles.firstLine}>
+                    {leading}
+                    {text}
+                    {actions}
                   </View>
-                  {r.type === 'image' && canEdit ? (
-                    <View style={styles.duration}>
-                      <Stepper tone="neutral" value={r.duration_seconds} min={3} max={60} onChange={(v) => change(rows.map((x, j) => (j === i ? { ...x, duration_seconds: v } : x)))} />
-                      <Text style={styles.hint}>s</Text>
-                    </View>
-                  ) : null}
-                  {canEdit ? (
-                    <View style={styles.actions}>
-                      <IconButton icon="chevron-up" label={`Subir ${r.original_name}`} disabled={i === 0} onPress={() => change(moveItem(rows, i, -1))} />
-                      <IconButton icon="chevron-down" label={`Bajar ${r.original_name}`} disabled={i === rows.length - 1} onPress={() => change(moveItem(rows, i, 1))} />
-                      <IconButton icon="close" label={`Quitar ${r.original_name}`} onPress={() => change(rows.filter((_, j) => j !== i))} />
-                    </View>
-                  ) : null}
+                  {duration ? <View style={styles.secondLine}>{duration}</View> : null}
                 </View>
-              ))}
+              </RowCard>
+            );
+          })}
+        </View>
+      ) : null}
+      {canEdit ? (
+        adding ? (
+          <View style={styles.panel}>
+            <View style={styles.panelActions}>
+              {can('content:create') ? <Button title="Subir nuevo" size="compact" onPress={() => void upload()} loading={uploading} /> : null}
+              <Button title="Elegir de los ya subidos" variant="secondary" size="compact" onPress={() => void openLibrary()} />
+              <Button title="Cancelar" variant="secondary" size="compact" onPress={() => { setAdding(false); setLibrary(null); }} style={styles.cancel} />
             </View>
-          ) : null}
-          {canEdit ? (
-            adding ? (
-              <View style={styles.panel}>
-                <View style={styles.panelActions}>
-                  {can('content:create') ? <Button title="Subir nuevo" size="compact" onPress={() => void upload()} loading={uploading} /> : null}
-                  <Button title="Elegir de los ya subidos" variant="secondary" size="compact" onPress={() => void openLibrary()} />
-                  <Button title="Cancelar" variant="secondary" size="compact" onPress={() => { setAdding(false); setLibrary(null); }} style={styles.cancel} />
-                </View>
-                {library?.length === 0 ? <Text style={styles.hint}>Todavía no subiste nada.</Text> : null}
-                {library?.length ? (
-                  <View style={styles.library}>
-                    {library.map((m) => (
-                      <Pressable
-                        key={m.media_id}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Agregar ${m.original_name}`}
-                        onPress={() => {
-                          append(m);
-                          setAdding(false);
-                          setLibrary(null);
-                        }}
-                        style={({ hovered }) => [styles.libraryItem, hovered && styles.libraryHover]}
-                      >
+            {library?.length === 0 ? <Text style={styles.hint}>Todavía no subiste nada.</Text> : null}
+            {library?.length ? (
+              <View style={[styles.library, wide && wideGrid(140)]}>
+                {library.map((m) => (
+                  <Pressable
+                    key={m.media_id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Agregar ${m.original_name}`}
+                    onPress={() => {
+                      append(m);
+                      setAdding(false);
+                      setLibrary(null);
+                    }}
+                    style={({ hovered }) => [wide ? styles.tile : styles.libraryItem, hovered && styles.libraryHover]}
+                  >
+                    {wide ? (
+                      <>
+                        {/* Miniatura cuadrada del ancho de la celda; los videos no tienen vista previa. */}
+                        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.tileThumb}>
+                          {m.type === 'image' ? (
+                            <Image source={{ uri: m.url }} style={styles.fill} contentFit="cover" />
+                          ) : (
+                            <Ionicons name="videocam-outline" size={32} color={Colors.muted} />
+                          )}
+                        </View>
+                        <Text numberOfLines={1} style={styles.itemName}>{m.original_name}</Text>
+                        <Text numberOfLines={1} style={styles.hint}>{contentSubtitle(m)}</Text>
+                      </>
+                    ) : (
+                      <>
                         <Thumb item={m} size={40} />
                         <View style={styles.info}>
                           <Text numberOfLines={1} style={styles.itemName}>{m.original_name}</Text>
                           <Text style={styles.hint}>{contentSubtitle(m)}</Text>
                         </View>
                         <Ionicons name="add" size={18} color={Colors.muted} />
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : null}
+                      </>
+                    )}
+                  </Pressable>
+                ))}
               </View>
-            ) : (
-              <Button title="Agregar imagen o video" variant="secondary" size="compact" onPress={() => setAdding(true)} style={styles.start} />
-            )
-          ) : null}
-        </FormSection>
+            ) : null}
+          </View>
+        ) : (
+          <Button title="Agregar imagen o video" variant="secondary" size="compact" onPress={() => setAdding(true)} style={styles.start} />
+        )
+      ) : null}
+    </FormSection>
+  );
 
-        <FormSection wide={wide} title="Se muestra en" description="Activá una pantalla para que muestre esta lista siempre.">
-          <ShownOn playlistId={id} canAssign={can('screens:update')} />
-        </FormSection>
+  const shownOnSection = (
+    <FormSection wide={false} title="Se muestra en" description="Activá una pantalla para que muestre esta lista siempre.">
+      <ShownOn playlistId={id} canAssign={can('screens:update')} />
+    </FormSection>
+  );
 
-        {can('content:delete') ? (
-          <FormSection wide={wide} title="Eliminar lista" description="Se quita también de las pantallas donde se muestra.">
-            {confirmingDelete ? (
-              <ConfirmPanel message="¿Eliminar esta lista?" confirmLabel="Sí, eliminar lista" onConfirm={() => void remove()} onCancel={() => setConfirmingDelete(false)} />
-            ) : (
-              <Button title="Eliminar lista" variant="secondary" size="compact" onPress={() => setConfirmingDelete(true)} style={styles.start} textStyle={styles.dangerText} />
-            )}
-          </FormSection>
-        ) : null}
-      </ScrollView>
-    </View>
+  const deleteSection = can('content:delete') ? (
+    <FormSection wide={false} title="Eliminar lista" description="Se quita también de las pantallas donde se muestra.">
+      {confirmingDelete ? (
+        <ConfirmPanel message="¿Eliminar esta lista?" confirmLabel="Sí, eliminar lista" onConfirm={() => void remove()} onCancel={() => setConfirmingDelete(false)} />
+      ) : (
+        <Button title="Eliminar lista" variant="secondary" size="compact" onPress={() => setConfirmingDelete(true)} style={styles.start} textStyle={styles.dangerText} />
+      )}
+    </FormSection>
+  ) : null;
+
+  return (
+    <EditorFrame title="Lista" onBack={() => router.back()} maxWidth={Layout.page.formTwoPane} header={header} onLayout={onLayout}>
+      {sidePanel ? (
+        <SplitPanes
+          sidePosition="right"
+          sideWidth={Layout.sidePanel}
+          main={itemsSection}
+          side={
+            <>
+              {nameSection}
+              {shownOnSection}
+              {deleteSection}
+            </>
+          }
+        />
+      ) : (
+        <ScrollPane maxWidth={SINGLE_COLUMN_MAX} availableWidth={width}>
+          {nameSection}
+          {itemsSection}
+          {shownOnSection}
+          {deleteSection}
+        </ScrollPane>
+      )}
+    </EditorFrame>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  items: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, overflow: 'hidden' },
-  // En pantallas angostas la duración y las acciones bajan a otra línea.
-  item: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, backgroundColor: Colors.surface },
-  itemDivider: { borderTopWidth: 1, borderTopColor: Colors.border },
-  position: { width: 16, color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  // Mismo tope que el contenido de una columna (formLayout calcula las columnas con él).
+  narrowHeader: { width: '100%', maxWidth: SINGLE_COLUMN_MAX, alignSelf: 'center' },
+  items: { gap: Spacing.xs },
+  twoLines: { flex: 1, minWidth: 0, gap: Spacing.xs },
+  firstLine: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  // Alineada con el nombre: posición (20) + miniatura (40) + los dos huecos de la fila.
+  secondLine: { flexDirection: 'row', paddingLeft: 20 + 40 + Spacing.sm * 2 },
   info: { flex: 1, minWidth: 140, gap: 2 },
   itemName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   duration: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   start: { alignSelf: 'flex-start' },
   dangerText: { color: Colors.danger },
   panel: { gap: Spacing.sm, padding: Spacing.md, borderRadius: Radius.sm, backgroundColor: Colors.subtle },
@@ -267,7 +345,19 @@ const styles = StyleSheet.create({
   library: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.sm, backgroundColor: Colors.surface, padding: Spacing.xs },
   libraryItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.sm, borderRadius: 6 },
   libraryHover: { backgroundColor: Colors.subtle },
-  errorBox: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md },
+  tile: { gap: 2, padding: Spacing.sm, borderRadius: 6, minWidth: 0 },
+  tileThumb: {
+    width: '100%',
+    aspectRatio: 1,
+    marginBottom: Spacing.xs,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  fill: { width: '100%', height: '100%' },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
-  error: { color: Colors.danger, fontFamily: Fonts.medium, fontSize: Typography.caption },
 });

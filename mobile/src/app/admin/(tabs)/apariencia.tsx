@@ -3,20 +3,20 @@ import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image } from 'expo-image';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
 import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
 import { ImageCropper } from '@/components/admin/image-cropper';
 import { ThemePreview } from '@/components/admin/theme-preview';
-import { FormSection, SaveBar, formContent } from '@/components/admin/form-section';
-import { PageHeader } from '@/components/admin/page-header';
+import { EditorFrame, ScrollPane, SplitPanes } from '@/components/admin/editor-frame';
+import { EditorHeader } from '@/components/admin/editor-header';
+import { FormSection } from '@/components/admin/form-section';
 import { SegmentButton } from '@/components/admin/choice';
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
-import { TopBar } from '@/components/ui/mostrador/top-bar';
-import { useWide } from '@/components/ui/mostrador/use-wide';
+import { useMeasuredWidth, useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import {
@@ -62,6 +62,7 @@ import {
   type ThemePlace,
   type ThemeSpec,
 } from '@/lib/theme';
+import { SINGLE_COLUMN_MAX, previewPaneWidth } from '@/lib/layout-rules';
 import { THEME_DRAFT_VALUES, TITLE_SAVE_DELAY_MS, checkThemeImage, themeErrorMessage } from '@/lib/theme-rules';
 
 type Loaded = { key: string; state?: CatalogThemeState };
@@ -88,6 +89,7 @@ const CONFIRM_COPY: Record<ConfirmAction, { message: string; label: string; dang
 export default function AppearanceTab() {
   const { store, me } = useSession();
   const wide = useWide();
+  const { width, onLayout } = useMeasuredWidth(Layout.page.formTwoPane);
   const canEdit = Boolean(me?.permissions.includes('catalog_theme:update'));
   const [attempt, setAttempt] = useState(0);
   const [focused, setFocused] = useState(false);
@@ -497,40 +499,19 @@ export default function AppearanceTab() {
       </FormSection>
     </>
   );
-  return (
-    <View style={styles.screen}>
-      <TopBar title="Apariencia" store={store?.name} />
-      {wide && editing ? (
-        // Pantalla ancha: opciones con scroll propio y vista previa fija al costado.
-        <View style={styles.wideBody}>
-          <PageHeader summary={dirty ? 'Hay cambios sin publicar' : 'Todo publicado'} />
-          <View style={styles.wideColumns}>
-            <ScrollView
-              style={styles.wideOptions}
-              contentContainerStyle={styles.wideOptionsContent}
-            >
-              {optionsSections}
-            </ScrollView>
-            <View style={styles.widePreview}>{widePreviewSection}</View>
-          </View>
-        </View>
-      ) : (
-        <ScrollView contentContainerStyle={formContent}>
-          <PageHeader summary={dirty ? 'Hay cambios sin publicar' : 'Todo publicado'} />
-          {editing ? (
-            <>
-              {previewSection}
-              {optionsSections}
-            </>
-          ) : (
-            stateBody
-          )}
-        </ScrollView>
-      )}
+  const split = wide && editing;
+  const canAct = Boolean(ready?.state) && canEdit;
 
-      {ready?.state && canEdit ? (
-        confirming ? (
-          <View style={styles.confirmBar}>
+  const header = (
+    // Una columna: el encabezado se alinea con el contenido angosto (el marco se mide al ancho total).
+    <View style={split ? null : styles.narrowHeader}>
+      <EditorHeader
+        summary={dirty ? undefined : 'Todo publicado'}
+        dirty={dirty}
+        dirtyLabel="Hay cambios sin publicar"
+        error={formError}
+        notice={
+          canAct && confirming ? (
             <ConfirmPanel
               message={CONFIRM_COPY[confirming].message}
               confirmLabel={CONFIRM_COPY[confirming].label}
@@ -538,9 +519,11 @@ export default function AppearanceTab() {
               onConfirm={() => runAction(confirming)}
               onCancel={() => setConfirming(null)}
             />
-          </View>
-        ) : (
-          <SaveBar message={formError} tone="error" maxWidth={wide && editing ? Layout.page.formTwoPane : undefined}>
+          ) : null
+        }
+      >
+        {canAct && !confirming ? (
+          <>
             <Button
               title="Descartar cambios"
               variant="secondary"
@@ -563,9 +546,35 @@ export default function AppearanceTab() {
               loading={acting}
               onPress={() => setConfirming('publish')}
             />
-          </SaveBar>
-        )
-      ) : null}
+          </>
+        ) : null}
+      </EditorHeader>
+    </View>
+  );
+
+  return (
+    <EditorFrame title="Apariencia" store={store?.name} maxWidth={Layout.page.formTwoPane} header={header} onLayout={onLayout}>
+      {split ? (
+        // Pantalla ancha: opciones con scroll propio y vista previa fija al costado.
+        <SplitPanes
+          sidePosition="right"
+          sideWidth={previewPaneWidth(width)}
+          sideScroll={false}
+          main={optionsSections}
+          side={widePreviewSection}
+        />
+      ) : (
+        <ScrollPane maxWidth={SINGLE_COLUMN_MAX} availableWidth={width}>
+          {editing ? (
+            <>
+              {previewSection}
+              {optionsSections}
+            </>
+          ) : (
+            stateBody
+          )}
+        </ScrollPane>
+      )}
 
       <ImageCropper
         visible={cropping !== null}
@@ -581,7 +590,7 @@ export default function AppearanceTab() {
           setCropping(null);
         }}
       />
-    </View>
+    </EditorFrame>
   );
 }
 
@@ -704,35 +713,8 @@ const thumbHeight = (place: ThemePlace) => {
 };
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.bg },
-  wideBody: {
-    flex: 1,
-    minHeight: 0,
-    width: '100%',
-    maxWidth: Layout.page.formTwoPane,
-    alignSelf: 'center',
-    padding: Layout.screenPadding,
-    gap: Spacing.md,
-  },
-  wideColumns: {
-    flex: 1,
-    minHeight: 0,
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: Spacing.xl,
-  },
-  wideOptions: { flex: 1, minWidth: 280 },
-  wideOptionsContent: { gap: Spacing.xl, paddingBottom: Spacing.xl },
-  // ~462 = marco ideal de 430 + padding de la tarjeta. Se achica en ventanas chicas;
-  // el sidebar del backoffice (SIDEBAR_WIDTH) ocupa su ancho antes de llegar a este contenedor.
-  widePreview: {
-    flexBasis: 462,
-    flexGrow: 0,
-    flexShrink: 1,
-    minWidth: 280,
-    maxWidth: 462,
-    minHeight: 0,
-  },
+  // Mismo tope que el contenido de una columna.
+  narrowHeader: { width: '100%', maxWidth: SINGLE_COLUMN_MAX, alignSelf: 'center' },
   // Mismo lenguaje que la tarjeta de FormSection, pero estirada al alto de la columna.
   previewCard: {
     flex: 1,
@@ -781,11 +763,4 @@ const styles = StyleSheet.create({
   placeName: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   placeHint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.small },
   placeActions: { flexDirection: 'row', gap: Spacing.sm, marginLeft: 'auto' },
-  confirmBar: {
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Layout.screenPadding,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-    backgroundColor: Colors.surface,
-  },
 });

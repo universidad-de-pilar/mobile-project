@@ -41,11 +41,13 @@ type SplitPanesProps = {
   main: ReactNode;
   sideWidth: number;
   sidePosition: 'left' | 'right';
+  /** `false`: la columna lateral no tiene scroll y se estira al alto (p. ej. una vista previa). */
+  sideScroll?: boolean;
 };
 
 /** Dos columnas con scroll propio: una lateral de ancho fijo y la principal. */
-export function SplitPanes({ side, main, sideWidth, sidePosition }: SplitPanesProps) {
-  const sidePane = (
+export function SplitPanes({ side, main, sideWidth, sidePosition, sideScroll = true }: SplitPanesProps) {
+  const sidePane = sideScroll ? (
     <ScrollView
       style={[styles.side, { width: sideWidth }]}
       contentContainerStyle={styles.column}
@@ -53,6 +55,8 @@ export function SplitPanes({ side, main, sideWidth, sidePosition }: SplitPanesPr
     >
       {side}
     </ScrollView>
+  ) : (
+    <View style={[styles.side, styles.staticSide, { width: sideWidth }]}>{side}</View>
   );
   const mainPane = (
     <ScrollView style={styles.main} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
@@ -116,6 +120,8 @@ const styles = StyleSheet.create({
   split: { flex: 1, minHeight: 0, flexDirection: 'row', gap: SIDE_PANEL_GAP },
   // Ancho fijo: el ScrollView de RNW crece por defecto.
   side: { flexGrow: 0, flexShrink: 0 },
+  // Lateral sin scroll: mismo relleno que una columna y estirada al alto de la fila.
+  staticSide: { minHeight: 0, paddingTop: Spacing.sm, paddingBottom: Layout.screenPadding, gap: Spacing.lg },
   main: { flex: 1, minWidth: 0 },
   fill: { flex: 1 },
   column: { paddingTop: Spacing.sm, paddingBottom: Layout.screenPadding, gap: Spacing.lg },

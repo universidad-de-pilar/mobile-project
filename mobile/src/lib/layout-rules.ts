@@ -51,6 +51,17 @@ export function masterDetailLayout(width: number): MasterDetailLayout {
   return { split: true, masterWidth, detailWidth, priceColumn: detailWidth >= DETAIL_PRICE_MIN };
 }
 
+/** Columna de opciones mínima junto a la vista previa de Apariencia. */
+const PREVIEW_OPTIONS_MIN = 340;
+
+/**
+ * Ancho de la vista previa de Apariencia junto a las opciones: lo que dejan 340 px de
+ * opciones, entre 280 y 462 (marco ideal de 430 más el padding de la tarjeta).
+ */
+export function previewPaneWidth(contentWidth: number): number {
+  return Math.min(462, Math.max(280, contentWidth - SIDE_PANEL_GAP - PREVIEW_OPTIONS_MIN));
+}
+
 /** Ancho de contenido desde el que las reglas de un grupo van al costado y las opciones siguen densas (1104). */
 export const OPTION_SIDE_MIN = DENSE_ROW_MIN + SIDE_PANEL_WIDTH + SIDE_PANEL_GAP;
 

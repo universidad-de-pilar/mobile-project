@@ -16,5 +16,6 @@ export function PageHeader({ summary, children }: { summary?: string; children?:
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md, minHeight: 40 },
   summary: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.body },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  // Si las acciones no entran ni solas en su línea, los botones bajan en vez de desbordar.
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, flexShrink: 1, maxWidth: '100%' },
 });

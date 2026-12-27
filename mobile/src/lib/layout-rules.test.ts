@@ -6,6 +6,7 @@ import {
   chunk,
   formLayout,
   masterDetailLayout,
+  previewPaneWidth,
   splitLayout,
 } from './layout-rules';
 
@@ -95,6 +96,17 @@ describe('splitLayout', () => {
   it('enables dense rows from DENSE_ROW_MIN of main column', () => {
     expect(splitLayout(759, options)).toEqual({ split: false, mainWidth: 759, denseRows: false });
     expect(splitLayout(760, options)).toEqual({ split: false, mainWidth: 760, denseRows: true });
+  });
+});
+
+describe('previewPaneWidth', () => {
+  it.each([
+    [1152, 462],
+    [744, 380],
+    [620, 280],
+    [584, 280],
+  ])('%i => %i', (width, expected) => {
+    expect(previewPaneWidth(width)).toBe(expected);
   });
 });
 
