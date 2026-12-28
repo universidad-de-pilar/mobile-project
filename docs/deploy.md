@@ -76,6 +76,8 @@ npm run db:apply
 
 El despliegue no aplica scripts; se corre a mano antes de desplegar una versión que los cambie.
 
+**Licencias manuales (script 022):** aplicar `database/scripts/022_tenant_licenses.sql` **antes** de desplegar el backend de esta entrega. El backend nuevo lee `tenants.license_type` y `tenants.license_expires_at` en el listado, el detalle y la actualización de licencia; si el backend arranca contra una base sin el 022, esas consultas fallan por columna inexistente. El script solo agrega columnas nulables y sus CHECK: no reescribe datos, deja a los comercios existentes sin licencia y se puede repetir sin cambios. Validar la ejecución con `select license_type, license_expires_at from tenants limit 5;` antes del despliegue.
+
 ## Brechas conocidas
 
 - **Front y API en orígenes distintos.** La web (autopedido, reproductor y backoffice) se sirve en `https://mostrador.io` con fallback SPA: el servidor estático responde `index.html` a cualquier ruta que no sea un archivo, y el ruteo por ruta (`/local1/palermo`, `/local1/screen/:token`, `/admin` y `/admin/login`) ocurre en el cliente. El backoffice no lleva slug: solo las rutas públicas usan el primer segmento como tenant. El API vive en su propio origen (`https://api.mostrador.io`) y el cliente le envía siempre `X-Tenant-Slug`; no hace falta wildcard ni certificado comodín, solo el certificado del dominio `mostrador.io` (y el del origen del API). El CORS de `main.ts` permite `http://localhost:8081` y `https://mostrador.io`, más lo que se agregue en `CORS_ORIGINS`.

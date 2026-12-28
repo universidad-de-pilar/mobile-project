@@ -57,6 +57,7 @@ describe('validateMetricsRange', () => {
 describe('auditActionLabel', () => {
   it('translates the platform actions', () => {
     expect(auditActionLabel('tenant.suspend')).toBe('Comercio suspendido');
+    expect(auditActionLabel('tenant.license')).toBe('Licencia actualizada');
     expect(auditActionLabel('support_session_started')).toBe('Ingreso por soporte');
     expect(auditActionLabel('user.reset_password')).toBe('Contraseña restablecida');
   });
@@ -109,6 +110,8 @@ describe('platformErrorMessage', () => {
   it('maps the domain errors', () => {
     expect(platformErrorMessage(new ApiError(404, 'USER_NOT_FOUND', 'x'))).toBe('El usuario ya no existe.');
     expect(platformErrorMessage(new ApiError(404, 'TENANT_NOT_FOUND', 'x'))).toBe('El comercio ya no existe.');
+    expect(platformErrorMessage(new ApiError(409, 'LICENSE_ALREADY_ASSIGNED', 'x'))).toContain('ya tiene una licencia');
+    expect(platformErrorMessage(new ApiError(409, 'LICENSE_NOT_ASSIGNED', 'x'))).toContain('todavía no tiene licencia');
     expect(platformErrorMessage(new ApiError(400, 'INVALID_RANGE', 'x'))).toBe('El rango de fechas no es válido.');
   });
 

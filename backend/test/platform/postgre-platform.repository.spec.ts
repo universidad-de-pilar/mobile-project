@@ -8,7 +8,11 @@ describe('PostgrePlatformRepository', () => {
   beforeEach(() => jest.resetAllMocks());
 
   describe('tenantSummary', () => {
-    const tenant = { tenant_id: 't1', name: 'Acme', slug: 'acme', is_active: true, created_at: new Date() };
+    const tenant = {
+      tenant_id: 't1', name: 'Acme', slug: 'acme', is_active: true,
+      license_type: 'demo' as const, license_expires_at: new Date('2026-02-01T12:00:00.000Z'),
+      created_at: new Date(),
+    };
     const store = { store_id: 's1', name: 'Centro', slug: 'centro', address: null, phone: null, whatsapp_number: null, is_active: true, screens_count: 2 };
     const member = { user_id: 'u1', email: 'dueno@acme.com', first_name: 'Ana', last_name: 'Diaz', role: 'owner', is_active: true };
 
@@ -55,6 +59,13 @@ describe('PostgrePlatformRepository', () => {
       expect(sql).toContain('LEFT JOIN screens');
       expect(sql).toContain('sc.is_active = true');
       expect(sql).toContain('count(sc.screen_id)::int AS screens_count');
+    });
+
+    it('la consulta del resumen trae la licencia del comercio', async () => {
+      await repository.tenantSummary('t1');
+
+      const [sql] = db.query.mock.calls.find(([s]) => String(s).includes('FROM tenants WHERE tenant_id')) as [string];
+      expect(sql).toContain('license_type, license_expires_at');
     });
 
     it('last_order_at es null sin pedidos', async () => {

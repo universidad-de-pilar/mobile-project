@@ -280,8 +280,10 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 - Respuesta **200**:
 
 ```json
-[ { "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "is_active": true, "created_at": "2026-11-02T15:30:00.000Z" } ]
+[ { "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "is_active": true, "license_type": "demo", "license_expires_at": "2027-01-24T12:00:00.000Z", "created_at": "2026-11-02T15:30:00.000Z" } ]
 ```
+
+- `license_type` y `license_expires_at` son la licencia manual que administra `root` (sección 3.1); los comercios sin licencia los devuelven en `null`. Solo viajan en los endpoints de `root` de este apartado y del detalle (sección 3.2), nunca en `/me`, `/me/tenants` ni en respuestas públicas, y la licencia no bloquea el acceso del comercio.
 
 #### `POST /tenants`
 
@@ -318,7 +320,7 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 
 ```json
 {
-  "tenant_id": "c1a2…", "name": "Local Tres", "slug": "local3", "is_active": true, "created_at": "2026-11-02T15:30:00.000Z",
+  "tenant_id": "c1a2…", "name": "Local Tres", "slug": "local3", "is_active": true, "license_type": null, "license_expires_at": null, "created_at": "2026-11-02T15:30:00.000Z",
   "web_origin": "http://localhost:8081/local3",
   "store": { "store_id": "9d3e…", "name": "Centro", "slug": "centro", "address": "Av. Siempre Viva 742", "phone": null, "whatsapp_number": null, "is_active": true, "created_at": "…", "self_order_url": "http://localhost:8081/local3/centro" }
 }
@@ -331,16 +333,51 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 #### `PATCH /tenants/:tenantId`
 
 - Auth: JWT. Permiso: `tenants:update`.
-- Request: al menos uno de `name` (texto 1 a 150) o `is_active` (booleano). El `slug` no se edita (los QR impresos apuntan a él). `is_active: false` suspende el tenant: sus rutas dan 503 `TENANT_SUSPENDED` hasta reactivarlo (equivale a `POST /tenants/:tenantId/suspend`).
-- Respuesta **200**: el tenant `{ tenant_id, name, slug, is_active, created_at }`.
+- Request: al menos uno de `name` (texto 1 a 150) o `is_active` (booleano). El `slug` no se edita (los QR impresos apuntan a él). `is_active: false` suspende el tenant: sus rutas dan 503 `TENANT_SUSPENDED` hasta reactivarlo (equivale a `POST /tenants/:tenantId/suspend`). Los campos de licencia no se pueden editar por esta ruta: se usa `POST /tenants/:tenantId/license`.
+- Respuesta **200**: el tenant `{ tenant_id, name, slug, is_active, license_type, license_expires_at, created_at }`.
 - Errores: 400 validación o `EMPTY_UPDATE`; 404 `TENANT_NOT_FOUND`.
 
 #### `POST /tenants/:tenantId/suspend` y `POST /tenants/:tenantId/reactivate`
 
 - Auth: JWT. Permiso: `tenants:update` (solo `root`; el dueño recibe 403).
-- Sin body. Respuesta **200**: el tenant `{ tenant_id, name, slug, is_active, created_at }` con `is_active` en `false` (suspend) o `true` (reactivate). Son idempotentes.
+- Sin body. Respuesta **200**: el tenant `{ tenant_id, name, slug, is_active, license_type, license_expires_at, created_at }` con `is_active` en `false` (suspend) o `true` (reactivate). Son idempotentes y no modifican la licencia.
 - Errores: 400 `tenantId` no es uuid; 403; 404 `TENANT_NOT_FOUND`.
 - Mientras está suspendido, las rutas del tenant (incluido el login) responden 503 `TENANT_SUSPENDED`; el autopedido muestra la pantalla de mantenimiento y no permite confirmar pedidos.
+
+#### `POST /tenants/:tenantId/license`
+
+- Auth: JWT. Permiso: `tenants:update` (solo `root`; el dueño recibe 403).
+- Administra la licencia manual del comercio. Es informativa: el vencimiento se muestra en el panel pero no bloquea el acceso del comercio, y las acciones de licencia tampoco cambian `is_active` (renovar no reactiva un comercio suspendido).
+- Request: `action` obligatoria (`demo`, `extend`, `month` o `set_date`) y el dato que corresponda:
+
+```json
+{ "action": "demo", "days": 14 }
+```
+
+```json
+{ "action": "extend", "days": 30 }
+```
+
+```json
+{ "action": "month" }
+```
+
+```json
+{ "action": "set_date", "expires_at": "2027-01-31T02:59:59.999Z" }
+```
+
+| Campo | Regla |
+| --- | --- |
+| `action: "demo"` | Solo cuando el comercio **no** tiene licencia; vence a los `days` desde ahora. Con licencia existente responde 409 `LICENSE_ALREADY_ASSIGNED`. |
+| `action: "extend"` | Requiere licencia (si no, 409 `LICENSE_NOT_ASSIGNED`); conserva `license_type` y suma `days` a `max(ahora, vencimiento actual)`. |
+| `action: "month"` | Siempre permitido; pasa a `license_type: "monthly"` y suma un mes calendario en hora argentina (UTC-3) a `max(ahora, vencimiento actual)` si existe, recortando al último día del mes (31/01 → 28/02 o 29/02 en bisiesto). |
+| `action: "set_date"` | Requiere licencia (si no, 409 `LICENSE_NOT_ASSIGNED`); conserva el tipo y fija `license_expires_at` al valor enviado. Una fecha pasada se acepta porque es una corrección. |
+| `days` | Entero de 1 a 365; obligatorio para `demo` y `extend`. |
+| `expires_at` | Fecha-hora ISO 8601 con offset explícito (`Z` o `±hh:mm`); obligatoria para `set_date`. |
+
+- Respuesta **200**: el tenant actualizado `{ tenant_id, name, slug, is_active, license_type, license_expires_at, created_at }`.
+- Errores: 400 validación o `tenantId` no uuid; 403; 404 `TENANT_NOT_FOUND`; 409 `LICENSE_ALREADY_ASSIGNED`; 409 `LICENSE_NOT_ASSIGNED`.
+- La lectura del comercio bloquea la fila (`SELECT ... FOR UPDATE`) y la actualización y la auditoría se hacen en la misma transacción, así que dos renovaciones simultáneas no pierden días. Se audita como `tenant.license` con `target: tenant:<slug>` y `metadata` `{ "action", "days"?, "previous": { "license_type", "license_expires_at" }, "next": { "license_type", "license_expires_at" } }` (`days` solo cuando aplica).
 
 ### 3.2 Panel root: detalle y modo soporte de un comercio
 
@@ -352,7 +389,7 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 
 ```json
 {
-  "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "is_active": true, "created_at": "2026-11-02T15:30:00.000Z",
+  "tenant_id": "c1a2…", "name": "Local Uno", "slug": "local1", "is_active": true, "license_type": "demo", "license_expires_at": "2027-01-24T12:00:00.000Z", "created_at": "2026-11-02T15:30:00.000Z",
   "stores": [
     { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo", "address": "Av. Siempre Viva 742",
       "phone": "+541112345678", "whatsapp_number": "+549112345678", "is_active": true, "screens_count": 2 }
@@ -367,6 +404,7 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 - `stores[].screens_count` cuenta las pantallas **activas** del local. Los locales inactivos se devuelven igual, para poder ver el comercio completo.
 - `members[].role` sale de `users_tenants.role_id` (el rol de esa persona **en ese comercio**), no de `users_roles`. `members[].is_active` es la pertenencia al comercio, no el estado global del usuario.
 - `last_order_at` es el último pedido histórico del comercio, de cualquier estado; `null` si nunca recibió pedidos.
+- `license_type` y `license_expires_at` describen la licencia manual (`null` en ambas = sin licencia); el detalle del panel la usa para mostrar tipo, vencimiento y estado y refrescarlos tras cada acción.
 - Errores: 400 `tenantId` no es uuid; 403; 404 `TENANT_NOT_FOUND`.
 
 #### `POST /tenants/:tenantId/support`
@@ -472,13 +510,14 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 | `tenant.create` | `POST /tenants` | el comercio creado | `tenant:<slug>` (`metadata` `{ "name", "slug", "owner_created" }`) |
 | `tenant.update` | `PATCH /tenants/:id` | el comercio | `tenant:<slug>` (`metadata.changes` trae los campos) |
 | `tenant.suspend` / `tenant.reactivate` | `POST /tenants/:id/suspend` y `/reactivate` | el comercio | `tenant:<slug>` |
+| `tenant.license` | `POST /tenants/:id/license` | el comercio | `tenant:<slug>` (`metadata` `{ "action", "days"?, "previous", "next" }`) |
 | `support_session_started` | `POST /tenants/:id/support` | el comercio | `tenant:<slug>` |
 | `user.reset_password` | `POST /users/:id/reset-password` | `null` | `user:<email>` (`metadata.user_id`) |
 | `member.role_change` | `PUT /employees/:id/role` que cambia el rol (dueño del comercio o `root` en modo soporte) | el comercio | `user:<user_id>` (`metadata` `{ "from", "to" }`) |
 | `<MÉTODO> <ruta>` | cualquier escritura (`POST`, `PUT`, `PATCH`, `DELETE`) del `root` **dentro** de un comercio, por ejemplo `PATCH /products/9d3e…` | el comercio | la ruta, sin query string |
 
 - La auditoría ya no es solo de acciones de `root`: también registra acciones de los dueños de un comercio, hoy `member.role_change` (sección 4.1). Se ve en la pantalla de Auditoría del panel root como cualquier otra fila, con el dueño como `actor`. Cuando `root` cambia un rol en modo soporte quedan **dos** filas: la genérica del interceptor (`PUT /employees/:id/role`) y `member.role_change`. Si el rol pedido es el que ya tiene, queda solo la fila del interceptor, porque no hay cambio que auditar. Los comentarios de `root_audit_log` en `database/scripts/008_root_audit.sql` todavía la describen como exclusiva de `root`, y el de `users_permissions.tenant_id` en `database/scripts/007_metrics_permissions.sql` todavía describe la lectura global de permisos: ambos están desactualizados (no se cambian los scripts; sección 15, fila 4).
-- Las acciones de la primera a la sexta las registra su caso de uso en la **misma transacción** que la mutación: si la auditoría falla, el cambio no se aplica. Las escrituras dentro de un comercio las registra un interceptor global después de que el controlador responde bien; ahí la mutación ya ocurrió, así que un fallo de la auditoría corta la respuesta con 500 aunque el cambio haya quedado aplicado (sección 15, fila 12). Las lecturas no se auditan.
+- Las acciones de la primera a la séptima (incluida `tenant.license`) las registra su caso de uso en la **misma transacción** que la mutación: si la auditoría falla, el cambio no se aplica. Las escrituras dentro de un comercio las registra un interceptor global después de que el controlador responde bien; ahí la mutación ya ocurrió, así que un fallo de la auditoría corta la respuesta con 500 aunque el cambio haya quedado aplicado (sección 15, fila 12). Las lecturas no se auditan.
 - `metadata` nunca guarda contraseñas ni hashes.
 - Errores: 400 de validación (`page`, `limit` o `tenant_id` inválidos); 403.
 
@@ -1818,7 +1857,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | `metrics:read` | `GET /metrics/orders` | sí (por rol) | no (solo con habilitación individual) |
 | `tenants:read` | `GET /tenants` | no | no |
 | `tenants:create` | `POST /tenants` | no | no |
-| `tenants:update` | `PATCH /tenants/:id`, `POST /tenants/:id/suspend`, `POST /tenants/:id/reactivate`, `POST /tenants/:id/support` | no | no |
+| `tenants:update` | `PATCH /tenants/:id`, `POST /tenants/:id/suspend`, `POST /tenants/:id/reactivate`, `POST /tenants/:id/license`, `POST /tenants/:id/support` | no | no |
 | `users:read` | `GET /users` | no | no |
 | `users:update` | `POST /users/:id/reset-password` | no | no |
 | `platform:read` | `GET /metrics/platform`, `GET /audit` | no | no |
@@ -1842,10 +1881,10 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | --- | --- | --- |
 | Autenticación existente | 2 | `POST /auth/register`, `POST /auth/login` |
 | Backoffice (JWT) | 69 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 8, `/tags` 1; `/menus` 7; `/option-groups` 5; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
-| Administrador de la plataforma (JWT `root`) | 11 | `/tenants` 7 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
+| Administrador de la plataforma (JWT `root`) | 12 | `/tenants` 8 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
 | Cliente público (anónimo) | 6 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /public/orders/:orderId/payment` (11.2), `POST /webhooks/mercadopago` (11.3), `GET /media/*` |
-| **Total** | **91** | |
+| **Total** | **92** | |
 
 Criterio de conteo: se cuenta cada operación documentada con método y ruta. La fila de cliente público incluye los seis endpoints de la sección 11; cinco corresponden a controladores (`PublicCatalogController`, `PublicPaymentMethodsController`, `PublicOrdersController`, `PublicOrderPaymentController` y `WebhooksController`) y `GET /media/*` es una ruta estática servida por el backend, sin controlador.
 

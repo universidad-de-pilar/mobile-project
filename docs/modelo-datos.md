@@ -27,6 +27,7 @@ Convenciones: PostgreSQL; claves primarias `UUID` con `gen_random_uuid()` (igual
 | Nuevas en el catálogo avanzado F5 (sin RF) | `option_groups` (6.23), `options` (6.24) y `product_option_groups` (6.25) |
 | Cambia en el catálogo avanzado F6 (sin RF) | `products` gana `product_type` (sección 6.2); `order_items` **no cambia**: solo se actualiza el comentario de `line_type`, porque `combo_child` pasa a estar en uso (sección 6.6) |
 | Nuevas en el catálogo avanzado F6 (sin RF) | `combo_slots` (6.26) y `combo_slot_items` (6.27) |
+| Cambia en licencias manuales (sin RF) | `tenants` (`license_type`, `license_expires_at`, sección 5.1; script 022) |
 | Fuera de R1 | ver sección 9 |
 
 ## 2. Diagrama entidad-relación
@@ -112,6 +113,8 @@ erDiagram
         boolean is_active
         varchar slug "NUEVO unico"
         int last_order_number "NUEVO"
+        varchar license_type "NUEVO NULL: demo o monthly"
+        timestamptz license_expires_at "NUEVO NULL"
     }
     stores {
         uuid store_id PK
@@ -426,12 +429,16 @@ erDiagram
 | `last_order_number` | INTEGER | no | `0` | CHECK `>= 0` | Contador del número público de pedido por tenant; se incrementa con `UPDATE ... RETURNING` dentro de la transacción del pedido. |
 | `cash_enabled` | BOOLEAN | no | `TRUE` | CHECK `ck_tenants_payment_method` (junto con `mercadopago_enabled`): al menos uno activo | Indica si el efectivo se ofrece en el autopedido (HU-33). El default cubre a los comercios existentes y nuevos. Se agrega con `database/scripts/011_payments_base.sql`. |
 | `mercadopago_enabled` | BOOLEAN | no | `FALSE` | mismo CHECK | Indica si Mercado Pago se ofrece. Se activa al cargar las credenciales de la cuenta (entrega 2); sin conexión el default sigue siendo `FALSE`. |
+| `license_type` | VARCHAR(10) | sí | `NULL` | CHECK `ck_tenants_license_type`: `license_type IN ('demo', 'monthly')`; CHECK `ck_tenants_license_pair` (junto con `license_expires_at`): ambas nulas o ambas no nulas | Tipo de licencia manual asignada por `root` desde el panel (`demo` o `monthly`); `NULL` en ambas columnas significa "sin licencia". Los comercios existentes quedan sin licencia (sin backfill) y la licencia no bloquea el acceso. Se agrega con `database/scripts/022_tenant_licenses.sql`. |
+| `license_expires_at` | TIMESTAMPTZ | sí | `NULL` | mismo CHECK `ck_tenants_license_pair` | Vencimiento de la licencia en UTC; se muestra en el panel pero no se evalúa en SQL ni bloquea el acceso. Se agrega con `database/scripts/022_tenant_licenses.sql`. |
 
 Índices:
 
 | Índice | Definición | Por qué existe |
 | --- | --- | --- |
 | `uq_tenants_slug` | UNIQUE (`slug`) | Resuelve el tenant desde el primer segmento de las rutas públicas (`X-Tenant-Slug`) en cada solicitud y garantiza slug único (RF-001, RF-002). |
+
+La licencia no lleva índice: la tabla de tenants es chica y el vencimiento se calcula en la aplicación para mostrar el estado, no se filtra en SQL.
 
 ### 5.2 `stores` (cambia)
 

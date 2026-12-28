@@ -160,3 +160,43 @@ Authorization: Bearer {{ownerToken}}
 GET {{baseUrl}}/tenants
 X-Tenant-Slug: admin
 Authorization: Bearer {{ownerToken}}
+
+### 18. Licencia: iniciar demo de 14 dias (200, audita tenant.license)
+POST {{baseUrl}}/tenants/{{tenantId}}/license
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "action": "demo", "days": 14 }
+
+### 19. Licencia: extender 15 dias (200)
+POST {{baseUrl}}/tenants/{{tenantId}}/license
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "action": "extend", "days": 15 }
+
+### 20. Licencia: registrar un mes pagado (200, pasa a monthly)
+POST {{baseUrl}}/tenants/{{tenantId}}/license
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "action": "month" }
+
+### 21. Licencia: corregir la fecha (200, acepta fecha pasada)
+POST {{baseUrl}}/tenants/{{tenantId}}/license
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "action": "set_date", "expires_at": "2026-01-15T02:59:59.999Z" }
+
+### 22. Licencia: demo con licencia existente (409 LICENSE_ALREADY_ASSIGNED)
+POST {{baseUrl}}/tenants/{{tenantId}}/license
+X-Tenant-Slug: admin
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "action": "demo", "days": 14 }

@@ -8,6 +8,7 @@ import { FieldRow, FormPanel, fieldInRow } from '@/components/admin/form-panel';
 import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/mostrador/button';
 import { AdminState } from '@/components/admin/admin-state';
+import { LicenseBadge } from '@/components/ui/mostrador/badge';
 import { SegmentButton } from '@/components/admin/choice';
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { TextField } from '@/components/ui/mostrador/text-field';
@@ -17,6 +18,7 @@ import { useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
 import { createTenant, listTenants, setTenantActive, type Tenant } from '@/lib/admin-api';
+import { licenseStatus, licenseSummary, sortTenantsByLicense } from '@/lib/license-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 import { tenantErrorMessage, validateNewTenant, type NewTenantField, type NewTenantForm } from '@/lib/tenant-rules';
@@ -113,6 +115,9 @@ export default function TenantsTab() {
   }
 
   const ready = loaded?.key === key ? loaded : null;
+  const now = new Date();
+  // El orden depende solo de la licencia; suspender o reactivar nunca mueve la fila.
+  const tenants = ready?.tenants ? sortTenantsByLicense(ready.tenants, now) : undefined;
   let list;
   if (!ready) {
     list = <AdminState type="loading" title="Cargando comercios..." message="Un momento." />;
@@ -135,15 +140,17 @@ export default function TenantsTab() {
           <TableHeader>
             <HeaderCell style={styles.name}>Comercio</HeaderCell>
             <HeaderCell style={styles.slug}>Slug</HeaderCell>
+            <HeaderCell style={styles.license}>Licencia</HeaderCell>
             <HeaderCell style={styles.status}>Estado</HeaderCell>
             <View style={styles.chevron} />
           </TableHeader>
         ) : null}
-        {ready.tenants.map((t) => (
+        {(tenants ?? []).map((t) => (
           <TenantRow
             key={t.tenant_id}
             tenant={t}
             wide={wide}
+            now={now}
             busy={busyId === t.tenant_id}
             onOpen={() => router.push(adminHref(`/tenant/${t.tenant_id}`))}
             onToggle={(active) => void toggle(t, active)}
@@ -154,6 +161,10 @@ export default function TenantsTab() {
   }
 
   const total = ready?.tenants?.length ?? 0;
+  const summary = tenants ? licenseSummary(tenants, now) : '';
+  const summaryText = ready?.tenants
+    ? `${total} ${total === 1 ? 'comercio' : 'comercios'}${summary ? ` · ${summary}` : ''}`
+    : undefined;
   const creatingOwner = form.ownerMode === 'create';
   const field = (key: NewTenantField) => {
     const f = FIELDS.find((x) => x.key === key)!;
@@ -181,7 +192,7 @@ export default function TenantsTab() {
     <View style={styles.screen}>
       <TopBar title="Comercios" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <PageHeader summary={ready?.tenants ? `${total} ${total === 1 ? 'comercio' : 'comercios'}` : undefined}>
+        <PageHeader summary={summaryText}>
           {creating ? null : <Button title="Nuevo comercio" size="compact" onPress={() => setCreating(true)} />}
         </PageHeader>
         {creating ? (
@@ -246,14 +257,16 @@ export default function TenantsTab() {
 type TenantRowProps = {
   tenant: Tenant;
   wide: boolean;
+  now: Date;
   busy: boolean;
   onOpen: () => void;
   onToggle: (active: boolean) => void;
 };
 
 /** Fila que abre el detalle del comercio; el interruptor de estado sigue siendo independiente. */
-function TenantRow({ tenant: t, wide, busy, onOpen, onToggle }: TenantRowProps) {
+function TenantRow({ tenant: t, wide, now, busy, onOpen, onToggle }: TenantRowProps) {
   const { focusProps, ringStyle } = useFocusRing();
+  const status = licenseStatus(t, now);
   return (
     <Pressable
       accessibilityRole="button"
@@ -265,8 +278,14 @@ function TenantRow({ tenant: t, wide, busy, onOpen, onToggle }: TenantRowProps) 
       <View style={styles.name}>
         <Text numberOfLines={1} style={[styles.title, !t.is_active && styles.inactive]}>{t.name}</Text>
         {wide ? null : <Text numberOfLines={1} style={styles.muted}>{t.slug}</Text>}
+        {wide ? null : <LicenseBadge status={status} />}
       </View>
       {wide ? <Text numberOfLines={1} style={[styles.muted, styles.slug]}>{t.slug}</Text> : null}
+      {wide ? (
+        <View style={styles.license}>
+          <LicenseBadge status={status} />
+        </View>
+      ) : null}
       <View style={[styles.statusCell, wide && styles.status]}>
         <Toggle
           label={`${t.is_active ? 'Suspender' : 'Reactivar'} ${t.name}`}
@@ -301,6 +320,7 @@ const styles = StyleSheet.create({
   hovered: { backgroundColor: Colors.subtle },
   name: { flex: 2, minWidth: 0, gap: 1 },
   slug: { flex: 1 },
+  license: { width: 112, alignItems: 'flex-start' },
   status: { width: 160 },
   statusCell: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   title: { color: Colors.ink, fontFamily: Fonts.bold, fontSize: Typography.body },

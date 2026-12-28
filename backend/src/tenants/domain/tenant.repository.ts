@@ -1,10 +1,13 @@
 import { Tenant } from "./tenant.entity";
+import type { LicenseType, TenantLicense } from "./license";
 import type { StoreRow } from "src/stores/domain/store.repository";
 import type { SqlExecutor } from "src/db/unit-of-work";
 
 export const TENANT_REPOSITORY = Symbol('TENANT_REPOSITORY')
 
 export interface TenantRow extends Tenant {
+    license_type: LicenseType | null;
+    license_expires_at: Date | null;
     created_at: Date;
 }
 
@@ -15,6 +18,7 @@ export interface CreateTenantData {
     ownerId: string;
 }
 
+// Solo lo que el PATCH puede cambiar: la licencia tiene su propio endpoint.
 export interface TenantPatch {
     name?: string;
     is_active?: boolean;
@@ -36,6 +40,9 @@ export interface ITenantRepository{
     findById(tenantId: string):Promise<TenantRow | null>;
     // `tx` permite que la escritura comparta transaccion con la auditoria.
     update(tenantId: string, patch: TenantPatch, tx?: SqlExecutor):Promise<TenantRow | null>;
+    // Bloquea la fila para que dos renovaciones concurrentes no se pisen.
+    findByIdForUpdate(tenantId: string, tx: SqlExecutor):Promise<TenantRow | null>;
+    updateLicense(tenantId: string, license: TenantLicense, tx: SqlExecutor):Promise<TenantRow | null>;
     createWithOwner(data: CreateTenantData, tx?: SqlExecutor):Promise<{ tenant: TenantRow; store: StoreRow }>;
     findBySlug(slug:string):Promise<Tenant | null>;
     isActiveMember(tenantId:string, userId:string):Promise<boolean>;

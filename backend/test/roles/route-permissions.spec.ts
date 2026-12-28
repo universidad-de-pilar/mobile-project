@@ -94,8 +94,12 @@ describe('Permisos requeridos por ruta', () => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, EmployeesController.prototype.setRole)).toEqual(['employees:update']);
   });
 
-  it.each(['suspend', 'reactivate'])('TenantsController.%s exige tenants:update (solo root)', (name) => {
+  it.each(['suspend', 'reactivate', 'setLicense'])('TenantsController.%s exige tenants:update (solo root)', (name) => {
     expect(Reflect.getMetadata(PERMISSIONS_KEY, TenantsController.prototype[name as 'suspend'])).toEqual(['tenants:update']);
+  });
+
+  it('POST /tenants/:id/license responde 200', () => {
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, TenantsController.prototype.setLicense)).toBe(200);
   });
 
   it('CatalogThemeController exige catalog_theme:update (owner y root, no employee) en todas sus rutas', () => {

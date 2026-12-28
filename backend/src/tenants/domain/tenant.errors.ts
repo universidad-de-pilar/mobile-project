@@ -18,3 +18,9 @@ export const emailTaken = () =>
 
 export const tenantSuspended = () =>
     new ServiceUnavailableException({ statusCode: 503, message: 'Tenant suspended for maintenance', error: 'Service Unavailable', code: 'TENANT_SUSPENDED' });
+
+export const licenseAlreadyAssigned = () =>
+    new ConflictException({ statusCode: 409, message: 'Tenant already has a license', error: 'Conflict', code: 'LICENSE_ALREADY_ASSIGNED' });
+
+export const licenseNotAssigned = () =>
+    new ConflictException({ statusCode: 409, message: 'Tenant has no license', error: 'Conflict', code: 'LICENSE_NOT_ASSIGNED' });

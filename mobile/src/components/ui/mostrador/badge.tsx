@@ -1,5 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
+import { licenseStatusLabel, type LicenseStatus } from '@/lib/license-rules';
+
 import { Colors, Fonts, Radius } from './tokens';
 
 export type OrderStatus = 'generada' | 'en_preparacion' | 'lista' | 'entregada' | 'cancelada';
@@ -18,6 +20,23 @@ export function Badge({ status }: { status: OrderStatus }) {
   return (
     <View style={[styles.badge, { backgroundColor: background }]}>
       <Text style={[styles.text, { color }]}>{label}</Text>
+    </View>
+  );
+}
+
+// Pares texto/fondo con contraste AA (ver mobile/src/components/ui/mostrador/badge.test.ts).
+export const LICENSE_BADGE_COLORS: Record<LicenseStatus, { background: string; color: string }> = {
+  active: { background: Colors.successSoft, color: Colors.successText },
+  expiring: { background: Colors.warningSoft, color: Colors.warningText },
+  expired: { background: Colors.dangerSoft, color: Colors.dangerText },
+  none: { background: Colors.subtle, color: Colors.muted },
+};
+
+export function LicenseBadge({ status }: { status: LicenseStatus }) {
+  const { background, color } = LICENSE_BADGE_COLORS[status];
+  return (
+    <View style={[styles.badge, { backgroundColor: background }]}>
+      <Text numberOfLines={1} style={[styles.text, { color }]}>{licenseStatusLabel(status)}</Text>
     </View>
   );
 }

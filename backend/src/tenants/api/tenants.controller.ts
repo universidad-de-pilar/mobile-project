@@ -4,8 +4,9 @@ import { RequirePermissions } from 'src/roles/api/require-permissions.decorator'
 import { CreateTenantUseCase } from '../application/create.use-case';
 import { GetAllTenantsUseCase } from '../application/get-all.use-case';
 import { SetTenantActiveUseCase } from '../application/set-active.use-case';
+import { SetTenantLicenseUseCase } from '../application/set-license.use-case';
 import { UpdateTenantUseCase } from '../application/update.use-case';
-import { CreateTenantDto, UpdateTenantDto } from './dto/tenant.dto';
+import { CreateTenantDto, TenantLicenseDto, UpdateTenantDto } from './dto/tenant.dto';
 
 @Controller('tenants')
 export class TenantsController {
@@ -14,6 +15,7 @@ export class TenantsController {
     private readonly createTenant: CreateTenantUseCase,
     private readonly updateTenant: UpdateTenantUseCase,
     private readonly setTenantActive: SetTenantActiveUseCase,
+    private readonly setTenantLicense: SetTenantLicenseUseCase,
   ) {}
 
   @Get()
@@ -46,5 +48,12 @@ export class TenantsController {
   @RequirePermissions('tenants:update')
   reactivate(@Param('tenantId', ParseUUIDPipe) tenantId: string, @CurrentUserId() userId: string) {
     return this.setTenantActive.execute(tenantId, true, userId);
+  }
+
+  @Post(':tenantId/license')
+  @HttpCode(200)
+  @RequirePermissions('tenants:update')
+  setLicense(@Param('tenantId', ParseUUIDPipe) tenantId: string, @Body() dto: TenantLicenseDto, @CurrentUserId() userId: string) {
+    return this.setTenantLicense.execute(tenantId, dto, userId);
   }
 }

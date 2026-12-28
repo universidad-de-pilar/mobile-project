@@ -4,10 +4,11 @@ import { Repository } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { Tenant } from "../domain/tenant.entity";
 import { invalidSlug, slugTaken } from "../domain/tenant.errors";
+import type { TenantLicense } from "../domain/license";
 import { CreateTenantData, ITenantRepository, TenantMembershipRow, TenantPatch, TenantRow } from "../domain/tenant.repository";
 import { TenantOrmEntity } from "./tenant.orm-entity";
 
-const TENANT_COLUMNS = 'tenant_id, name, slug, is_active, created_at';
+const TENANT_COLUMNS = 'tenant_id, name, slug, is_active, license_type, license_expires_at, created_at';
 const STORE_COLUMNS = 'store_id, name, slug, address, phone, whatsapp_number, timezone, is_active, created_at';
 const UPDATABLE = ['name', 'is_active'] as const;
 const UNIQUE_VIOLATION = '23505';
@@ -42,6 +43,22 @@ export class PostgreTenantRepository implements ITenantRepository{
         const [rows] = await (tx ?? this.tenantDb.manager).query(
             `UPDATE tenants SET ${sets} WHERE tenant_id = $1 RETURNING ${TENANT_COLUMNS}`,
             [tenantId, ...fields.map((field) => patch[field])],
+        );
+        return rows[0] ?? null;
+    }
+
+    async findByIdForUpdate(tenantId: string, tx: SqlExecutor): Promise<TenantRow | null> {
+        const [row] = await tx.query(
+            `SELECT ${TENANT_COLUMNS} FROM tenants WHERE tenant_id = $1 FOR UPDATE`,
+            [tenantId],
+        );
+        return row ?? null;
+    }
+
+    async updateLicense(tenantId: string, license: TenantLicense, tx: SqlExecutor): Promise<TenantRow | null> {
+        const [rows] = await tx.query(
+            `UPDATE tenants SET license_type = $2, license_expires_at = $3 WHERE tenant_id = $1 RETURNING ${TENANT_COLUMNS}`,
+            [tenantId, license.license_type, license.license_expires_at],
         );
         return rows[0] ?? null;
     }

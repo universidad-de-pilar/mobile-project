@@ -1376,6 +1376,102 @@ Escenario: Comercio conectado sin secreto de webhook
   Y el backoffice muestra el aviso para cargar el secreto del webhook
 ```
 
+### HU-44 Licencias manuales desde el panel root
+
+Como administrador de la plataforma quiero registrar y corregir a mano la licencia de cada comercio y ver su vencimiento por color en la lista de Comercios, para saber qué comercios están por vencer o vencidos sin bloquear su operación.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos, así que requiere una solicitud de cambio aprobada (issue con etiqueta `cambio`).
+
+Release: posterior al MVP.
+
+```gherkin
+Escenario: Iniciar una demo sin licencia
+  Dado un comercio sin licencia
+  Cuando el root inicia una demo de 14 días
+  Entonces la licencia queda con tipo demo y vence a los 14 días desde ese momento
+  Y la acción queda auditada como tenant.license en la misma transacción
+
+Escenario: Iniciar una demo con licencia existente
+  Dado un comercio que ya tiene licencia
+  Cuando el root intenta iniciar una demo
+  Entonces la API responde 409 LICENSE_ALREADY_ASSIGNED
+  Y la licencia no cambia
+
+Escenario: Extender una licencia
+  Dado un comercio con licencia vigente de 10 días restantes
+  Cuando el root extiende 15 días
+  Entonces el vencimiento se corre 15 días desde el vencimiento actual
+  Y el tipo de licencia se conserva
+
+Escenario: Extender una licencia vencida
+  Dado un comercio con licencia vencida
+  Cuando el root extiende 15 días
+  Entonces el vencimiento se calcula desde ahora y no desde la fecha vencida
+  Y el tipo de licencia se conserva
+
+Escenario: Extender o corregir sin licencia
+  Dado un comercio sin licencia
+  Cuando el root intenta extender o corregir la fecha
+  Entonces la API responde 409 LICENSE_NOT_ASSIGNED
+  Y la licencia sigue vacía
+
+Escenario: Registrar un mes pagado
+  Dado un comercio sin licencia o con licencia vencida
+  Cuando el root registra un mes pagado
+  Entonces la licencia pasa a tipo monthly y vence un mes calendario después de ahora
+
+Escenario: Registrar un mes pagado con días restantes
+  Dado un comercio con una demo que vence en 20 días
+  Cuando el root registra un mes pagado
+  Entonces la licencia pasa a tipo monthly y vence un mes calendario después del vencimiento de la demo
+  Y conserva los días restantes
+
+Escenario: El mes calendario se recorta al último día
+  Dado un comercio cuyo vencimiento es el 31 de enero
+  Cuando el root registra un mes pagado
+  Entonces el vencimiento queda el 28 de febrero, o el 29 en año bisiesto
+  Y conserva la hora del vencimiento anterior
+
+Escenario: Corregir la fecha de vencimiento
+  Dado un comercio con licencia
+  Cuando el root elige una fecha y confirma Corregir fecha
+  Entonces la API recibe el final de ese día local como instante ISO
+  Y la licencia conserva su tipo y muestra la nueva fecha
+  Y una fecha pasada se acepta como corrección
+
+Escenario: Confirmación y doble envío en el detalle
+  Dado el detalle de un comercio en el panel root
+  Cuando el root toca una acción de licencia
+  Entonces el panel pide confirmación antes de enviar
+  Y dos toques rápidos en confirmar generan una sola petición
+  Y el tipo, vencimiento, estado y mensajes se actualizan con la respuesta
+
+Escenario: Estado de licencia en la lista de Comercios
+  Dado un root en la pantalla Comercios con comercios sin licencia, activos, por vencer y vencidos
+  Cuando se muestra la lista
+  Entonces cada fila muestra una insignia con color y texto: verde Vigente, amarillo Por vencer, rojo Vencida y gris Sin licencia
+  Y las vencidas van primero, luego las que están por vencer dentro de 7 días, luego las activas y al final las que no tienen licencia
+  Y el encabezado agrega el resumen de por vencer y vencidas, con singular y plural correctos, omitido si no hay ninguno
+  Y el interruptor de suspender o reactivar no reordena las filas
+
+Escenario: Renovar no reactiva un comercio suspendido
+  Dado un comercio suspendido con licencia vencida
+  Cuando el root extiende o registra un mes pagado
+  Entonces la licencia se actualiza pero el comercio sigue suspendido
+  Y el interruptor de estado sigue siendo la única forma de reactivarlo
+
+Escenario: El vencimiento no bloquea el acceso
+  Dado un comercio activo con una licencia vencida
+  Cuando un dueño o empleado usa el backoffice o el autopedido
+  Entonces no ve avisos de licencia y su acceso sigue funcionando igual
+  Y los datos de licencia solo viajan en los endpoints del panel root
+
+Escenario: Datos de licencia validados
+  Dado un root autenticado
+  Cuando envía días fuera de 1 a 365, una fecha inválida o una acción desconocida
+  Entonces la API responde 400 sin cambiar la licencia
+```
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice) y HU-33 (medios y estado del pago) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice), HU-33 (medios y estado del pago) y HU-44 (licencias manuales) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.

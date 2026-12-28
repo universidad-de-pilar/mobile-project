@@ -14,9 +14,13 @@ export const Colors = {
   subtle: '#F5F5F4',
   success: '#16A34A',
   successSoft: '#DCFCE7',
+  successText: '#15803D',
   whatsapp: '#25D366',
+  warningSoft: '#FEF3C7',
+  warningText: '#92400E',
   danger: '#DC2626',
   dangerSoft: '#FEE2E2',
+  dangerText: '#B91C1C',
 } as const;
 
 export const Spacing = {

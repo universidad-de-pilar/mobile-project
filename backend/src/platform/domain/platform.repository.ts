@@ -1,3 +1,5 @@
+import type { LicenseType } from "src/tenants/domain/license";
+
 export const PLATFORM_REPOSITORY = Symbol('PLATFORM_REPOSITORY');
 
 // Rango de instantes ISO ya validado; el panel de plataforma no agrupa por zona horaria.
@@ -31,6 +33,8 @@ export interface TenantSummary {
     name: string;
     slug: string;
     is_active: boolean;
+    license_type: LicenseType | null;
+    license_expires_at: Date | null;
     created_at: Date;
     stores: TenantSummaryStore[];
     members: TenantSummaryMember[];

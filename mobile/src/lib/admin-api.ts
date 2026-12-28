@@ -14,6 +14,7 @@ import type { ConditionalPrice } from '@/lib/price-rules';
 import type { OptionGroupInput, OptionKind, OptionSelection, OptionSelectionType } from '@/lib/option-rules';
 import type { ScheduleInput, SlotInput } from '@/lib/schedule-rules';
 import type { EmployeeRole, NewEmployeeInput } from '@/lib/employee-rules';
+import type { LicenseType } from '@/lib/license-rules';
 import type { NewTenantInput } from '@/lib/tenant-rules';
 import { resolveTheme, type ThemeDraftValues, type ThemePlace, type ThemeSpec } from '@/lib/theme';
 
@@ -582,7 +583,16 @@ export const getSchedule = (screenId: string) => authRequest<Schedule>(`/screens
 export const saveSchedule = (screenId: string, schedule: ScheduleInput) =>
   authRequest<Schedule>(`/screens/${screenId}/schedule`, json('PUT', schedule));
 
-export type Tenant = { tenant_id: string; name: string; slug: string; is_active: boolean; created_at: string };
+export type Tenant = {
+  tenant_id: string;
+  name: string;
+  slug: string;
+  is_active: boolean;
+  created_at: string;
+  /** Ausentes con un backend anterior: se muestran como "Sin licencia". */
+  license_type?: LicenseType | null;
+  license_expires_at?: string | null;
+};
 
 export const listTenants = () => authRequest<Tenant[]>('/tenants');
 
@@ -590,6 +600,15 @@ export const createTenant = (input: NewTenantInput) => authRequest<Tenant>('/ten
 
 export const setTenantActive = (id: string, active: boolean) =>
   authRequest<Tenant>(`/tenants/${id}/${active ? 'reactivate' : 'suspend'}`, { method: 'POST' });
+
+export type TenantLicenseInput = {
+  action: 'demo' | 'extend' | 'month' | 'set_date';
+  days?: number;
+  expires_at?: string;
+};
+
+export const setTenantLicense = (id: string, input: TenantLicenseInput) =>
+  authRequest<Tenant>(`/tenants/${id}/license`, json('POST', input));
 
 export type TenantSummaryStore = {
   store_id: string;

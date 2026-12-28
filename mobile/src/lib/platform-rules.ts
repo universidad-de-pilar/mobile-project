@@ -36,6 +36,7 @@ const AUDIT_LABELS: Record<string, string> = {
   'tenant.update': 'Comercio actualizado',
   'tenant.suspend': 'Comercio suspendido',
   'tenant.reactivate': 'Comercio reactivado',
+  'tenant.license': 'Licencia actualizada',
   'user.reset_password': 'Contraseña restablecida',
   support_session_started: 'Ingreso por soporte',
 };
@@ -69,6 +70,8 @@ export function platformErrorMessage(error: unknown): string {
     if (isTenantSuspended(error)) return 'El comercio está suspendido. Reactivalo y volvé a intentar.';
     if (error.code === 'USER_NOT_FOUND') return 'El usuario ya no existe.';
     if (error.code === 'TENANT_NOT_FOUND') return 'El comercio ya no existe.';
+    if (error.code === 'LICENSE_ALREADY_ASSIGNED') return 'Este comercio ya tiene una licencia. Podés extenderla o registrar un mes pagado.';
+    if (error.code === 'LICENSE_NOT_ASSIGNED') return 'Este comercio todavía no tiene licencia. Iniciá una demo o registrá un mes pagado.';
     if (error.code === 'INVALID_RANGE') return 'El rango de fechas no es válido.';
     if (error.code?.includes('ROOT')) return 'No se puede restablecer la contraseña de una cuenta root.';
     if (error.status === 403) return 'Solo el administrador de la plataforma puede hacer esto.';

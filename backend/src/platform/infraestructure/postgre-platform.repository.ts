@@ -6,7 +6,7 @@ import {
 } from "../domain/platform.repository";
 
 const TENANT_SQL = `
-    SELECT tenant_id, name, slug, is_active, created_at
+    SELECT tenant_id, name, slug, is_active, license_type, license_expires_at, created_at
     FROM tenants WHERE tenant_id = $1`;
 
 // Devuelve todos los locales del comercio (activos o no) y cuenta solo sus pantallas activas.

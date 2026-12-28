@@ -8,6 +8,7 @@ import {
   listOptionGroups,
   listProducts,
   saveMenuItems,
+  setTenantLicense,
   updateOptionGroup,
   updateProduct,
   type Menu,
@@ -292,5 +293,39 @@ describe('CRUD de grupos de opciones', () => {
 
     expect(pathOf(fetchMock.mock.calls[0][0])).toBe('/option-groups/g1');
     expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
+  });
+});
+
+describe('setTenantLicense', () => {
+  it('hace POST al endpoint de licencia con la acción y los días, y devuelve el tenant actualizado', async () => {
+    const updated = {
+      tenant_id: 't1',
+      name: 'Acme',
+      slug: 'acme',
+      is_active: true,
+      created_at: '2026-01-01T00:00:00.000Z',
+      license_type: 'demo',
+      license_expires_at: '2026-01-24T12:00:00.000Z',
+    };
+    const fetchMock = respond(200, updated);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await setTenantLicense('t1', { action: 'demo', days: 14 });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(pathOf(url)).toBe('/tenants/t1/license');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ action: 'demo', days: 14 });
+    expect(result).toEqual(updated);
+  });
+
+  it('envía expires_at en set_date', async () => {
+    const fetchMock = respond(200, { tenant_id: 't1' });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await setTenantLicense('t1', { action: 'set_date', expires_at: '2026-02-01T02:59:59.999Z' });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toEqual({ action: 'set_date', expires_at: '2026-02-01T02:59:59.999Z' });
   });
 });

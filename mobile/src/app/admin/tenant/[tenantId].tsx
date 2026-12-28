@@ -3,8 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AdminState } from '@/components/admin/admin-state';
+import { DateField } from '@/components/admin/date-field';
 import { HeaderCell, TABLE_ROW_PADDING, TableFrame, TableHeader } from '@/components/admin/data-table';
 import { FormSection, SaveBar, SwitchRow, formContent } from '@/components/admin/form-section';
+import { ConfirmPanel } from '@/components/pantallas/confirm-panel';
+import { LicenseBadge } from '@/components/ui/mostrador/badge';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
 import { Toggle } from '@/components/ui/mostrador/toggle';
@@ -16,11 +19,15 @@ import {
   getTenantSummary,
   resetUserPassword,
   setTenantActive,
+  setTenantLicense,
   updateTenant,
+  type TenantLicenseInput,
   type TenantSummary,
   type TenantSummaryMember,
 } from '@/lib/admin-api';
+import { endOfLocalDay, licenseStatus, licenseTypeLabel } from '@/lib/license-rules';
 import { formatDateTime, platformErrorMessage, roleLabel, validateResetPassword } from '@/lib/platform-rules';
+import { isValidCalendarDate } from '@/lib/price-rules';
 import { createSubmitLock } from '@/lib/submit-lock';
 import { adminHref } from '@/lib/tenant';
 
@@ -52,8 +59,19 @@ export default function TenantDetail() {
   const [enteringSupport, setEnteringSupport] = useState(false);
   const [sendingName, setSendingName] = useState(false);
   const [sendingPassword, setSendingPassword] = useState(false);
+  const [licenseDays, setLicenseDays] = useState('14');
+  const [licenseDate, setLicenseDate] = useState<string | null>(null);
+  const [licensePending, setLicensePending] = useState<{
+    input: TenantLicenseInput;
+    message: string;
+    confirmLabel: string;
+  } | null>(null);
+  const [licenseError, setLicenseError] = useState<string | null>(null);
+  const [licenseDone, setLicenseDone] = useState<string | null>(null);
+  const [sendingLicense, setSendingLicense] = useState(false);
   const nameLock = useRef(createSubmitLock()).current;
   const passwordLock = useRef(createSubmitLock()).current;
+  const licenseLock = useRef(createSubmitLock()).current;
   const key = `${tenantId}:${attempt}`;
 
   useEffect(() => {
@@ -147,6 +165,81 @@ export default function TenantDetail() {
     }
   }
 
+  function readLicenseDays(): number | null {
+    const text = licenseDays.trim();
+    const days = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isInteger(days) || days < 1 || days > 365) {
+      setLicenseError('Ingresá una cantidad de días entre 1 y 365.');
+      return null;
+    }
+    return days;
+  }
+
+  function requestLicense(action: TenantLicenseInput['action']) {
+    if (!summary) return;
+    setLicenseError(null);
+    setLicenseDone(null);
+    if (action === 'demo' || action === 'extend') {
+      const days = readLicenseDays();
+      if (days === null) return;
+      const unit = days === 1 ? 'día' : 'días';
+      setLicensePending({
+        input: { action, days },
+        message: action === 'demo' ? `¿Iniciar una demo de ${days} ${unit}?` : `¿Extender la licencia ${days} ${unit}?`,
+        confirmLabel: action === 'demo' ? 'Sí, iniciar demo' : 'Sí, extender',
+      });
+      return;
+    }
+    if (action === 'month') {
+      setLicensePending({
+        input: { action: 'month' },
+        message: '¿Registrar un mes pagado? Se suma un mes al vencimiento actual o desde hoy si ya venció.',
+        confirmLabel: 'Sí, registrar mes',
+      });
+      return;
+    }
+    // En la app el campo entrega también fechas incompletas o imposibles (31/02).
+    if (!licenseDate || !isValidCalendarDate(licenseDate)) {
+      setLicenseError('Ingresá una fecha de vencimiento válida.');
+      return;
+    }
+    const [year, month, day] = licenseDate.split('-');
+    setLicensePending({
+      input: { action: 'set_date', expires_at: endOfLocalDay(licenseDate) },
+      message: `¿Corregir el vencimiento al ${day}/${month}/${year}?`,
+      confirmLabel: 'Sí, corregir fecha',
+    });
+  }
+
+  async function applyLicense() {
+    if (!summary || !licensePending || !licenseLock.acquire()) return;
+    const pending = licensePending;
+    setLicensePending(null);
+    setSendingLicense(true);
+    setLicenseError(null);
+    setLicenseDone(null);
+    try {
+      const updated = await setTenantLicense(summary.tenant_id, pending.input);
+      replaceSummary({
+        license_type: updated.license_type ?? null,
+        license_expires_at: updated.license_expires_at ?? null,
+      });
+      setLicenseDate(null);
+      setLicenseDone(
+        updated.license_expires_at
+          ? `Licencia actualizada. Vence el ${formatDateTime(updated.license_expires_at)}.`
+          : 'Licencia actualizada.',
+      );
+    } catch (e) {
+      setLicenseError(platformErrorMessage(e));
+    } finally {
+      licenseLock.release();
+      setSendingLicense(false);
+    }
+  }
+
+  const hasLicense = Boolean(summary?.license_type);
+  const now = new Date();
   let body;
   if (!allowed) {
     body = <AdminState type="error" title="Sin permiso" message="Solo el administrador de la plataforma puede abrir un comercio." />;
@@ -202,6 +295,93 @@ export default function TenantDetail() {
                   {summary!.last_order_at ? formatDateTime(summary!.last_order_at) : 'Sin pedidos'}
                 </Text>
               </View>
+            </FormSection>
+
+            <FormSection
+              wide={wide}
+              title="Licencia"
+              description="Gestión manual desde la plataforma. El vencimiento se avisa en Comercios y no bloquea el acceso del comercio."
+            >
+              <View style={styles.licenseSummary}>
+                <View style={styles.field}>
+                  <Text style={styles.label}>Tipo</Text>
+                  <Text style={styles.value}>{licenseTypeLabel(summary!.license_type)}</Text>
+                </View>
+                <View style={styles.field}>
+                  <Text style={styles.label}>Vencimiento</Text>
+                  <Text style={styles.value}>
+                    {summary!.license_expires_at ? formatDateTime(summary!.license_expires_at) : '—'}
+                  </Text>
+                </View>
+                <View style={styles.field}>
+                  <Text style={styles.label}>Estado</Text>
+                  <LicenseBadge status={licenseStatus(summary!, now)} />
+                </View>
+              </View>
+              <TextField
+                label={hasLicense ? 'Días a extender' : 'Días de demo'}
+                value={licenseDays}
+                onChangeText={setLicenseDays}
+                editable={!sendingLicense}
+                keyboardType="number-pad"
+                maxLength={3}
+              />
+              {hasLicense ? (
+                <DateField
+                  label="Nueva fecha de vencimiento"
+                  value={licenseDate}
+                  onChange={setLicenseDate}
+                  disabled={sendingLicense}
+                />
+              ) : null}
+              <View style={styles.licenseActions}>
+                {hasLicense ? null : (
+                  <Button
+                    title="Iniciar demo"
+                    size="compact"
+                    disabled={sendingLicense}
+                    onPress={() => requestLicense('demo')}
+                  />
+                )}
+                {hasLicense ? (
+                  <Button
+                    title="Extender"
+                    size="compact"
+                    disabled={sendingLicense}
+                    onPress={() => requestLicense('extend')}
+                  />
+                ) : null}
+                <Button
+                  title="Registrar mes pagado"
+                  variant="secondary"
+                  size="compact"
+                  disabled={sendingLicense}
+                  onPress={() => requestLicense('month')}
+                />
+                {hasLicense ? (
+                  <Button
+                    title="Corregir fecha"
+                    variant="secondary"
+                    size="compact"
+                    disabled={sendingLicense}
+                    onPress={() => requestLicense('set_date')}
+                  />
+                ) : null}
+              </View>
+              {licensePending ? (
+                <ConfirmPanel
+                  message={licensePending.message}
+                  confirmLabel={licensePending.confirmLabel}
+                  confirmVariant="primary"
+                  onConfirm={() => void applyLicense()}
+                  onCancel={() => setLicensePending(null)}
+                />
+              ) : null}
+              {licenseError ? (
+                <Text accessibilityRole="alert" style={styles.error}>{licenseError}</Text>
+              ) : licenseDone ? (
+                <Text style={styles.success}>{licenseDone}</Text>
+              ) : null}
             </FormSection>
 
             <FormSection
@@ -346,6 +526,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   state: { padding: Spacing.lg },
   field: { gap: 6 },
+  licenseSummary: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xl },
+  licenseActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   label: { color: Colors.muted, fontFamily: Fonts.medium, fontSize: Typography.caption },
   value: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.body },
   hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
@@ -365,4 +547,5 @@ const styles = StyleSheet.create({
   muted: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption },
   number: { color: Colors.ink, fontFamily: Fonts.body, fontSize: Typography.caption, textAlign: 'right', fontVariant: ['tabular-nums'] },
   success: { color: Colors.success, fontFamily: Fonts.body, fontSize: Typography.caption },
+  error: { color: Colors.danger, fontFamily: Fonts.body, fontSize: Typography.caption },
 });

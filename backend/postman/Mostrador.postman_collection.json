@@ -837,6 +837,65 @@
           }
         },
         {
+          "name": "Licencia: iniciar demo de 14 días (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Licencia demo asignada', () => { const b = pm.response.json(); pm.expect(b.license_type).to.eql('demo'); pm.expect(b.license_expires_at).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-Slug",
+                "value": "{{adminTenantSlug}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tenants/{{tenantId}}/license",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tenants",
+                "{{tenantId}}",
+                "license"
+              ]
+            },
+            "description": "Inicia una demo de 14 días en un tenant sin licencia. Espera 200 con `license_type: demo` y `license_expires_at`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"action\": \"demo\", \"days\": 14 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "PATCH vacío (400 EMPTY_UPDATE)",
           "event": [
             {
