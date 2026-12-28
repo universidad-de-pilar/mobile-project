@@ -3,10 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "scenes": "node capture/scenes.mjs",
+    "scenes": "node --env-file-if-exists=.env capture/scenes.mjs",
+    "scenes:pago": "node --env-file-if-exists=.env capture/pago.mjs",
+    "orders:demo": "node --env-file-if-exists=.env capture/demo-orders.mjs",
     "prepare-media": "node scripts/prepare-media.mjs",
+    "check-media": "node scripts/check-media.mjs",
+    "qr": "node scripts/make-qr.mjs",
     "studio": "npm run prepare-media && remotion studio src/index.ts",
-    "render": "npm run prepare-media && remotion render src/index.ts Presentacion out/mostrador-presentacion.mp4"
+    "render": "npm run prepare-media && node scripts/check-media.mjs && remotion render src/index.ts Presentacion out/mostrador-presentacion.mp4",
+    "render:reel": "npm run prepare-media && node scripts/check-media.mjs && remotion render src/index.ts Reel out/mostrador-reel.mp4",
+    "render:reel-qr": "npm run prepare-media && node scripts/check-media.mjs && remotion render src/index.ts ReelQr out/mostrador-reel-qr.mp4"
   },
   "dependencies": {
     "@remotion/cli": "^4.0.540",

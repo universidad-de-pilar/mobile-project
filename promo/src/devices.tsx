@@ -1,8 +1,74 @@
 import React from 'react';
 import { OffthreadVideo, staticFile, useCurrentFrame } from 'remotion';
-import { FPS } from './theme';
+import { Colors, FPS, Fonts } from './theme';
 
 type ScreenProps = { src: string; rate?: number; zoom?: number; startFrame?: number; children?: React.ReactNode };
+
+// Cartel visible cuando falta un clip: la composición y las capturas funcionan, pero el render final se niega a salir con placeholders.
+export const Placeholder: React.FC<{ name: string; variant?: 'phone' | 'laptop' | 'tv' | 'full' }> = ({ name, variant = 'laptop' }) => {
+  const sizes = {
+    phone: { title: 34, file: 20, pad: 22 },
+    laptop: { title: 56, file: 26, pad: 36 },
+    tv: { title: 40, file: 20, pad: 24 },
+    full: { title: 84, file: 34, pad: 48 },
+  }[variant];
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: variant === 'phone' ? 10 : 16,
+        padding: sizes.pad,
+        boxSizing: 'border-box',
+        background: `repeating-linear-gradient(135deg, #231f1c 0 18px, #2c2724 18px 36px)`,
+        color: '#fff',
+        textAlign: 'center',
+      }}
+    >
+      <div
+        style={{
+          fontFamily: Fonts.title,
+          fontWeight: 800,
+          fontSize: sizes.title,
+          letterSpacing: 2,
+          lineHeight: 1,
+          color: Colors.primary,
+        }}
+      >
+        FALTA CLIP
+      </div>
+      <div
+        style={{
+          fontFamily: Fonts.body,
+          fontWeight: 500,
+          fontSize: sizes.file,
+          lineHeight: 1.25,
+          color: '#fff',
+          overflowWrap: 'anywhere',
+        }}
+      >
+        {name}
+      </div>
+      <div style={{ fontFamily: Fonts.body, fontSize: Math.max(14, sizes.file * 0.72), color: '#A8A29E' }}>
+        Completalo antes del render final
+      </div>
+    </div>
+  );
+};
+
+// Clip real o placeholder según el manifiesto de medios que arma prepare-media.
+export const ClipScreen: React.FC<
+  ScreenProps & { available?: Record<string, boolean>; variant?: 'phone' | 'laptop' | 'tv' | 'full' }
+> = ({ src, available, variant = 'laptop', ...rest }) => {
+  if (!available?.[src]) {
+    return <Placeholder name={src.split('/').pop() ?? src} variant={variant} />;
+  }
+  return <Screen src={src} {...rest} />;
+};
 
 // Tapa una zona del clip (px del clip de 1920x1080) con desenfoque opaco desde el segundo `after`
 // del clip original; sigue el tiempo real del clip aunque se acelere.

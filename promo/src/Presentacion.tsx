@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AbsoluteFill,
   Html5Audio,
+  Img,
   interpolate,
   OffthreadVideo,
   Sequence,
@@ -14,21 +15,18 @@ import { linearTiming, TransitionSeries } from '@remotion/transitions';
 import { fade } from '@remotion/transitions/fade';
 import { slide } from '@remotion/transitions/slide';
 import { Callout } from './Callout';
-import { Laptop, Mask, Phone, Screen, Tv } from './devices';
-import { Logo } from './Logo';
+import { ClipScreen, Laptop, Mask, Placeholder, Phone, Screen, Tv } from './devices';
+import { Logo, StoreIcon } from './Logo';
 import { Colors, FPS, Fonts, TRANSITION } from './theme';
 
 // Cortes anclados a la música (ai/musica.mp3, 71.37 s = 2141 frames).
-// Derivación: se decodificó el audio a mono, se calculó la energía por frame (30 fps) y el
-// onset (salto positivo de energía frente a los 6 frames previos); la rejilla de negras que
-// mejor ajusta es 16.36 frames/negra (~110 bpm) con la primera en el frame 5. Los cortes caen
-// en negras de inicio de compás (múltiplos de 4) o en acentos fuertes (negra 18, frame 299).
+// Grilla de negras de la v3: 16.36 frames/negra (~110 bpm), primera negra en el frame 5.
 const BEAT = 16.36;
 const BEAT0 = 5;
-const cut = (beat: number) => Math.round(BEAT0 + BEAT * beat);
+export const cut = (beat: number) => Math.round(BEAT0 + BEAT * beat);
 const TOTAL = 2141;
-// Negra donde empieza cada sección: apertura, giro, menú, TV IA, TV real, backoffice, cierre, outro.
-const BEATS = [0, 12, 18, 52, 60, 72, 112, 124];
+// Negra donde empieza cada sección: apertura, giro, menú, pagos, pantallas, backoffice, cierre, outro.
+const BEATS = [0, 12, 18, 48, 62, 77, 114, 123];
 const CUTS = BEATS.map((b, i) => (i === 0 ? 0 : cut(b)));
 // Cada sección arranca TRANSITION/2 antes del corte para que el golpe caiga en mitad de la transición.
 const START = CUTS.map((c, i) => (i === 0 ? 0 : c - TRANSITION / 2));
@@ -37,6 +35,8 @@ export const DURATION = TOTAL;
 
 const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
 const t = linearTiming({ durationInFrames: TRANSITION });
+
+type Media = Record<string, boolean>;
 
 const useRise = (from: number) => {
   const frame = useCurrentFrame();
@@ -47,51 +47,66 @@ const useRise = (from: number) => {
 
 const lightBg = `radial-gradient(circle at 80% 20%, ${Colors.primarySoft} 0%, ${Colors.bg} 55%)`;
 const dot = <span style={{ color: Colors.primary }}>.</span>;
+// El pie del menú lateral (nombre del dueño y email) ocupa x 0..464, y 962..1080 del clip de 1920x1080.
+const FOOTER_MASK: Mk = { x: 0, y: 962, w: 464, h: 118, after: 0, bg: '#FFFFFF' };
 
 // Video IA a pantalla completa, sin audio propio, con texto abajo sobre degradado oscuro.
-const Full: React.FC<{ src: string; from?: number; dark?: boolean; children: React.ReactNode }> = ({ src, from = 0, dark, children }) => {
+const Full: React.FC<{ src: string; available: Media; from?: number; dark?: boolean; children: React.ReactNode }> = ({
+  src,
+  available,
+  from = 0,
+  dark,
+  children,
+}) => {
   const frame = useCurrentFrame();
   const rise = useRise(24);
+  const title = (
+    <div
+      style={{
+        ...rise,
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 100,
+        textAlign: 'center',
+        padding: '0 200px',
+        fontFamily: Fonts.title,
+        fontWeight: 800,
+        fontSize: 92,
+        lineHeight: 1.08,
+        letterSpacing: -3,
+        color: '#fff',
+      }}
+    >
+      {children}
+    </div>
+  );
   return (
     <AbsoluteFill style={{ background: '#000' }}>
-      <OffthreadVideo
-        src={staticFile(src)}
-        startFrom={from}
-        muted
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          transform: `scale(${1 + frame * 0.0003})`,
-          filter: dark ? 'brightness(0.75) saturate(0.7)' : undefined,
-        }}
-      />
+      {available[src] ? (
+        <OffthreadVideo
+          src={staticFile(src)}
+          startFrom={from}
+          muted
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            transform: `scale(${1 + frame * 0.0003})`,
+            filter: dark ? 'brightness(0.75) saturate(0.7)' : undefined,
+          }}
+        />
+      ) : (
+        <Placeholder name={src.split('/').pop() ?? src} variant="full" />
+      )}
       <AbsoluteFill style={{ background: 'linear-gradient(0deg, rgba(28,25,23,0.9) 0%, rgba(28,25,23,0.55) 30%, rgba(28,25,23,0) 60%)' }} />
-      <div
-        style={{
-          ...rise,
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 100,
-          textAlign: 'center',
-          padding: '0 200px',
-          fontFamily: Fonts.title,
-          fontWeight: 800,
-          fontSize: 92,
-          lineHeight: 1.08,
-          letterSpacing: -3,
-          color: '#fff',
-        }}
-      >
-        {children}
-      </div>
+      {title}
     </AbsoluteFill>
   );
 };
 
-const Apertura: React.FC = () => (
-  <Full src="ai/apertura.mp4" dark>
+const Apertura: React.FC<{ available: Media }> = ({ available }) => (
+  <Full src="ai/apertura.mp4" available={available} dark>
     ¿Cuánto tiempo pasa tu cliente esperando<span style={{ color: Colors.primary }}>?</span>
   </Full>
 );
@@ -153,75 +168,173 @@ const Label: React.FC<{ children: string; dark?: boolean }> = ({ children, dark 
   </div>
 );
 
-// m1 (menú) dura M1 frames a velocidad real y luego entra m2 (pedido) desde su segundo 1.
-const M1 = 260;
-const Menu: React.FC = () => (
+// m1 (menú con tema) dura M1 frames a velocidad real y luego entra m2 (combo, extras, carrito y confirmación).
+const M1 = 132;
+const Menu: React.FC<{ available: Media }> = ({ available }) => (
   <AbsoluteFill style={{ background: lightBg }}>
     <Label>Menú digital</Label>
     <div style={{ position: 'absolute', left: 330, top: 100 }}>
       <Phone height={900}>
         <Sequence durationInFrames={M1} layout="none">
-          <Screen src="scenes/mp4/m1-menu.mp4" />
+          <ClipScreen src="scenes/mp4/m1-menu.mp4" available={available} variant="phone" />
         </Sequence>
         <Sequence from={M1} layout="none">
-          <Screen src="scenes/mp4/m2-pedido.mp4" startFrame={30} />
+          <ClipScreen src="scenes/mp4/m2-pedido.mp4" available={available} variant="phone" />
         </Sequence>
       </Phone>
     </div>
     <div style={{ position: 'absolute', left: 1000, top: 270, width: 780, display: 'flex', flexDirection: 'column', gap: 34 }}>
-      <Callout from={14} dimAt={135} step={1}>Escaneá y mirá el menú</Callout>
-      <Callout from={140} dimAt={M1 + 10} step={2}>Sin TACC, a la vista</Callout>
-      <Callout from={M1 + 15} dimAt={435} step={3}>Elegí y sumá al carrito</Callout>
-      <Callout from={440} step={4}>Confirmá sin hacer fila</Callout>
+      <Callout from={14} dimAt={M1 + 2} step={1}>
+        Tu menú, con tu marca
+      </Callout>
+      <Callout from={M1 + 8} dimAt={M1 + 232} step={2}>
+        Combos y extras que suman al ticket
+      </Callout>
+      <Callout from={M1 + 240} step={3}>
+        Pedí sin hacer fila
+      </Callout>
     </div>
   </AbsoluteFill>
 );
 
-const TvIa: React.FC = () => (
-  <Full src="ai/tv.mp4" from={75}>
-    Mientras espera, descubre{dot}
-  </Full>
-);
+// Pagos: celular (p1a elige Mercado Pago y confirma; p1b vuelve cobrado) y notebook (p2 pendiente → cobrado).
+// Entre p1a y p1b hay una transición corta: el checkout de Mercado Pago nunca aparece en el video.
+const P1A_END = 82;
+const P1_TRANSITION = 12;
+const P1B_START = P1A_END + P1_TRANSITION;
+// La notebook queda en pendiente hasta que el celular muestra el pago; el clip cambia a cobrado en su segundo 1.5.
+const P2_FROM = 14;
+const P2_PAID = P1B_START + 12;
+const PAGE_BG = '#F9F6F1';
+// Tapa la barra de desplazamiento y los pedidos de prueba que quedaron debajo del pedido grabado.
+const P2_SCROLLBAR: Mk = { x: 1884, y: 130, w: 60, h: 970, after: 0, bg: PAGE_BG };
+const p2Rows = (y: number): Mk => ({ x: 468, y, w: 1460, h: 1100 - y, after: 0, bg: PAGE_BG });
 
-const TvReal: React.FC = () => (
-  <AbsoluteFill style={{ background: `radial-gradient(circle at 35% 40%, #44403c 0%, ${Colors.ink} 70%)` }}>
-    <Label dark>Pantallas</Label>
-    <div style={{ position: 'absolute', left: 60, top: 200 }}>
-      <Tv width={1200}>
-        <Screen src="scenes/mp4/t2-player.mp4" startFrame={9} rate={2} />
-      </Tv>
-    </div>
-    <div style={{ position: 'absolute', left: 1330, top: 330, width: 520 }}>
-      <Callout from={14}>Tu contenido, en todas tus pantallas</Callout>
-    </div>
-  </AbsoluteFill>
-);
+const Pagos: React.FC<{ available: Media }> = ({ available }) => {
+  const frame = useCurrentFrame();
+  const flash = interpolate(frame, [P1A_END - 6, P1A_END + 1, P1B_START - 2, P1B_START + 4], [0, 1, 1, 0], clamp);
+  return (
+    <AbsoluteFill style={{ background: lightBg }}>
+      <Label>Pagos</Label>
+      <div style={{ position: 'absolute', left: 150, top: 124 }}>
+        <Phone height={800}>
+          <Sequence durationInFrames={P1A_END} layout="none">
+            {/* El zoom deja fuera de cuadro la barra de desplazamiento. */}
+            <ClipScreen src="scenes/mp4/p1a-elegir.mp4" available={available} variant="phone" zoom={1.025} />
+          </Sequence>
+          <Sequence from={P1B_START} layout="none">
+            <ClipScreen src="scenes/mp4/p1b-pagado.mp4" available={available} variant="phone" />
+          </Sequence>
+          {flash > 0 ? (
+            <AbsoluteFill
+              style={{
+                opacity: flash,
+                background: `radial-gradient(circle at 50% 50%, ${Colors.surface} 0%, ${Colors.primarySoft} 100%)`,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <StoreIcon size={92} />
+            </AbsoluteFill>
+          ) : null}
+        </Phone>
+      </div>
+      {frame >= P2_FROM ? (
+        <div style={{ position: 'absolute', left: 720, top: 180 }}>
+          <Laptop width={960}>
+            <Sequence from={P2_FROM} durationInFrames={P2_PAID - P2_FROM} layout="none">
+              <ClipScreen src="scenes/mp4/p2-pago.mp4" available={available} variant="laptop" rate={0.35}>
+                {[FOOTER_MASK, P2_SCROLLBAR, p2Rows(919)].map((m, i) => (
+                  <Mask key={i} {...m} startFrame={0} rate={1} />
+                ))}
+              </ClipScreen>
+            </Sequence>
+            <Sequence from={P2_PAID} layout="none">
+              <ClipScreen src="scenes/mp4/p2-pago.mp4" available={available} variant="laptop" startFrame={60}>
+                {[FOOTER_MASK, P2_SCROLLBAR, p2Rows(815)].map((m, i) => (
+                  <Mask key={i} {...m} startFrame={60} rate={1} />
+                ))}
+              </ClipScreen>
+            </Sequence>
+          </Laptop>
+        </div>
+      ) : null}
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 26, height: 110, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <Callout from={14} to={70}>Paga desde el celular</Callout>
+        </div>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <Callout from={86} to={146}>Vos lo ves al instante</Callout>
+        </div>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <Callout from={162}>La plata va directo a tu cuenta</Callout>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
 
-// Backoffice: cada clip dura un número entero de negras; "from" es el segundo del clip original
-// donde arranca (se reproduce a 1.15x). t1 lleva máscara de privacidad (segundos del clip original).
+// Pantallas: arranque breve con el video IA y luego el TV real con el clip del player ya grabado.
+const AI_TV_FRAMES = 50;
+const Pantallas: React.FC<{ available: Media }> = ({ available }) => {
+  const frame = useCurrentFrame();
+  if (frame >= AI_TV_FRAMES) {
+    return (
+      <Sequence from={AI_TV_FRAMES} layout="none">
+        <TvReal available={available} />
+      </Sequence>
+    );
+  }
+  const opacity = interpolate(frame, [AI_TV_FRAMES - 8, AI_TV_FRAMES], [1, 0], clamp);
+  return (
+    <AbsoluteFill style={{ background: '#000', opacity }}>
+      {available['ai/tv.mp4'] ? (
+        <OffthreadVideo
+          src={staticFile('ai/tv.mp4')}
+          startFrom={75}
+          muted
+          style={{ width: '100%', height: '100%', objectFit: 'cover', filter: 'brightness(0.75) saturate(0.7)' }}
+        />
+      ) : (
+        <Placeholder name="tv.mp4" variant="full" />
+      )}
+      <AbsoluteFill style={{ background: 'linear-gradient(0deg, rgba(28,25,23,0.75) 0%, rgba(28,25,23,0) 55%)' }} />
+      <Label dark>Pantallas</Label>
+    </AbsoluteFill>
+  );
+};
+
+const TvReal: React.FC<{ available: Media }> = ({ available }) => {
+  const frame = useCurrentFrame();
+  const opacity = interpolate(frame, [0, 8], [0.25, 1], clamp);
+  return (
+    <AbsoluteFill style={{ background: `radial-gradient(circle at 35% 40%, #44403c 0%, ${Colors.ink} 70%)`, opacity }}>
+      <Label dark>Pantallas</Label>
+      <div style={{ position: 'absolute', left: 60, top: 200 }}>
+        <Tv width={1200}>
+          <ClipScreen src="scenes/mp4/t2-player.mp4" available={available} variant="tv" startFrame={36} />
+        </Tv>
+      </div>
+      <div style={{ position: 'absolute', left: 1330, top: 330, width: 520 }}>
+        <Callout from={8}>Tus pantallas también venden</Callout>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+// Backoffice: cada clip dura un número entero de negras; `from` es el segundo del clip original donde arranca.
+// La máscara tapa el pie del menú lateral (nombre del dueño y email) en todos los clips de backoffice.
 type Mk = { x: number; y: number; w: number; h: number; after: number; until?: number; bg: string };
-type Clip = { beats: number; src: string; from: number; text: string; masks?: Mk[] };
-const RATE = 1.15;
+type Clip = { beats: number; src: string; from: number; rate: number; text: string };
 const CLIPS: Clip[] = [
-  { beats: 9, src: 'b1-ordenes', from: 1.4, text: 'Los pedidos llegan al instante' },
-  { beats: 9, src: 'b2-catalogo', from: 5.1, text: 'Precios, SKU y sin TACC en segundos' },
-  // Enlace /screen/<token> bajo "Conectar al televisor": tapado todo el tiempo.
-  {
-    beats: 6,
-    src: 't1-vincular',
-    from: 1.2,
-    text: 'Conectá una TV con un código',
-    // El enlace baja ~52 px cuando aparece "TV vinculada" (~3.4 s): dos franjas.
-    masks: [
-      { x: 510, y: 805, w: 980, h: 95, after: 0, until: 3.4, bg: '#1c1917' },
-      { x: 510, y: 855, w: 980, h: 95, after: 3.4, bg: '#1c1917' },
-    ],
-  },
-  { beats: 9, src: 'b3-pantallas', from: 3.3, text: 'Listas y horarios para cada pantalla' },
-  { beats: 7, src: 'b5-qr', from: 1.8, text: 'El QR de tu menú, listo para imprimir' },
+  { beats: 8, src: 'b1-ordenes', from: 0.2, rate: 1.3, text: 'Pedidos y cobros en un solo lugar' },
+  { beats: 7, src: 'b2-precio', from: 0.15, rate: 0.95, text: 'Promos que se activan solas por día y horario' },
+  { beats: 8, src: 'b3-apariencia', from: 0.2, rate: 1.05, text: 'Cambiá el look de tu menú en minutos' },
+  { beats: 7, src: 'b4-mostrador', from: 0.4, rate: 1.3, text: 'Tomá pedidos también en el mostrador' },
+  { beats: 7, src: 'b5-ventas', from: 0.15, rate: 1.17, text: 'Mirá cuánto vendés y cómo te pagan' },
 ];
 
-const Backoffice: React.FC = () => {
+const Backoffice: React.FC<{ available: Media }> = ({ available }) => {
   const base = BEATS[5];
   let acc = 0;
   return (
@@ -232,15 +345,14 @@ const Backoffice: React.FC = () => {
         acc += c.beats;
         const dur = cut(base + acc) - START[5] - from;
         const startFrame = Math.round(c.from * FPS);
+        const src = `scenes/mp4/${c.src}.mp4`;
         return (
           <Sequence key={c.src} from={from} durationInFrames={dur} layout="none">
             <div style={{ position: 'absolute', left: 50, top: 230 }}>
               <Laptop width={1160}>
-                <Screen src={`scenes/mp4/${c.src}.mp4`} startFrame={startFrame} rate={RATE}>
-                  {c.masks?.map((m, i) => (
-                    <Mask key={i} {...m} startFrame={startFrame} rate={RATE} />
-                  ))}
-                </Screen>
+                <ClipScreen src={src} available={available} variant="laptop" startFrame={startFrame} rate={c.rate}>
+                  <Mask {...FOOTER_MASK} startFrame={startFrame} rate={c.rate} />
+                </ClipScreen>
               </Laptop>
             </div>
             <div style={{ position: 'absolute', left: 1390, top: 230, height: 700, width: 470, display: 'flex', alignItems: 'center' }}>
@@ -254,7 +366,7 @@ const Backoffice: React.FC = () => {
 };
 
 // Collage de grabaciones reales; cada clip arranca donde hay movimiento y le alcanza hasta el final de la sección.
-const Cierre: React.FC = () => {
+const Cierre: React.FC<{ available: Media }> = ({ available }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pop = (d: number) => spring({ frame: frame - d, fps, config: { damping: 14 } });
@@ -265,66 +377,103 @@ const Cierre: React.FC = () => {
         style={{
           ...useRise(6),
           position: 'absolute',
-          top: 70,
+          top: 56,
           left: 0,
           right: 0,
+          padding: '0 180px',
           textAlign: 'center',
           fontFamily: Fonts.title,
           fontWeight: 800,
-          fontSize: 92,
+          fontSize: 86,
+          lineHeight: 1.06,
           letterSpacing: -3,
           color: Colors.ink,
         }}
       >
-        El tiempo en tu local, ahora suma{dot}
+        Tu local vende más, con menos espera{dot}
       </div>
       <div style={{ ...item(10), left: 30, top: 340 }}>
         <Laptop width={900}>
-          <Screen src="scenes/mp4/b1-ordenes.mp4" startFrame={90} />
+          <ClipScreen src="scenes/mp4/b1-ordenes.mp4" available={available} variant="laptop" startFrame={18}>
+            <Mask {...FOOTER_MASK} startFrame={18} rate={1} />
+          </ClipScreen>
         </Laptop>
       </div>
       <div style={{ ...item(18), left: 1330, top: 330 }}>
         <Tv width={560}>
-          <Screen src="scenes/mp4/t2-player.mp4" startFrame={60} />
+          <ClipScreen src="scenes/mp4/t2-player.mp4" available={available} variant="tv" startFrame={60} />
         </Tv>
       </div>
       <div style={{ ...item(26), left: 960, top: 400, zIndex: 2 }}>
         <Phone height={640}>
-          <Screen src="scenes/mp4/m2-pedido.mp4" startFrame={150} />
+          <ClipScreen src="scenes/mp4/m2-pedido.mp4" available={available} variant="phone" startFrame={118} />
         </Phone>
       </div>
     </AbsoluteFill>
   );
 };
 
-const Outro: React.FC = () => {
+const Outro: React.FC<{ available: Media }> = ({ available }) => {
   const { fps } = useVideoConfig();
   const frame = useCurrentFrame();
   const pop = spring({ frame: frame - 4, fps, config: { damping: 12 } });
-  const cta = spring({ frame: frame - 50, fps, config: { damping: 12 } });
+  const left = spring({ frame: frame - 13, fps, config: { damping: 14 } });
+  const qr = spring({ frame: frame - 21, fps, config: { damping: 14 } });
   return (
-    <AbsoluteFill style={{ background: Colors.ink, alignItems: 'center', justifyContent: 'center', gap: 36 }}>
+    <AbsoluteFill style={{ background: Colors.ink, alignItems: 'center', justifyContent: 'center', gap: 34 }}>
       <div style={{ transform: `scale(${0.7 + 0.3 * pop})`, opacity: pop }}>
-        <Logo size={130} dark />
+        <Logo size={120} dark />
       </div>
-      <div style={{ ...useRise(25), fontFamily: Fonts.title, fontWeight: 700, fontSize: 64, color: Colors.primary }}>
-        mostrador.io
-      </div>
-      <div
-        style={{
-          opacity: cta,
-          transform: `scale(${0.85 + 0.15 * cta})`,
-          marginTop: 20,
-          padding: '24px 64px',
-          borderRadius: 999,
-          background: Colors.primary,
-          color: '#fff',
-          fontFamily: Fonts.title,
-          fontWeight: 800,
-          fontSize: 46,
-        }}
-      >
-        Probalo en tu local
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 64 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 26,
+            opacity: left,
+            transform: `translateY(${(1 - left) * 40}px)`,
+          }}
+        >
+          <div
+            style={{
+              padding: '26px 68px',
+              borderRadius: 999,
+              background: Colors.primary,
+              color: '#fff',
+              fontFamily: Fonts.title,
+              fontWeight: 800,
+              fontSize: 54,
+              lineHeight: 1.1,
+              boxShadow: '0 18px 50px rgba(234,88,12,0.35)',
+            }}
+          >
+            Pedí tu demo
+          </div>
+          <div style={{ fontFamily: Fonts.title, fontWeight: 700, fontSize: 44, color: '#fff', letterSpacing: -0.5 }}>
+            WhatsApp +54 9 11 6523-3919
+          </div>
+        </div>
+        <div
+          style={{
+            padding: 18,
+            borderRadius: 28,
+            background: '#fff',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
+            opacity: qr,
+            transform: `scale(${0.82 + 0.18 * qr})`,
+            position: 'relative',
+            width: 244,
+            height: 244,
+            boxSizing: 'content-box',
+          }}
+        >
+          {available['ai/whatsapp-qr.svg'] ? (
+            <Img src={staticFile('ai/whatsapp-qr.svg')} style={{ width: 244, height: 244, display: 'block' }} alt="QR de WhatsApp" />
+          ) : (
+            <Placeholder name="whatsapp-qr.svg" variant="tv" />
+          )}
+        </div>
       </div>
     </AbsoluteFill>
   );
@@ -333,25 +482,25 @@ const Outro: React.FC = () => {
 const fadeP = fade();
 const slideP = slide({ direction: 'from-right' });
 
-const SECTIONS: { el: React.FC; into?: ReturnType<typeof fade> | ReturnType<typeof slide> }[] = [
+const SECTIONS: { el: React.FC<{ available: Media }>; into?: ReturnType<typeof fade> | ReturnType<typeof slide> }[] = [
   { el: Apertura },
   { el: Giro, into: fadeP },
   { el: Menu, into: fadeP },
-  { el: TvIa, into: fadeP },
-  { el: TvReal, into: fadeP },
+  { el: Pagos, into: fadeP },
+  { el: Pantallas, into: fadeP },
   { el: Backoffice, into: slideP },
   { el: Cierre, into: fadeP },
   { el: Outro, into: fadeP },
 ];
 
-export const Presentacion: React.FC<{ hasMusic: boolean }> = ({ hasMusic }) => (
+export const Presentacion: React.FC<{ hasMusic: boolean; available?: Media }> = ({ hasMusic, available = {} }) => (
   <AbsoluteFill style={{ background: Colors.bg }}>
     <TransitionSeries>
       {SECTIONS.map(({ el: El, into }, i) => (
         <React.Fragment key={i}>
           {into && <TransitionSeries.Transition presentation={into} timing={t} />}
           <TransitionSeries.Sequence durationInFrames={D[i]}>
-            <El />
+            <El available={available} />
           </TransitionSeries.Sequence>
         </React.Fragment>
       ))}
