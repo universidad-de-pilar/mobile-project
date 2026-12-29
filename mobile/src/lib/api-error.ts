@@ -23,6 +23,8 @@ export type ApiErrorDetail = {
   child_index?: number;
   /** Hijo del combo en un 400 `INVALID_OPTIONS` (F6); permite nombrarlo con el catálogo. */
   child_product_id?: string;
+  /** Campo de entrega en un 400 `INVALID_DELIVERY` (entrega 2). */
+  field?: string;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -48,6 +50,7 @@ export function parseErrorDetails(raw: unknown): ApiErrorDetail[] {
     const slotId = optionalString(detail.slot_id);
     const childIndex = optionalIndex(detail.child_index);
     const childProductId = optionalString(detail.child_product_id);
+    const field = optionalString(detail.field);
     if (lineIndex !== undefined) parsed.line_index = lineIndex;
     if (optionId !== undefined) parsed.option_id = optionId;
     if (groupId !== undefined) parsed.group_id = groupId;
@@ -58,6 +61,7 @@ export function parseErrorDetails(raw: unknown): ApiErrorDetail[] {
     if (slotId !== undefined) parsed.slot_id = slotId;
     if (childIndex !== undefined) parsed.child_index = childIndex;
     if (childProductId !== undefined) parsed.child_product_id = childProductId;
+    if (field !== undefined) parsed.field = field;
     // Sin ningún campo reconocido el detalle no aporta nada al cliente.
     return Object.keys(parsed).length > 0 ? [parsed] : [];
   });
@@ -73,6 +77,8 @@ export class ApiError extends Error {
     readonly unavailableReasons: string[] = [],
     /** Detalle crudo y tipado de los errores con `details` (F5). */
     readonly details: ApiErrorDetail[] = [],
+    /** `details` cuando el servidor lo manda como objeto (p. ej. `STORE_CLOSED.opens_at`). */
+    readonly detailsObject: Record<string, unknown> = {},
   ) {
     super(message);
   }

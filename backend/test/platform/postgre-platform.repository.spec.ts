@@ -156,6 +156,18 @@ describe('PostgrePlatformRepository', () => {
       expect(sql).not.toContain('LEFT JOIN stores');
     });
 
+    it('los ingresos y ticket de plataforma excluyen el envio en resumen y por comercio', async () => {
+      await repository.metrics(range);
+
+      const net = 'total - COALESCE(shipping_amount, 0::numeric)';
+      const [summarySql] = db.query.mock.calls.find(([s]) => String(s).includes('active_tenants')) as [string];
+      const [tenantSql] = db.query.mock.calls.find(([s]) => String(s).includes('WITH period_orders')) as [string];
+      expect(summarySql).toContain(`SUM(${net})`);
+      expect(summarySql).toContain(`ROUND(SUM(${net}) FILTER (WHERE status <> 'cancelada')`);
+      expect(summarySql).toContain('AS avg_ticket');
+      expect(tenantSql).toContain(`SUM(${net})`);
+    });
+
     it('last_order_at es historico, no del periodo consultado', async () => {
       await repository.metrics(range);
 

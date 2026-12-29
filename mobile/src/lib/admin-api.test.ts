@@ -1,16 +1,21 @@
 import { configureAuth } from './api';
 import {
   createOptionGroup,
+  createOrder,
   createProduct,
   deleteOptionGroup,
   findStoreMenuId,
   getOptionGroup,
+  getOrder,
+  getStore,
   listOptionGroups,
+  listOrders,
   listProducts,
   saveMenuItems,
   setTenantLicense,
   updateOptionGroup,
   updateProduct,
+  updateStore,
   type Menu,
   type MenuDetail,
   type Product,
@@ -327,5 +332,158 @@ describe('setTenantLicense', () => {
 
     const [, init] = fetchMock.mock.calls[0];
     expect(JSON.parse(String(init.body))).toEqual({ action: 'set_date', expires_at: '2026-02-01T02:59:59.999Z' });
+  });
+});
+
+describe('store delivery settings API', () => {
+  const baseStore = {
+    store_id: 's1',
+    name: 'Palermo',
+    whatsapp_number: null,
+    self_order_url: 'http://localhost:8081/local1/palermo',
+    timezone: 'America/Argentina/Buenos_Aires',
+  };
+
+  it('getStore completa modos, envío y horarios ausentes con los defaults', async () => {
+    globalThis.fetch = respond(200, baseStore) as unknown as typeof fetch;
+
+    const store = await getStore('s1');
+
+    expect(store).toMatchObject({
+      dine_in_enabled: true,
+      pickup_enabled: false,
+      delivery_enabled: false,
+      shipping_amount: null,
+      opening_hours: [],
+    });
+  });
+
+  it('getStore normaliza la respuesta nueva y descarta valores inválidos', async () => {
+    globalThis.fetch = respond(200, {
+      ...baseStore,
+      dine_in_enabled: false,
+      pickup_enabled: true,
+      delivery_enabled: true,
+      shipping_amount: '500.00',
+      opening_hours: [
+        { days: 31, start: '08:00', end: '20:00' },
+        { days: 0, start: '08:00', end: '12:00' },
+      ],
+    }) as unknown as typeof fetch;
+
+    const store = await getStore('s1');
+
+    expect(store).toMatchObject({
+      dine_in_enabled: false,
+      pickup_enabled: true,
+      delivery_enabled: true,
+      shipping_amount: '500.00',
+      opening_hours: [{ days: 31, start: '08:00', end: '20:00' }],
+    });
+  });
+
+  it('updateStore envía los campos nuevos y normaliza la respuesta', async () => {
+    const fetchMock = respond(200, {
+      ...baseStore,
+      dine_in_enabled: true,
+      pickup_enabled: false,
+      delivery_enabled: true,
+      shipping_amount: null,
+      opening_hours: [],
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const store = await updateStore('s1', {
+      delivery_enabled: true,
+      shipping_amount: null,
+      opening_hours: [{ days: 31, start: '08:00', end: '20:00' }],
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toEqual({
+      delivery_enabled: true,
+      shipping_amount: null,
+      opening_hours: [{ days: 31, start: '08:00', end: '20:00' }],
+    });
+    expect(store.delivery_enabled).toBe(true);
+    expect(store.opening_hours).toEqual([]);
+  });
+});
+
+describe('orders delivery fields API', () => {
+  const oldSummary = {
+    order_id: 'o1',
+    order_number: 1,
+    status: 'generada',
+    customer_name: 'Ana',
+    note: null,
+    total: '1500.00',
+    items_count: 2,
+    source_screen: null,
+    created_at: '2026-12-07T12:00:00.000Z',
+    payment: { method: 'cash', status: 'pendiente' },
+  };
+
+  it('listOrders normaliza órdenes viejas con nulls y conserva los campos nuevos', async () => {
+    const fetchMock = respond(200, {
+      data: [
+        oldSummary,
+        { ...oldSummary, order_id: 'o2', delivery_mode: 'envio', table_number: null, shipping_amount: '500.00' },
+      ],
+      meta: { page: 1, limit: 20, total: 2 },
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const { data } = await listOrders('s1', { page: 1 });
+
+    expect(data[0]).toMatchObject({ delivery_mode: null, table_number: null, shipping_amount: null });
+    expect(data[1]).toMatchObject({ delivery_mode: 'envio', table_number: null, shipping_amount: '500.00' });
+  });
+
+  it('getOrder arma delivery anidado o null y tolera órdenes viejas', async () => {
+    globalThis.fetch = respond(200, {
+      ...oldSummary,
+      delivery_mode: 'envio',
+      table_number: null,
+      shipping_amount: '500.00',
+      delivery: { address: 'Av. Santa Fe 1234', floor: 'Piso 3', phone: '11 2345-6789' },
+      items: [],
+    }) as unknown as typeof fetch;
+
+    const detail = await getOrder('o1');
+    expect(detail.delivery).toEqual({ address: 'Av. Santa Fe 1234', floor: 'Piso 3', phone: '11 2345-6789' });
+
+    globalThis.fetch = respond(200, { ...oldSummary, items: [] }) as unknown as typeof fetch;
+    const old = await getOrder('o1');
+    expect(old).toMatchObject({ delivery_mode: null, table_number: null, shipping_amount: null, delivery: null });
+  });
+
+  it('createOrder envía los campos de entrega y normaliza la orden creada', async () => {
+    const fetchMock = respond(201, {
+      ...oldSummary,
+      store: { name: 'Palermo', slug: 'palermo' },
+      delivery_mode: 'envio',
+      table_number: null,
+      shipping_amount: '500.00',
+      items: [],
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const created = await createOrder('s1', {
+      items: [{ product_id: 'p1', quantity: 1 }],
+      delivery_mode: 'envio',
+      delivery_address: 'Av. Santa Fe 1234',
+      delivery_phone: '11 2345-6789',
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init.body))).toEqual({
+      store_id: 's1',
+      items: [{ product_id: 'p1', quantity: 1 }],
+      delivery_mode: 'envio',
+      delivery_address: 'Av. Santa Fe 1234',
+      delivery_phone: '11 2345-6789',
+    });
+    expect(created).toMatchObject({ delivery_mode: 'envio', table_number: null, shipping_amount: '500.00' });
   });
 });

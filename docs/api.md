@@ -73,7 +73,7 @@ Códigos de error de R1: `TENANT_NOT_FOUND`, `NOT_A_MEMBER`, `STORE_NOT_FOUND`, 
 
 Nota histórica: `PRODUCT_LIMIT_REACHED` (422) se usó en R1 para el tope de 200 productos por local. F4 lo retiró: el tope es por menú y responde 400 de validación en `PUT /menus/:id/items` (desde F4.1 lo valida el caso de uso, sin `code`; sección 6.2).
 
-Códigos de error de R2 para el pedido por ubicación (RF-037): `OUT_OF_RANGE` (403), `LOCATION_REQUIRED` (422), `LOCATION_INACCURATE` (422).
+El pedido por ubicación (RF-037) fue descartado por el usuario porque es incompatible con el envío: no existen los códigos `OUT_OF_RANGE`, `LOCATION_REQUIRED` ni `LOCATION_INACCURATE`, y `location` no forma parte del contrato.
 
 Códigos de error de R2 para métricas de ventas: `INVALID_RANGE` (400), `INVALID_TIME_ZONE` (400).
 
@@ -98,6 +98,8 @@ Códigos de error de variantes y modificadores del catálogo avanzado F5 (sin RF
 Códigos de error de combos y sus hijos del catálogo avanzado F6 (sin RF): `INVALID_COMBO` (**422**, `details[]` con `reason` = `child_is_combo`, `self_reference`, `combo_without_slots`, `fixed_slot_items`, `fixed_slot_rules`, `min_greater_than_max` o `multiple_defaults`, más `slot_index`/`item_index`/`product_id` cuando aplica) cuando la estructura es válida en forma pero viola una regla semántica; `PRODUCT_IN_COMBO_USE` (**409**, `details: { "combo_count": n }`) al borrar un producto hijo en uso o al cambiarlo a `combo`; `PRODUCT_NOT_FOUND` (**404**) cuando un hijo del combo no existe o es de otro comercio. Los errores de **forma** del combo —`kind` fuera de la lista, más de 8 slots o 20 items por slot, nombre de slot inválido, `min_select`/`max_select` fuera de 0..20 y 1..20, `quantity` fuera de 1..10, `price_delta` que no cumple la regex de dinero, `slot_id`/`slot_item_id` repetido o ajeno, `combo: null` en el `PATCH`, `simple` con una estructura con al menos un slot— responden **400 sin `code`**. En los pedidos, `INVALID_OPTIONS` suma las razones `slot_item_not_found`, `slot_item_not_assigned`, `slot_missing`, `slot_selection_min`, `slot_selection_max`, `slot_item_duplicated`, `slot_not_found` y `slot_duplicated` (con `child_index`/`slot_id`) y `PRODUCTS_UNAVAILABLE` suma `reason: "child_unavailable"`; se detallan en la sección 11.
 
 Códigos de error de la conexión con Mercado Pago (entrega 2, HU-33): `MERCADOPAGO_NOT_CONFIGURED` (503), `MP_INVALID_CREDENTIALS` (400), `MP_ACCOUNT_ALREADY_LINKED` (409), `MERCADOPAGO_UNAVAILABLE` (502) y `MERCADOPAGO_REQUIRES_CREDENTIALS` (400). El consumo interno del token usa además `MERCADOPAGO_NOT_CONNECTED` y `MP_DISCONNECTED` (409) cuando la cuenta no está conectada o perdió la autorización.
+
+Códigos de error de modalidades de entrega, envío y horarios del local (entrega 2, HU-45): `INVALID_DELIVERY` (400, `details` con un objeto `{ "field", "reason" }` por campo; `reason` es `required`, `not_allowed`, `too_long` o `invalid`; nunca repite el valor enviado), `DELIVERY_MODE_NOT_OFFERED` (409, `details: { "delivery_mode" }`), `STORE_CLOSED` (409, `details: { "opens_at" }` con instante ISO 8601 o `null` si no hay próxima apertura) y `AT_LEAST_ONE_DELIVERY_MODE` (409, en `PATCH /stores/:storeId`). `PATCH /stores/:storeId` reutiliza `INVALID_SLOT` y `SLOT_OVERLAP` (422) para `opening_hours`; los errores de forma de `opening_hours` y de `shipping_amount` responden 400 de validación sin `code`.
 
 ### 1.5 Paginación, fechas y dinero
 
@@ -169,6 +171,15 @@ Un **menú** es del tenant y elige qué productos se ofrecen; se asigna a uno o 
 - El nombre de una categoría en un local es `COALESCE(menu_categories.display_name, categories.name)`: `display_name` es un nombre propio por menú (`null` = usar el del tenant). Una categoría nueva en el menú entra al final del orden del menú. Si un producto cambia de categoría por `PATCH /products` fuera del editor, la personalización de categorías del menú se reconcilia en el próximo guardado de ese menú; mientras tanto, la categoría nueva usa el nombre y el orden del tenant y la fila vieja no se muestra porque las lecturas derivan de los productos presentes.
 - El tope de 200 productos es **por menú** (sección 6.2) y el reemplazo completo de items y categorías se hace bajo `FOR UPDATE` de la fila del menú.
 - En el alta de pedido, un producto fuera del menú del local responde `not_found` y uno agotado responde `unavailable` (sección 11). El horario (1.7) y el precio vigente (1.8) se evalúan después y solo para los productos que pasaron esas validaciones.
+
+### 1.10 Modalidades de entrega, envío y horarios del local
+
+- Cada local ofrece uno o más modos: `en_el_local` (en el local, con `table_number` opcional), `retiro` (retiro) o `envio` (envío). Los locales existentes y los nuevos arrancan solo con `en_el_local`. Un `PATCH /stores/:storeId` no puede dejar el local sin ningún modo (`AT_LEAST_ONE_DELIVERY_MODE`).
+- El costo de envío es un único monto fijo por local en `shipping_amount` (dinero con dos decimales, `>= 0`, o `null`): mayor a `0` se suma al `total` del pedido; `0` es "Envío gratis" y no suma; `null` significa "se coordina con el local" y no suma. El servidor lo lee del local al crear el pedido y guarda el snapshot en `orders.shipping_amount`; el cliente nunca lo envía (si lo manda, se descarta).
+- El envío se coordina fuera del sistema: no hay zonas, distancias ni repartidores. En un pedido `envio` el cliente manda `delivery_address` (obligatoria, hasta 255), `delivery_floor` (opcional, hasta 100; piso, departamento o referencia) y `delivery_phone` (obligatorio, hasta 30). El teléfono acepta formatos locales usuales como `11 2345-6789` o `+54 9 11 2345-6789`: solo dígitos, espacios, paréntesis, puntos, guiones y `+` inicial, con 6 a 15 dígitos; no exige E.164. Los textos se recortan y un texto vacío equivale a `null`.
+- Los datos de envío (`delivery_address`, `delivery_floor`, `delivery_phone`) solo se admiten con `envio`; `table_number` solo con `en_el_local`; cualquier dato en un modo que no lo admite responde 400 `INVALID_DELIVERY`. El alta acepta los mismos campos en el autopedido y en `POST /orders` (backoffice).
+- `shipping_amount` de un pedido es `null` salvo en `envio`. El subtotal de productos es `total - COALESCE(shipping_amount, 0)`: no se guarda una columna de subtotal. Los datos personales de entrega (`delivery_address`, `delivery_floor`, `delivery_phone`) no se exponen en endpoints públicos ni en el listado del backoffice, no se registran en logs y no viajan en la auditoría; el detalle de la orden para el personal sí los muestra en `delivery`.
+- `opening_hours` usa la misma forma de franjas de 1.7 (`days`, `start`, `end`, fin exclusivo y `24:00` admitido como fin; una franja no cruza la medianoche y se guarda en dos filas, por ejemplo `20:00-24:00` y `00:00-02:00`). Sin filas (`[]`) el local está siempre abierto. Fuera de horario el catálogo público sigue visible, pero el alta pública responde 409 `STORE_CLOSED` con `details.opens_at` (próxima apertura en ISO 8601 o `null`). El personal puede crear órdenes desde el backoffice fuera de horario.
 
 ## 2. Autenticación existente (no se renombra)
 
@@ -477,8 +488,8 @@ Solo en el contexto admin (`X-Tenant-Slug: admin`, sección 1.2) y solo para `ro
 ```
 
 - `summary.active_tenants` y `summary.suspended_tenants` cuentan comercios por `is_active` (no dependen del período); `summary.total_stores` cuenta **todos** los locales de la plataforma, activos e inactivos.
-- `summary.orders` y `summary.revenue` cuentan solo ventas del período (`status <> 'cancelada'`, igual que 9.5); `summary.avg_ticket` es `revenue / orders` con dos decimales y `null` sin ventas. `revenue` siempre viaja como cadena con dos decimales (`"0.00"` si no hubo ventas).
-- Por comercio: `stores` es el total de locales, `orders` y `revenue` son del período (solo ventas) y `last_order_at` es el último pedido **histórico**, no del período.
+- `summary.orders` y `summary.revenue` cuentan solo ventas del período (`status <> 'cancelada'`, igual que 9.5); `summary.avg_ticket` es `revenue / orders` con dos decimales y `null` sin ventas. `revenue` siempre viaja como cadena con dos decimales (`"0.00"` si no hubo ventas). Desde la entrega 2, `revenue` y `avg_ticket` usan el monto de productos `total - COALESCE(shipping_amount, 0)` (el envío no es venta), igual que `GET /metrics/orders`.
+- Por comercio: `stores` es el total de locales, `orders` y `revenue` son del período (solo ventas, también sin envío) y `last_order_at` es el último pedido **histórico**, no del período.
 - `days_since_last_order` son días completos entre `last_order_at` y el momento de la consulta; `null` si el comercio nunca recibió pedidos y `0` si el último pedido es de hoy (o del futuro, por relojes desfasados).
 - Errores: 400 de validación (`from`/`to` sin instante completo con offset); 400 `INVALID_RANGE` (`from` igual o posterior a `to`, o más de 366 días); 403.
 
@@ -528,12 +539,16 @@ Esquema `Store`:
 ```json
 { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo", "address": "Av. Santa Fe 1234",
   "phone": "+541145550000", "whatsapp_number": "+5491112345678", "timezone": "America/Argentina/Buenos_Aires",
+  "dine_in_enabled": true, "pickup_enabled": false, "delivery_enabled": false, "shipping_amount": null,
+  "opening_hours": [],
   "is_active": true, "created_at": "2026-11-02T12:00:00.000Z", "self_order_url": "http://localhost:8081/local1/palermo" }
 ```
 
 `self_order_url` es de solo lectura: URL del autopedido del local (origen del tenant + `/` + `slug` del local), la misma que va en los QR.
 
 `timezone` es la zona horaria IANA del local, la misma que se usa para evaluar la disponibilidad del catálogo y del pedido. Se guarda el string tal cual (sin normalizar alias) y la valida el servidor con `Intl` al escribirla; por defecto es `America/Argentina/Buenos_Aires` (también para las filas existentes antes del script `015`).
+
+`dine_in_enabled`, `pickup_enabled` y `delivery_enabled` habilitan los modos de entrega (sección 1.10); por defecto solo `dine_in_enabled` es `true`. `shipping_amount` es el costo fijo de envío en dinero con dos decimales (`>= 0`) o `null` para "a coordinar con el local"; solo se usa en pedidos con modo `envio`. `opening_hours` son las franjas de horario de atención (forma y semántica de la sección 1.7, ordenadas por `days`, `start` y `end`); `[]` significa siempre abierto y fuera de ellas se rechaza el alta pública con `STORE_CLOSED`. El script `023` agrega estas columnas y la tabla `store_hours` (`docs/modelo-datos.md`).
 
 ### `GET /stores`
 - Permiso: `stores:read`. RF-003. Respuesta 200: arreglo de `Store` del tenant (en R1, uno).
@@ -546,7 +561,10 @@ Esquema `Store`:
 - Request (todos los campos opcionales, al menos uno):
 
 ```json
-{ "name": "Palermo Centro", "address": "Av. Santa Fe 1234", "phone": "+541145550000", "whatsapp_number": "+5491112345678", "timezone": "America/Argentina/Buenos_Aires" }
+{ "name": "Palermo Centro", "address": "Av. Santa Fe 1234", "phone": "+541145550000", "whatsapp_number": "+5491112345678",
+  "timezone": "America/Argentina/Buenos_Aires",
+  "dine_in_enabled": true, "pickup_enabled": true, "delivery_enabled": true, "shipping_amount": "500.00",
+  "opening_hours": [ { "days": 31, "start": "08:00", "end": "20:00" }, { "days": 96, "start": "20:00", "end": "24:00" }, { "days": 65, "start": "00:00", "end": "02:00" } ] }
 ```
 
 | Campo | Regla |
@@ -556,9 +574,13 @@ Esquema `Store`:
 | `phone` | texto hasta 50 o `null` |
 | `whatsapp_number` | E.164 `^\+[1-9][0-9]{7,14}$` o `null` para borrarlo. `null` deja al local sin WhatsApp: los pedidos se siguen registrando y solo se omite `wa.me` |
 | `timezone` | zona IANA válida (p. ej. `America/Argentina/Buenos_Aires`), hasta 64 caracteres; se recorta. La validez la decide el servidor con `Intl` |
+| `dine_in_enabled`, `pickup_enabled`, `delivery_enabled` | booleanos; ausente = sin cambios. El local debe quedar con al menos un modo habilitado (409 `AT_LEAST_ONE_DELIVERY_MODE`) |
+| `shipping_amount` | dinero con el formato de precios (`^[0-9]{1,7}(\.[0-9]{1,2})?$`), `"0"`/`"0.00"` es gratis, o `null` para "a coordinar con el local"; ausente = sin cambios, `null` lo borra |
+| `opening_hours` | arreglo de hasta 50 franjas (forma de 1.7; el fin admite `24:00`); ausente = sin cambios, `[]` = siempre abierto, `null` = 400. Forma inválida = 400 de validación; `end <= start` = 422 `INVALID_SLOT`; solape = 422 `SLOT_OVERLAP` con `details.slots` |
 
 - `slug` e `is_active` no se modifican en R1 (el slug forma parte de los QR ya impresos; la baja de locales es R2).
-- Respuesta 200: `Store` actualizado. Errores: 400 número inválido (`message` indica el formato internacional); 400 `INVALID_TIME_ZONE` (zona IANA desconocida; no se toca la base); 404 `STORE_NOT_FOUND`.
+- Los campos omitidos conservan su valor; los cambios del local y de `opening_hours` se guardan en **una sola transacción** (reemplazo atómico del conjunto de franjas).
+- Respuesta 200: `Store` actualizado. Errores: 400 número inválido (`message` indica el formato internacional), 400 de validación de booleanos, `shipping_amount` u `opening_hours`, 400 `INVALID_TIME_ZONE` (zona IANA desconocida; no se toca la base), 422 `INVALID_SLOT`/`SLOT_OVERLAP`, 409 `AT_LEAST_ONE_DELIVERY_MODE`, 404 `STORE_NOT_FOUND`.
 
 ## 4.1 Backoffice: empleados (`/employees`)
 
@@ -1229,11 +1251,12 @@ Esquema `OrderSummary` (lista):
   "source_screen": { "screen_id": "d4e5…", "name": "Entrada" },
   "payment": { "method": "cash", "status": "pendiente", "confirmed_at": null, "confirmed_by": null,
                "refunded_at": null, "refunded_by": null },
+  "delivery_mode": "en_el_local", "table_number": "Mesa 5", "shipping_amount": null,
   "created_at": "2026-11-02T15:30:00.000Z", "status_changed_at": "2026-11-02T15:30:00.000Z",
   "status_changed_by": null }
 ```
 
-`source_screen` es `null` si no hay origen. `payment` es el estado del pago, separado del estado de preparación: `method` es `cash`, `mercadopago` o `null` (orden del backoffice todavía sin cobrar); `status` es `pendiente`, `confirmado`, `a_reembolsar`, `reembolsado` o `null` (orden anterior a la funcionalidad, sin acciones de pago). Esquema `Order` (detalle) = `OrderSummary` + `items`:
+`source_screen` es `null` si no hay origen. `payment` es el estado del pago, separado del estado de preparación: `method` es `cash`, `mercadopago` o `null` (orden del backoffice todavía sin cobrar); `status` es `pendiente`, `confirmado`, `a_reembolsar`, `reembolsado` o `null` (orden anterior a la funcionalidad, sin acciones de pago). `delivery_mode` es `en_el_local`, `retiro`, `envio` o `null` en las órdenes anteriores a la entrega 2; `table_number` solo existe con `en_el_local` y `shipping_amount` es el snapshot del envío (`"0.00"` gratis, mayor a `0` sumado al `total`, `null` a coordinar o sin envío). El listado (`GET /orders`) **no** incluye `delivery_address`, `delivery_floor` ni `delivery_phone`. Esquema `Order` (detalle) = `OrderSummary` + `delivery` + `items`:
 
 ```json
 "items": [ { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
@@ -1245,6 +1268,8 @@ Esquema `OrderSummary` (lista):
 ```
 
 `status_changed_by` es el `user_id` de quien hizo el último cambio, `null` si aún no hubo cambios. `product_id` puede ser `null` si el producto se borró o si la línea es una opción (`line_type: "option"`).
+
+En el detalle, `delivery` es `{ "address": "Av. Santa Fe 1234", "floor": "Piso 3", "phone": "11 2345-6789" }` en pedidos con `delivery_mode: "envio"` (`floor` puede ser `null`) y `null` en los demás modos y en las órdenes anteriores. Los datos de entrega solo viajan en `GET /orders/:orderId` para el personal autenticado; nunca en el listado, en respuestas públicas, en logs ni en la auditoría.
 
 Las líneas llegan en orden `line_number`, que es **depth-first**: cada producto, a continuación sus hijos de combo y las opciones de cada hijo, y después las opciones propias del producto; el cliente indenta cada línea bajo su `parent_line_number` y antepone `group_name` cuando existe (por ejemplo "Tamaño: Grande"). `line_type` es `product` (padre), `combo_child` (hijo de un combo) u `option` (opción elegida del producto o de un hijo). `group_name` es el snapshot del nombre del grupo, `option_id` la opción de origen —pasa a `null` si se borra la opción— y el nombre y el precio de la opción viajan en `product_name` y `unit_price`. Un pedido anterior a F5 se lee como hoy: líneas `product` con `parent_line_number`, `group_name` y `option_id` en `null`. `items_count` del listado y del detalle cuenta solo líneas `product` (las opciones y los hijos de combo no son ítems del pedido).
 
@@ -1355,6 +1380,7 @@ Query:
 
 - `period`: rango consultado (normalizado a UTC) y zona usada para agrupar. `by_day` usa días de calendario de esa zona (`YYYY-MM-DD`) y `by_hour` horas locales de 0 a 23.
 - **Venta** es todo pedido cuyo `status` no es `cancelada`. `summary.orders`, `revenue`, `avg_ticket`, `by_day`, `by_hour`, `by_origin` y `top_products` cuentan solo ventas; `cancelled` y `total_orders` cuentan **todos** los pedidos del período, y `cancellation_rate = cancelled / total_orders`.
+- **El envío no es venta (entrega 2).** Todos los importes de venta —`summary.revenue`, `summary.avg_ticket`, `previous`, `by_day`, `by_hour`, `by_origin` y `by_payment_method`— usan `total - COALESCE(shipping_amount, 0)`, es decir, solo los productos. `top_products` no cambia (sigue usando `order_items.line_total`). `refunded_total` sí usa el `total` completo, porque el reembolso devuelve también el envío cobrado. No hay un neto que reste reembolsos de los ingresos: se informan por separado.
 - `delivery_seconds_avg` es el promedio de `status_changed_at - created_at` de los pedidos **entregados** (segundos, redondeado); los demás estados no entran en el promedio.
 - `previous` tiene la misma forma que `summary` y mide la **misma porción transcurrida** del período anterior: `len = to - from`, extremo superior `min(to, ahora)` y nunca anterior a `from`, ventana `[from - len, extremo - len)`. Así "hoy hasta las 11:00" se compara con "ayer hasta las 11:00" y no con el día completo; un rango enteramente futuro deja `previous` vacío en vez de invertido.
 - Dinero y proporciones viajan como **cadena** (`"123450.00"`, `"0.0667"` con 4 decimales); conteos y segundos son números. `avg_ticket` es `null` sin ventas; `cancellation_rate` es `null` si no hay pedidos; `delivery_seconds_avg` es `null` si no hay pedidos entregados. `revenue` siempre lleva dos decimales (`"0.00"` en un período sin ventas).
@@ -1386,7 +1412,11 @@ Query:
              { "product_id": "7c2b…", "quantity": 1,
                "options": [ { "option_id": "8f1a…", "quantity": 1 }, { "option_id": "1b2c…", "quantity": 2 } ] } ],
   "customer_name": "Ana",
-  "note": "Sin hielo"
+  "note": "Sin hielo",
+  "delivery_mode": "envio",
+  "delivery_address": "Av. Santa Fe 1234",
+  "delivery_floor": "Piso 3",
+  "delivery_phone": "11 2345-6789"
 }
 ```
 
@@ -1395,13 +1425,14 @@ Query:
 | `store_id` | UUID de un local activo del tenant, obligatorio. El empleado solo puede usar sus locales asignados |
 | `items`, `options`, `customer_name`, `note` | mismas reglas que `POST /public/stores/:storeSlug/orders`: 1 a 50 líneas de producto —el mismo `product_id` puede repetirse con una configuración distinta—, cantidad de 1 a 50, nombre hasta 50 y nota hasta 200 caracteres |
 | `items[].children` | hijos de un combo (sección 11): `{ slot_item_id, options? }` para elegir un item de un slot `choice` o `{ slot_id, options? }` para configurar los modificadores de un hijo `fixed`; ausente = `[]` |
+| `delivery_mode`, `table_number`, `delivery_address`, `delivery_floor`, `delivery_phone` | mismas reglas de entrega y envío que el autopedido (sección 1.10 y 11): modo ofrecido, inferencia si falta, datos normalizados y error `INVALID_DELIVERY` o `DELIVERY_MODE_NOT_OFFERED` |
 
-- Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
-- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, expande los slots fijos del combo, valida los slots de elección, las opciones elegidas (del combo y de cada hijo) y la disponibilidad de los hijos, calcula `line_total` y `total` con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001) más los recargos de las opciones y de los hijos, toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
+- Se descarta cualquier otro campo, incluidos `price`, `unit_price`, `total`, `shipping_amount` y `source_screen_id`: no hay pantalla de origen (`source_screen_id` queda `null`).
+- Mismas reglas de alta que el autopedido: en una sola transacción valida que cada producto esté en el menú del local y no agotado, expande los slots fijos del combo, valida los slots de elección, las opciones elegidas (del combo y de cada hijo) y la disponibilidad de los hijos, calcula `line_total`, el subtotal de productos y `total` (productos más el envío si el modo es `envio` y `shipping_amount > 0`) con los precios **vigentes** (el condicionado que aplica o el base al momento del alta, RNF-001) más los recargos de las opciones y de los hijos, toma el siguiente `order_number` del comercio y guarda `orders` y `order_items` con estado `generada`. Además guarda `orders.created_by` con el `sub` del JWT.
 - La orden se crea con `payment_method` `null` y `payment_status` `pendiente` (HU-33): se cobra después desde el listado. La respuesta incluye `"payment": { "method": null, "status": "pendiente" }`.
-- No aplica la verificación de ubicación (RF-037): quien carga la orden es el empleado, que ya está en el local. No se genera enlace de WhatsApp.
-- Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`. `created_by` no se expone en la respuesta ni en `GET /orders`.
-- Errores: 400 de validación; 400 `INVALID_OPTIONS` (selección de opciones o de hijos de combo inválida, con `details` por línea; sección 11); 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, fuera de horario → `"out_of_schedule"`, opción desactivada → `"option_unavailable"` con `option_id`, hijo de combo no disponible → `"child_unavailable"` con `child_product_id` y `child_name`; misma regla que el autopedido).
+- No aplica la verificación de ubicación (RF-037, descartado por el usuario): no existe el campo `location`. Tampoco se revisan los horarios de atención: el personal puede crear órdenes fuera de horario. No se genera enlace de WhatsApp.
+- Respuesta **201**: la misma que `POST /public/stores/:storeSlug/orders` **sin** `whatsapp_parts`; incluye `delivery_mode`, `table_number`, `shipping_amount` y `total`, pero **no** `delivery_address`, `delivery_floor` ni `delivery_phone` (se consultan en `GET /orders/:orderId`). `created_by` no se expone en la respuesta ni en `GET /orders`.
+- Errores: 400 de validación; 400 `INVALID_OPTIONS` (selección de opciones o de hijos de combo inválida, con `details` por línea; sección 11); 400 `INVALID_DELIVERY` (datos de entrega inválidos, con `details` por campo); 403 sin `orders:create`; 404 `STORE_NOT_FOUND` (local inexistente, inactivo, de otro tenant o no asignado al empleado); 409 `DELIVERY_MODE_NOT_OFFERED`; 409 `PRODUCTS_UNAVAILABLE` con `details` (producto fuera del menú del local → `reason: "not_found"`, agotado en el local → `"unavailable"`, fuera de horario → `"out_of_schedule"`, opción desactivada → `"option_unavailable"` con `option_id`, hijo de combo no disponible → `"child_unavailable"` con `child_product_id` y `child_name`; misma regla que el autopedido).
 
 ### 9.7 Medios de pago (`GET /payment-methods`, `PATCH /payment-methods`, credenciales de Mercado Pago)
 
@@ -1524,7 +1555,9 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 {
   "tenant": { "name": "UNPILAR", "slug": "unpilar" },
   "store": { "store_id": "9d3e…", "name": "Palermo", "slug": "palermo",
-             "timezone": "America/Argentina/Buenos_Aires" },
+             "timezone": "America/Argentina/Buenos_Aires",
+             "delivery_modes": ["en_el_local", "retiro", "envio"], "shipping_amount": "500.00",
+             "opening_hours": [ { "days": 31, "start": "08:00", "end": "20:00" } ] },
   "categories": [
     { "category_id": "3f1a…", "name": "Bebidas",
       "slots": [ { "days": 127, "start": "08:00", "end": "24:00" } ],
@@ -1563,7 +1596,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 }
 ```
 
-`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `store.timezone` es la zona IANA del local (sección 1.7); el cliente evalúa con ella y su reloj. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`; también es el resultado de un local sin menú asignado (sección 1.9).
+`tenant` es el comercio resuelto; la web muestra "comercio · local" en el encabezado del menú. `store.timezone` es la zona IANA del local (sección 1.7); el cliente evalúa con ella y su reloj. `store` conserva `store_id`, `name`, `slug` y `timezone`, y suma `delivery_modes` (arreglo de los modos habilitados, en orden `en_el_local`, `retiro`, `envio`, como mínimo uno), `shipping_amount` (costo fijo de envío en dinero o `null` para "a coordinar con el local") y `opening_hours` (franjas de atención en forma 1.7, ordenadas; `[]` = siempre abierto). El catálogo público **no filtra** por horario: fuera de `opening_hours` el menú sigue visible y el alta pública se rechaza con `STORE_CLOSED`. `image_url` es `null` si no hay imagen (la web usa su imagen por defecto). `tags` por producto es el arreglo de códigos ordenado por `sort_order` (`[]` si el producto no tiene etiquetas); `tags` en la raíz es el mapa de metadatos **solo de los códigos usados** en el catálogo (objeto vacío si no hay etiquetas) con `label`, `icon` y `color` como tokens (la resolución token → glifo y token → par de colores es del cliente). El SKU no se expone públicamente. Catálogo vacío: `"categories": []`, `"tags": {}`; también es el resultado de un local sin menú asignado (sección 1.9).
 
 `categories[].slots` y `products[].slots` son las franjas de disponibilidad (forma y semántica en 1.7), ordenadas; `[]` significa siempre disponible. El nombre y el orden de cada categoría son los efectivos del menú (sección 1.9). El servidor **no filtra ni evalúa el horario** en el catálogo: sigue enviando solo los productos del menú no agotados y el payload **no depende del tiempo**. La categoría con productos ofrecidos pero fuera de horario **sí aparece** (con sus `slots` y los de sus productos) para que el cliente la muestre atenuada pero navegable; sus productos se muestran deshabilitados con la ventana efectiva. La ventana que se muestra al cliente es la intersección producto ∩ categoría; si la intersección es vacía, el texto es "No disponible por ahora".
 
@@ -1602,7 +1635,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 - El cliente deriva "Desde" cuando algún item de elección tiene `price_delta` mayor que 0 o el combo tiene un grupo `variant` (misma convención que F5).
 
 `theme` es el **tema publicado** del comercio (sección 6.1) con las imágenes como URL; es `null` si el comercio nunca publicó y el cliente usa el tema actual. El tema aplica a todos los locales del comercio; el reproductor de pantalla no lo usa.
-- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el orden o el nombre propio de sus categorías, el agotado por local, el catálogo, las franjas, los precios condicionados, los grupos de opciones (nombre, reglas, opciones o asignación), la estructura de un combo o los datos de sus hijos (nombre, imagen, franjas, opciones o agotado), las etiquetas, el tema publicado o los datos del local y del comercio; avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, las categorías viajan por `COALESCE(menu_categories.sort_order, categories.sort_order)`, `categories.name`, `category_id`; los productos por `menu_items.sort_order`, `name`, `product_id`; los grupos por `sort_order` de la asignación y `group_id`, sus opciones por `sort_order` y `option_id`; los slots de un combo por `sort_order` y `slot_id`, sus items por `sort_order` y `slot_item_id`; y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
+- Caché (RNF-002): la respuesta 200 lleva `ETag` (hash del cuerpo) y `Cache-Control: public, max-age=5`; con `If-None-Match` igual responde 304 sin cuerpo. Como el cuerpo no incluye campos de tiempo, el `ETag` es estable en el tiempo y cambia cuando cambia cualquier dato del cuerpo: el menú del local, el orden o el nombre propio de sus categorías, el agotado por local, el catálogo, las franjas, los precios condicionados, los grupos de opciones (nombre, reglas, opciones o asignación), la estructura de un combo o los datos de sus hijos (nombre, imagen, franjas, opciones o agotado), las etiquetas, el tema publicado, los datos del local y del comercio (incluidos `delivery_modes`, `shipping_amount` y `opening_hours`); avanzar el reloj no lo cambia. Para que el `ETag` sea determinista, las categorías viajan por `COALESCE(menu_categories.sort_order, categories.sort_order)`, `categories.name`, `category_id`; los productos por `menu_items.sort_order`, `name`, `product_id`; los grupos por `sort_order` de la asignación y `group_id`, sus opciones por `sort_order` y `option_id`; los slots de un combo por `sort_order` y `slot_id`, sus items por `sort_order` y `slot_item_id`; y los precios en el mismo orden canónico. Un cambio tarda segundos en verse. Las respuestas de error (404, 503 de comercio suspendido) no llevan estos encabezados.
 - Errores: 404 `TENANT_NOT_FOUND`; 404 `STORE_NOT_FOUND` (el local no existe, está desactivado o es de otro tenant; la web muestra la página de error).
 
 ### `GET /public/payment-methods`
@@ -1611,7 +1644,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 - Errores: 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED` (comercio suspendido, igual que el catálogo público).
 
 ### `POST /public/stores/:storeSlug/orders`
-- Auth: `@Public()`. RF-027, RF-028, RF-029, RF-030, RF-033, RF-034, RF-037, HU-18, HU-19, HU-20, HU-23, HU-25.
+- Auth: `@Public()`. RF-027, RF-028, RF-029, RF-030, RF-033, RF-034, HU-18, HU-19, HU-20, HU-23, HU-45. RF-037 y HU-25 quedaron descartados por el usuario (incompatibles con el envío).
 - Request:
 
 ```json
@@ -1628,7 +1661,10 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "note": "Sin hielo",
   "source_screen_id": "d4e5…",
   "payment_method": "cash",
-  "location": { "latitude": -34.5875, "longitude": -58.4308, "accuracy": 18.5 }
+  "delivery_mode": "envio",
+  "delivery_address": "Av. Santa Fe 1234",
+  "delivery_floor": "Piso 3",
+  "delivery_phone": "11 2345-6789"
 }
 ```
 
@@ -1648,16 +1684,19 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
 | `note` | texto hasta **200** caracteres, opcional |
 | `source_screen_id` | UUID, opcional; el valor de `?src=` de la URL del QR. Si no existe, es de otro local/tenant o está desactivada, el pedido se guarda igual con origen `null` (no se bloquea al cliente) |
 | `payment_method` | opcional: `cash` o `mercadopago` (HU-33). Si falta y el comercio ofrece un solo medio, se usa ese; si ofrece varios, 400 `PAYMENT_METHOD_REQUIRED`; si el medio no se ofrece, 400 `PAYMENT_METHOD_NOT_OFFERED`. Si no hay ningún medio ofrecido, se ignora y la orden queda con `payment_method` nulo y pago `pendiente` (P1) |
-| `location` | objeto opcional en el contrato, **obligatorio si el local tiene ubicación guardada** (RF-037, R2). Lo envía la web con la Geolocation API |
-| `location.latitude` / `location.longitude` | número; latitud de -90 a 90, longitud de -180 a 180 |
-| `location.accuracy` | número en metros, mayor o igual a 0 |
+| `delivery_mode` | opcional: `en_el_local`, `retiro` o `envio` (entrega 2, HU-45). Debe estar habilitado en `store.delivery_modes` o 409 `DELIVERY_MODE_NOT_OFFERED`. Si falta: si el local ofrece un único modo que no necesita datos (`en_el_local` o `retiro`) se usa ese; si ofrece `en_el_local` entre varios se usa `en_el_local`; si no se puede inferir (por ejemplo solo `envio` o `retiro`+`envio`) responde 400 `INVALID_DELIVERY` con `{ "field": "delivery_mode", "reason": "required" }` |
+| `table_number` | opcional, texto hasta 20 caracteres (se recorta; vacío = `null`), solo con `en_el_local`; en otro modo 400 `INVALID_DELIVERY` (`not_allowed`) |
+| `delivery_address` | obligatoria con `envio`, texto hasta 255 (se recorta y nunca vacía); en otro modo 400 `INVALID_DELIVERY` (`not_allowed`) |
+| `delivery_floor` | opcional con `envio`, texto hasta 100 (piso, departamento o referencia; se recorta, vacío = `null`); en otro modo 400 `INVALID_DELIVERY` (`not_allowed`) |
+| `delivery_phone` | obligatoria con `envio`, texto hasta 30; formatos locales usuales como `11 2345-6789` (6 a 15 dígitos; ver 1.10); inválido o en otro modo 400 `INVALID_DELIVERY` (`invalid`/`not_allowed`) |
+| `shipping_amount` | **no se envía**: se descarta si llega en el body. El servidor copia el `shipping_amount` del local como snapshot cuando el modo es `envio` |
 
 - **Los precios no se envían ni se confían (integridad del pedido, RNF-001).** Cualquier `price`, `unit_price` o `total` que llegue en el body se descarta. El servidor, en una sola transacción: verifica que cada producto exista en el local y esté disponible; lee el precio **vigente** de cada producto (el condicionado que aplica en la fecha y hora local del local o, si ninguno, el base) y lo guarda como `unit_price`; calcula `line_total` y `total`; incrementa `tenants.last_order_number` para obtener `order_number`; guarda `orders` y `order_items` con estado `generada`; y arma el mensaje de WhatsApp. Un cambio de precio entre la confirmación del cliente y el alta no bloquea el pedido: se cobra el vigente al registrarlo.
 - **Opciones (catálogo avanzado F5).** Antes de calcular el precio, el servidor valida por línea que cada `option_id` exista, sea del tenant y pertenezca a un grupo asignado a ese producto; las reglas de cada grupo asignado (obligatorio cuando `min_select >= 1`, mínimo y máximo de opciones distintas); la cantidad por opción (1 a `max_quantity`, que también se lee de la base); que no haya una opción repetida en la línea; y que no haya dos líneas con la **misma configuración** (mismo `product_id`, mismas opciones y mismos hijos, sin mirar el orden; la cantidad del padre no forma parte de la configuración). Los deltas que envíe el cliente se descartan: cada opción elegida se cobra como una línea hija de cantidad `cantidad_opción × cantidad_padre`, con el delta vigente. Las violaciones estructurales responden 400 `INVALID_OPTIONS` y no guardan nada (detalle abajo); una opción desactivada entre abrir el catálogo y confirmar responde 409 `PRODUCTS_UNAVAILABLE` con `reason: "option_unavailable"`.
 - **Combos (catálogo avanzado F6).** El combo debe estar en el menú del local y no agotado; sus hijos **no** se validan contra el menú (un hijo puede no venderse suelto). El servidor expande los slots `fixed` de la estructura vigente (no se elige producto ni se envía precio ni cantidad) y, si la línea trae `{ slot_id, options }`, usa esa entrada solo para los modificadores del hijo. De los slots `choice`, cada `slot_item_id` debe existir, ser del tenant y pertenecer a un slot de elección **de ese combo**, sin repetidos, y la cantidad de items distintos debe quedar entre `min_select` y `max_select`. Las opciones de un hijo se validan contra los grupos F5 del hijo; un hijo `fixed` con un grupo obligatorio y sin entrada (o sin la opción obligatoria) es 400. Los precios, deltas y cantidades de hijos del body se descartan: la línea del combo cobra su precio vigente y cada hijo se cobra por su `price_delta` × `quantity` del item × cantidad del combo, con el delta de cada opción multiplicado por la cantidad de su línea padre. Un campo extra en `children` (por ejemplo `product_id`, `price_delta` o `quantity`) se descarta por la lista blanca del `ValidationPipe`, igual que los montos del cliente (F6-N9): la entrada se acepta y el hijo sale siempre de la estructura, pero no reemplaza al hijo fijo. Solo se rechaza con 400 cuando la entrada no trae `slot_item_id` ni `slot_id`, o trae ambos.
 - **Topes de líneas.** El body admite hasta 50 líneas de producto y el pedido hasta 500 líneas totales, contando la expansión real: por línea, la del producto más sus opciones, y por cada hijo (fijo expandido o elegido) su línea más las opciones del hijo; más de 500 responde 400 `INVALID_OPTIONS` con `reason: "lines_limit"`. El servidor no limita la cantidad de líneas por producto: el tope de 50 lo aplica el cliente por configuración y el de 500 acota el total (deuda conocida de F5).
 - Se registra el pedido **aunque el local no tenga `whatsapp_number`** (RF-029, RF-030).
-- **Verificación de ubicación (RF-037, R2).** Si el local tiene ubicación guardada (RF-036), antes de guardar el servidor valida `location`: la precisión debe ser de `LOCATION_MAX_ACCURACY_M` (100 m) o mejor y la distancia (Haversine) entre `location` y la ubicación del local debe ser de `ORDER_MAX_DISTANCE_M` (100 m) o menos; a exactamente 100 m se acepta. Son constantes del servidor (valor propuesto), sin configuración por local. Si el local no tiene ubicación guardada, la verificación no se aplica y `location` se ignora. Las coordenadas se usan solo para la verificación: no se guardan en la orden ni se registran en logs. Limitación conocida: el GPS del cliente puede falsearse; el control disuade pedidos remotos, no garantiza presencia.
+- **Horario del local (entrega 2, HU-45).** Solo el alta pública verifica `store.opening_hours` con el mismo reloj local ya resuelto para la disponibilidad de productos y en la zona horaria del local. Sin horario (`[]`) está siempre abierto; fuera de las franjas responde 409 `STORE_CLOSED` con `details.opens_at` (próximo inicio de franja en ISO 8601 o `null` cuando no hay próxima apertura) y no guarda nada. La verificación de ubicación por GPS (RF-037) fue **descartada por el usuario** porque es incompatible con el envío: `location` no existe en el contrato y se ignora si llega en el body.
 - Respuesta **201**:
 
 ```json
@@ -1668,7 +1707,10 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "store": { "name": "Palermo", "slug": "palermo" },
   "customer_name": "Ana",
   "note": "Sin hielo",
-  "total": "5500.00",
+  "delivery_mode": "envio",
+  "table_number": null,
+  "shipping_amount": "500.00",
+  "total": "6000.00",
   "payment": { "method": "cash", "status": "pendiente" },
   "checkout_url": null,
   "created_at": "2026-11-02T15:30:00.000Z",
@@ -1689,13 +1731,15 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
                "unit_price": "0.00", "quantity": 2, "line_total": "0.00" } ],
   "whatsapp_parts": [
     { "part": 1, "total": 1,
-      "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n  + Grande ×2 — $1.000,00\n1 x Agua 500 ml — $1.500,00\n  · Mediana — $0,00\n  · Sin cebolla — $0,00\n\nTotal: $5.500,00",
+      "text": "Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\nModalidad: Envío\nDirección: Av. Santa Fe 1234\nPiso/Referencia: Piso 3\nTeléfono: 11 2345-6789\n\n2 x Agua 500 ml — $3.000,00\n  + Grande ×2 — $1.000,00\n1 x Agua 500 ml — $1.500,00\n  · Mediana — $0,00\n  · Sin cebolla — $0,00\n\nProductos: $5.500,00\nEnvío: $500,00\nTotal: $6.000,00",
       "url": "https://wa.me/5491112345678?text=Pedido%20%23123%0ALocal%3A%20Palermo…" }
   ]
 }
 ```
 
-`items` trae las líneas jerárquicas en orden depth-first: cada línea `product` con su precio vigente y, a continuación, una línea `option` por opción elegida, con `parent_line_number`, `group_id`, `group_name`, `option_id`, `product_id: null`, el nombre de la opción en `product_name` y el delta en `unit_price`; la `quantity` de la hija es la cantidad por unidad del padre multiplicada por la del padre. `total` es la suma de `line_total` de todas las líneas (padre más hijas) calculada en centavos enteros, así que el delta de la variante se cobra una sola vez y en la hija. La respuesta del alta es la única que incluye `group_id`; el detalle del backoffice (9.2) solo trae `group_name` y `option_id`.
+`items` trae las líneas jerárquicas en orden depth-first: cada línea `product` con su precio vigente y, a continuación, una línea `option` por opción elegida, con `parent_line_number`, `group_id`, `group_name`, `option_id`, `product_id: null`, el nombre de la opción en `product_name` y el delta en `unit_price`; la `quantity` de la hija es la cantidad por unidad del padre multiplicada por la del padre. El subtotal de productos es la suma de `line_total` de todas las líneas (padre más hijas) calculada en centavos enteros, así que el delta de la variante se cobra una sola vez y en la hija. `total` es ese subtotal más `shipping_amount` cuando el modo es `envio` y el monto es mayor a `0` (`0` no suma y `null` tampoco); el subtotal de productos es `total - COALESCE(shipping_amount, 0)`. La respuesta del alta es la única que incluye `group_id`; el detalle del backoffice (9.2) solo trae `group_name` y `option_id`.
+
+La respuesta pública incluye `delivery_mode`, `table_number`, `shipping_amount` y `total`, pero **no** expone `delivery_address`, `delivery_floor` ni `delivery_phone` como campos estructurados (solo viajan dentro del texto de `whatsapp_parts`, que es el mensaje que el cliente envía al local). Las órdenes anteriores a la entrega 2 no tienen modo ni datos de entrega.
 
 Un pedido con un combo de cantidad 2 (hamburguesa fija, papas grandes con cheddar y un modificador del propio combo) devuelve tres niveles de líneas:
 
@@ -1723,11 +1767,22 @@ La línea `combo_child` lleva el `product_id` del hijo, el nombre snapshot, el `
 
 `payment` refleja lo guardado: `method` es el medio elegido (o `null` si el comercio no ofrece ninguno) y `status` arranca en `pendiente`. Cuando hay un medio, el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`; sin medio, la línea se omite y el pedido se cobra en el local.
 
+`delivery_mode` es el modo resuelto para la orden (el enviado o el inferido según las reglas de la sección 1.10). `table_number` solo viaja con `en_el_local`; `shipping_amount` es el snapshot del local (`"0.00"`, un monto mayor a `0` o `null` para coordinar) o `null` en los demás modos. La respuesta pública no devuelve los campos de envío como datos estructurados: el cliente ya los conoce y solo se usan para armar el mensaje de WhatsApp. `location` está descartado y no se guarda.
+
 `checkout_url` (HU-33, entrega 3) es la URL del checkout de Mercado Pago cuando el medio es `mercadopago` y Mercado Pago creó la orden; en cualquier otro caso es `null` (efectivo, sin medio, Mercado Pago no conectado/sin secreto o Mercado Pago caído al crear). La orden queda **siempre** en `generada` con el pago `pendiente`; el pago se confirma recién con el webhook o el estado público (11.2/11.3). Si `checkout_url` es `null`, el cliente paga en el local.
 
 En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y `total` es la **cantidad de partes**; no es el total en dinero. Si el local no tiene número, `"whatsapp_parts": []` y la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" sin abrir WhatsApp.
 - Errores:
-  - 400 validación: carrito vacío, más de 50 líneas de producto, cantidad del producto fuera de 1 a 50, `note` de más de 200 o `customer_name` de más de 50 caracteres, `product_id` no UUID, `options[].option_id` no UUID o `options[].quantity` fuera de 1 a 10 (tope del DTO; el real lo valida el servidor).
+  - 400 validación: carrito vacío, más de 50 líneas de producto, cantidad del producto fuera de 1 a 50, `note` de más de 200 o `customer_name` de más de 50 caracteres, `product_id` no UUID, `options[].option_id` no UUID o `options[].quantity` fuera de 1 a 10 (tope del DTO; el real lo valida el servidor), `delivery_mode` fuera de la lista o campos de entrega que no son texto.
+  - 400 `INVALID_DELIVERY`: datos de entrega inválidos. `details` es un arreglo con `{ "field", "reason" }` (sin el valor enviado); `field` es `delivery_mode`, `table_number`, `delivery_address`, `delivery_floor` o `delivery_phone`, y `reason` es `required` (modo que no se pudo inferir, o dirección/teléfono faltantes en `envio`), `not_allowed` (un dato en un modo que no lo admite), `too_long` (supera el largo máximo) o `invalid` (teléfono o modo con formato inválido). Ejemplo:
+
+```json
+{ "statusCode": 400, "message": "Los datos de entrega no son válidos", "error": "Bad Request",
+  "code": "INVALID_DELIVERY",
+  "details": [ { "field": "delivery_address", "reason": "required" }, { "field": "delivery_phone", "reason": "invalid" } ] }
+```
+  - 409 `DELIVERY_MODE_NOT_OFFERED`: el modo pedido no está habilitado en el local; `details: { "delivery_mode": "envio" }`. No se guarda nada.
+  - 409 `STORE_CLOSED`: el local está fuera de `opening_hours` en el momento del alta pública; `details: { "opens_at": "2026-12-08T11:00:00.000Z" }` o `null`. No se guarda nada ni se consume número de orden; el carrito queda intacto. El personal puede crear la misma orden desde `POST /orders` sin este control.
   - 400 `INVALID_OPTIONS` (catálogo avanzado F5): la selección de opciones es inválida o el pedido supera las 500 líneas totales. No se guarda nada, no se consume número de orden y el carrito queda intacto. `details` trae un objeto por problema:
 
 ```json
@@ -1750,9 +1805,6 @@ En cada elemento de `whatsapp_parts`, `part` es el número de parte (desde 1) y 
   - 400 `PAYMENT_METHOD_REQUIRED` (HU-33): el comercio ofrece varios medios y el body no trae `payment_method`. No se guarda nada.
   - 400 `PAYMENT_METHOD_NOT_OFFERED` (HU-33): `payment_method` no es un medio ofrecido por el comercio; `details: { "payment_method": "mercadopago" }`. No se guarda nada.
   - Sin medios ofrecidos (`offered: []`): el pedido se registra igual con `payment_method: null` y pago `pendiente` (P1); cualquier `payment_method` enviado se ignora. Se cobra en el local, igual que una orden del backoffice con "Cobrar después".
-  - 403 `OUT_OF_RANGE` (RF-037): el cliente está a más de 100 m del local. No se guarda nada; `details: { "distance_m": 340, "max_distance_m": 100 }`. La web muestra "Para hacer el pedido tenés que estar en el local" y conserva el carrito.
-  - 422 `LOCATION_REQUIRED` (RF-037): el local tiene ubicación y el body no trae `location` (o está incompleto). La web pide permitir la ubicación.
-  - 422 `LOCATION_INACCURATE` (RF-037): `location.accuracy` mayor que 100 m. La web pide reintentar (acercarse a una ventana, activar ubicación precisa).
   - 409 `PRODUCTS_UNAVAILABLE`: algún producto no está en el menú del local o está agotado en él; si todos pasaron esas validaciones, algún producto está fuera de su horario. Las fases son excluyentes: primero se valida pertenencia al menú y agotado y, solo si ningún ítem falla ahí, se evalúa el horario, así que un mismo `details` no mezcla `unavailable`/`not_found` con `out_of_schedule`. No se guarda nada, no se consume número de orden y el carrito queda intacto. El `details` lista cada ítem para que la web pida revisar el carrito:
 
 ```json
@@ -1775,6 +1827,11 @@ Local: Palermo                   <- solo en la parte 1
 Cliente: Ana                     <- solo en la parte 1 y solo si hay nombre
 Nota: Sin hielo                  <- solo en la parte 1 y solo si hay nota
 Pago: Efectivo                   <- solo en la parte 1; "Pago: Mercado Pago" según el medio guardado
+Modalidad: Envío                 <- solo en la parte 1; En el local, Retiro o Envío (HU-45)
+Mesa: Mesa 5                     <- solo en la parte 1 y solo si hay table_number
+Dirección: Av. Santa Fe 1234     <- solo en la parte 1, con modalidad Envío
+Piso/Referencia: Piso 3          <- solo en la parte 1, con Envío y solo si hay piso/referencia
+Teléfono: 11 2345-6789           <- solo en la parte 1, con modalidad Envío
                                  <- línea en blanco
 2 x Agua 500 ml — $3.000,00      <- una línea por ítem: "{cantidad} x {nombre} — {line_total}"
   + Grande ×2 — $1.000,00        <- hija con recargo: "  + {nombre} ×{cantidad} — {line_total}" (F5-N2)
@@ -1784,15 +1841,19 @@ Pago: Efectivo                   <- solo en la parte 1; "Pago: Mercado Pago" seg
     · Cheddar — $0,00            <- opción de un hijo: un nivel más adentro (cuatro espacios)
   + Bacon ×1 — $50,00            <- opción del combo: mismo nivel que F5 (dos espacios)
                                  <- línea en blanco
-Total: $8.850,00                 <- solo en la última parte
+Productos: $8.850,00             <- solo con modalidad Envío: total - COALESCE(shipping_amount, 0)
+Envío: $500,00                   <- "$500,00", "Envío gratis" (0) o "Envío: a coordinar con el local" (null)
+Total: $9.350,00                 <- solo en la última parte
 ```
+
+Las órdenes sin `delivery_mode` (anteriores a la entrega 2) conservan exactamente el texto anterior, con la línea `Total` como único cierre. Las órdenes con modalidad agregan la línea `Modalidad`, la `Mesa` si existe y, en `envio`, `Dirección`, `Piso/Referencia` (si hay) y `Teléfono`; además, solo en `envio`, el cierre desglosa `Productos`, `Envío` y `Total`.
 
 Reglas de división:
 
 1. Límite: `WHATSAPP_MAX_PART_CHARS` (1500), medido en caracteres del texto sin codificar, **incluido** el encabezado y los saltos de línea.
 2. Si el texto completo cabe en 1500 caracteres sale una sola parte con encabezado `Pedido #123`.
 3. Si no cabe, se prueba con M = 2, 3, ... partes y se toma el primer M para el que el reparto resulta en M partes como máximo. Cada parte lleva el encabezado `Pedido #123 — parte i/M`, que cuenta dentro de su límite.
-4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, local, cliente, nota y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem.** La línea `Total` va al final de la última parte; si no entra en ella, abre una parte nueva.
+4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, la introducción (local, cliente, nota, pago, modalidad y datos de entrega) y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem.** Con la introducción más larga, ninguna parte supera los 1500 caracteres y no se pierde ningún dato: la introducción y los datos de entrega van solo en la parte 1 y el cierre (la línea `Total` o el desglose `Productos`/`Envío`/`Total`) va solo al final de la última parte; si no entra, abre una parte nueva.
 5. Las líneas de opción van indentadas con dos espacios bajo su producto (`+` y la cantidad si el recargo es mayor que 0, `·` si es 0) y son líneas propias: si no entran, pasan completas a la parte siguiente como cualquier ítem. Las líneas `combo_child` van indentadas dos espacios bajo su combo con `{cantidad} x {nombre} — {line_total}` (el total de cada hijo es su recargo × cantidad, `$0,00` si está incluido) y las opciones de un hijo suman dos espacios más. Un pedido con combos genera más partes.
 6. `url` = `https://wa.me/<numero sin "+">?text=<encodeURIComponent(text)>`, por ejemplo número `+5491112345678` da `https://wa.me/5491112345678?text=...`. Tildes, `&` y saltos de línea quedan codificados.
 7. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.

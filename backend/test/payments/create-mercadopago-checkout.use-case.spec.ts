@@ -69,6 +69,16 @@ describe("CreateMercadoPagoCheckoutUseCase", () => {
         expect(input.items[0].unit_price).toBe(input.total_amount);
     });
 
+    it("debe cobrar en el unico item el total del pedido con envio incluido", async () => {
+        const withShipping = { order_id: "o2", order_number: 124, total: "3500.00" };
+
+        await useCase.execute("t1", "local1", store, withShipping);
+
+        const input = client.createOrder.mock.calls[0][0];
+        expect(input.total_amount).toBe("3500.00");
+        expect(input.items).toEqual([{ title: "Pedido #124", unit_price: "3500.00", quantity: 1 }]);
+    });
+
     it("debe marcar disconnected y fallido ante un 401 de Mercado Pago", async () => {
         client.createOrder.mockRejectedValue(new MercadoPagoClientError("invalid_credentials"));
 

@@ -11,7 +11,13 @@ import { Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 import { getPublicPaymentStatus, type ChargeStatus, type PaymentStatus } from '@/lib/api';
 import { nextDonePaymentUi, shouldStopPaymentPolling } from '@/lib/checkout-rules';
-import { formatPrice } from '@/lib/format-price';
+import {
+  DELIVERY_MODE_LABELS,
+  orderTotals,
+  shippingDisplay,
+  type DeliveryMode,
+} from '@/lib/delivery-rules';
+import { formatCents, formatPrice } from '@/lib/format-price';
 import { loadLastOrder } from '@/lib/last-order';
 import { whatsappCopy } from '@/lib/order-rules';
 import { paymentMethodLabel } from '@/lib/payment-rules';
@@ -31,7 +37,7 @@ export default function DoneScreen() {
   // Al volver del checkout se consulta el estado real: los parámetros de la URL de MP no confirman nada.
   useEffect(() => {
     // Sin checkout_url Mercado Pago no llegó a iniciar el cobro: no hay nada que consultar.
-    if (!order || order.payment.method !== 'mercadopago' || !order.checkout_url) return;
+    if (!order || order.payment?.method !== 'mercadopago' || !order.checkout_url) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const startedAt = Date.now();
@@ -62,10 +68,18 @@ export default function DoneScreen() {
   const { message, labels } = whatsappCopy(order.whatsapp_parts);
   // Órdenes guardadas antes de esta entrega no traen el pago.
   const payment = paymentMethodLabel(order.payment?.method ?? null);
-  const checkoutUnavailable = order.payment.method === 'mercadopago' && !order.checkout_url;
-  const onlinePayment = order.payment.method === 'mercadopago' && !checkoutUnavailable
+  const checkoutUnavailable = order.payment?.method === 'mercadopago' && !order.checkout_url;
+  const onlinePayment = order.payment?.method === 'mercadopago' && !checkoutUnavailable
     ? nextDonePaymentUi(paymentStatus, chargeStatus)
     : null;
+  // Órdenes guardadas antes de la entrega 2 no traen modalidad ni envío: se muestran igual que antes.
+  const rawMode = order.delivery_mode;
+  const deliveryMode: DeliveryMode | null =
+    rawMode === 'en_el_local' || rawMode === 'retiro' || rawMode === 'envio' ? rawMode : null;
+  const shippingLine = shippingDisplay(deliveryMode, order.shipping_amount);
+  const totals = orderTotals(order.total, deliveryMode, order.shipping_amount);
+  const coordinateShipping =
+    deliveryMode === 'envio' && (order.shipping_amount === null || order.shipping_amount === undefined);
 
   // Called straight from the press handler so web popup blockers allow it.
   const open = (index: number) => {
@@ -91,9 +105,36 @@ export default function DoneScreen() {
           >
             #{order.order_number}
           </Text>
+          {deliveryMode ? (
+            <View style={styles.delivery}>
+              <Text style={[styles.message, { color: colors.ink, fontFamily: fonts.medium }]}>
+                {`Modalidad: ${DELIVERY_MODE_LABELS[deliveryMode]}`}
+              </Text>
+              {deliveryMode === 'en_el_local' && order.table_number ? (
+                <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>
+                  {`Mesa: ${order.table_number}`}
+                </Text>
+              ) : null}
+              {deliveryMode === 'envio' && totals ? (
+                <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>
+                  {`Productos ${formatCents(totals.productsCents)}`}
+                </Text>
+              ) : null}
+              {shippingLine ? (
+                <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>
+                  {shippingLine.amount ? `${shippingLine.label} ${shippingLine.amount}` : shippingLine.label}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
           <Text style={[styles.heading, { color: colors.ink, fontFamily: fonts.subtitle }]}>
             Total {formatPrice(order.total)}
           </Text>
+          {coordinateShipping ? (
+            <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>
+              El local te va a contactar para coordinar el envío.
+            </Text>
+          ) : null}
           {payment ? (
             <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{`Pago: ${payment}`}</Text>
           ) : null}
@@ -159,6 +200,7 @@ const styles = StyleSheet.create({
   },
   heading: { fontSize: Typography.subtitle },
   number: { fontSize: Typography.display },
+  delivery: { alignItems: 'center', gap: 2 },
   message: { fontSize: Typography.bodyLarge, textAlign: 'center' },
   paymentState: { alignItems: 'center', gap: Spacing.xs },
   paymentTitle: { fontSize: Typography.bodyLarge, textAlign: 'center' },

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { getPublicCatalog, type PublicCatalog } from '@/lib/api';
 import { classifyCatalogError, type CatalogLoadStatus } from '@/lib/catalog-load';
@@ -10,6 +10,8 @@ export type CatalogData = {
   suspended: boolean;
   /** Vuelve a pedir el catálogo (botón Reintentar); pasa por `loading` otra vez. */
   reload: () => void;
+  /** Relee el catálogo revalidando la caché y actualiza el contexto; lanza si falla. */
+  refresh: () => Promise<PublicCatalog>;
 };
 
 type Result = { key: string; catalog?: PublicCatalog; notFound?: boolean; suspended?: boolean; failed?: boolean };
@@ -23,16 +25,33 @@ export function useCatalogLoader(storeSlug: string): CatalogData {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const key = `${storeSlug}:${attempt}`;
+  const fetchCatalog = useCallback(
+    () => getPublicCatalog(storeSlug, undefined, { revalidate: true }),
+    [storeSlug],
+  );
 
   useEffect(() => {
     let active = true;
-    getPublicCatalog(storeSlug)
+    fetchCatalog()
       .then((catalog) => active && setResult({ key, catalog }))
-      .catch((e) => active && setResult({ key, failed: true, ...classifyCatalogError(e) }));
+      .catch((e) => {
+        if (!active) return;
+        setResult((current) => {
+          // Una recarga en segundo plano que falla conserva el catálogo vigente.
+          if (current?.key === key && current.catalog) return current;
+          return { key, failed: true, ...classifyCatalogError(e) };
+        });
+      });
     return () => {
       active = false;
     };
-  }, [storeSlug, key]);
+  }, [fetchCatalog, key]);
+
+  const refresh = useCallback(async () => {
+    const catalog = await fetchCatalog();
+    setResult({ key, catalog });
+    return catalog;
+  }, [fetchCatalog, key]);
 
   const loaded = result?.key === key ? result : null;
   return useMemo(
@@ -42,8 +61,9 @@ export function useCatalogLoader(storeSlug: string): CatalogData {
       notFound: Boolean(loaded?.notFound),
       suspended: Boolean(loaded?.suspended),
       reload: () => setAttempt((a) => a + 1),
+      refresh,
     }),
-    [loaded],
+    [loaded, refresh],
   );
 }
 

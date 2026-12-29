@@ -31,6 +31,44 @@ describe('PostgreOrderRepository', () => {
     });
   });
 
+  describe('configuracion de entrega y horarios del local', () => {
+    it('findStoreBySlug trae modos, envio y horarios del local', async () => {
+      dataSource.query
+        .mockResolvedValueOnce([{
+          store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: null, timezone: 'America/Argentina/Buenos_Aires',
+          dine_in_enabled: true, pickup_enabled: true, delivery_enabled: true, shipping_amount: '500.00',
+        }])
+        .mockResolvedValueOnce([
+          { days: 1, start: '08:00:00', end: '24:00:00' },
+          { days: 2, start: '00:00:00', end: '02:00:00' },
+        ]);
+
+      const store = await repository.findStoreBySlug('t1', 'palermo');
+
+      const [storeSql, storeParams] = dataSource.query.mock.calls[0];
+      expect(storeSql).toContain('dine_in_enabled');
+      expect(storeSql).toContain('shipping_amount');
+      expect(storeParams).toEqual(['t1', 'palermo']);
+      const [hoursSql, hoursParams] = dataSource.query.mock.calls[1];
+      expect(hoursSql).toContain('FROM store_hours');
+      expect(hoursParams).toEqual(['t1', 's1']);
+      expect(store).toMatchObject({
+        shipping_amount: '500.00', delivery_enabled: true,
+        opening_hours: [
+          { days: 1, start: '08:00', end: '24:00' },
+          { days: 2, start: '00:00', end: '02:00' },
+        ],
+      });
+    });
+
+    it('findStoreBySlug devuelve null sin consultar horarios si el local no existe', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+
+      await expect(repository.findStoreBySlug('t1', 'nope')).resolves.toBeNull();
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('franjas del pedido', () => {
     it('debe leer los productos del menu del local con el agotado por lote', async () => {
       manager.query.mockResolvedValue([
@@ -189,6 +227,8 @@ describe('PostgreOrderRepository', () => {
     const order = {
       store_id: 's1', order_number: 7, source_screen_id: null, customer_name: null, note: null, total: '10.00',
       payment_method: null, payment_status: 'pendiente',
+      delivery_mode: null, table_number: null, delivery_address: null, delivery_floor: null, delivery_phone: null,
+      shipping_amount: null,
     };
     const insert = async (extra: object = {}) => {
       manager.query.mockResolvedValue([{ order_id: 'o1', created_at: new Date() }]);
@@ -200,14 +240,14 @@ describe('PostgreOrderRepository', () => {
       const [sql, params] = await insert({ created_by: 'u1' });
 
       expect(sql).toContain('created_by');
-      expect(params).toEqual(['t1', 's1', 7, null, null, null, '10.00', null, 'pendiente', 'u1']);
+      expect(params).toEqual(['t1', 's1', 7, null, null, null, '10.00', null, 'pendiente', 'u1', null, null, null, null, null, null]);
     });
 
     it('debe guardar created_by null en el autopedido publico', async () => {
       const [, params] = await insert();
 
       expect(params[9]).toBeNull();
-      expect(params).toHaveLength(10);
+      expect(params).toHaveLength(16);
     });
 
     it('debe guardar el medio elegido en el autopedido', async () => {
@@ -217,9 +257,31 @@ describe('PostgreOrderRepository', () => {
       expect(params[7]).toBe('cash');
       expect(params[8]).toBe('pendiente');
     });
+
+    it('debe guardar modo, mesa, datos de envio y snapshot del envio', async () => {
+      const [sql, params] = await insert({
+        delivery_mode: 'envio', delivery_address: 'Av. Santa Fe 1234', delivery_floor: 'Piso 3', delivery_phone: '11 2345-6789',
+        shipping_amount: '500.00', total: '10.50',
+      });
+
+      expect(sql).toContain('delivery_mode');
+      expect(params.slice(10)).toEqual(['envio', null, 'Av. Santa Fe 1234', 'Piso 3', '11 2345-6789', '500.00']);
+    });
   });
 
   describe('list', () => {
+    it('incluye modo, mesa y envio en el listado pero nunca direccion ni telefono', async () => {
+      dataSource.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([]);
+
+      await repository.list('t1', { store_id: 's1', offset: 0, limit: 20 });
+
+      const [sql] = dataSource.query.mock.calls[1];
+      expect(sql).toContain('o.delivery_mode, o.table_number, o.shipping_amount');
+      expect(sql).not.toContain('delivery_address');
+      expect(sql).not.toContain('delivery_floor');
+      expect(sql).not.toContain('delivery_phone');
+    });
+
     it('debe filtrar por estado de pago cuando se pide', async () => {
       dataSource.query
         .mockResolvedValueOnce([{ total: 0 }])
@@ -248,6 +310,23 @@ describe('PostgreOrderRepository', () => {
       expect(sql).toContain("'status', o.payment_status");
       expect(sql).toContain("'confirmed_at', o.payment_confirmed_at");
       expect(sql).toContain("'refunded_by', o.refunded_by");
+    });
+
+    it('debe incluir los datos de entrega anidados solo en el detalle', async () => {
+      dataSource.query.mockResolvedValueOnce([{
+        order_id: 'o1', delivery_mode: 'envio', delivery: { address: 'Av. 1', floor: null, phone: '11 2345-6789' },
+      }]);
+      dataSource.query.mockResolvedValueOnce([]);
+
+      const detail = await repository.findById('t1', 'o1');
+
+      const [sql] = dataSource.query.mock.calls[0];
+      const compact = sql.replace(/\s+/g, ' ');
+      expect(compact).toContain("'address', od.delivery_address");
+      expect(compact).toContain("'floor', od.delivery_floor");
+      expect(compact).toContain("'phone', od.delivery_phone");
+      expect(compact).toContain('JOIN orders od ON od.order_id = detail.order_id AND od.tenant_id = $1');
+      expect(detail?.delivery).toEqual({ address: 'Av. 1', floor: null, phone: '11 2345-6789' });
     });
 
     it('debe sumar el resumen del cobro de Mercado Pago al detalle (E3-9)', async () => {

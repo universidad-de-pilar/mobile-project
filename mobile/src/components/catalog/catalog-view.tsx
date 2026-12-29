@@ -47,6 +47,7 @@ import {
 } from '@/lib/catalog-rules';
 import { cartButtonLabel, MAX_LINES, MAX_QUANTITY } from '@/lib/cart-rules';
 import { comboHasPremium, type ComboChildSelection } from '@/lib/combo-rules';
+import { storeClosedNotice } from '@/lib/delivery-rules';
 import { priceDisplay } from '@/lib/price-rules';
 import { toLocalParts } from '@/lib/availability-rules';
 import { hasVariantGroup, type OptionSelection } from '@/lib/option-rules';
@@ -98,9 +99,10 @@ export function CatalogView({
   const { colors, fonts, theme } = useCatalogTokens();
   const wide = useWide();
   const reduceMotion = useReduceMotion();
-  // El reloj también corre por precios condicionados, no solo por franjas.
+  // El reloj también corre por precios condicionados y por el horario de atención del local.
   const hasDynamic = useMemo(() => catalogHasDynamicAvailability(catalog), [catalog]);
-  const now = useAvailabilityNow(hasDynamic);
+  const now = useAvailabilityNow(hasDynamic || catalog.store.opening_hours.length > 0);
+  const closedNotice = storeClosedNotice(catalog.store.opening_hours, now, catalog.store.timezone);
   const columns = catalogColumns({ cardVariant: theme.cardVariant, phoneLayout, wide });
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -241,7 +243,7 @@ export function CatalogView({
     );
   };
 
-  const layoutKey = `${columns}:${theme.cardVariant}:${phoneLayout}`;
+  const layoutKey = `${columns}:${theme.cardVariant}:${phoneLayout}:${closedNotice ? 1 : 0}`;
   useEffect(() => {
     offsets.current.clear();
     const timer = setTimeout(() => {
@@ -438,6 +440,14 @@ export function CatalogView({
           availability={availability.categories}
           onSelect={scrollToCategory}
         />
+      ) : null}
+      {closedNotice ? (
+        <Text
+          accessibilityRole="alert"
+          style={[styles.closedNotice, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
+        >
+          {closedNotice}
+        </Text>
       ) : null}
       {capReached ? (
         <Text
@@ -651,6 +661,14 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderRadius: 12,
     fontSize: Typography.body,
+  },
+  closedNotice: {
+    marginHorizontal: Layout.screenPadding,
+    marginBottom: Spacing.sm,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    borderRadius: 8,
+    fontSize: Typography.caption,
   },
   sectionHeader: {
     paddingHorizontal: Layout.screenPadding,

@@ -1,3 +1,5 @@
+import type { AvailabilitySlot } from "src/shared/domain/schedule";
+
 export interface StoreRow {
     store_id: string;
     name: string;
@@ -7,11 +9,25 @@ export interface StoreRow {
     whatsapp_number: string | null;
     // Zona horaria IANA del local; default America/Argentina/Buenos_Aires en la base.
     timezone: string;
+    dine_in_enabled: boolean;
+    pickup_enabled: boolean;
+    delivery_enabled: boolean;
+    shipping_amount: string | null;
+    // Horarios de atencion en hora local, ordenados; [] = siempre abierto.
+    opening_hours: AvailabilitySlot[];
     is_active: boolean;
     created_at: Date;
 }
 
-export type StorePatch = Partial<Pick<StoreRow, 'name' | 'address' | 'phone' | 'whatsapp_number' | 'timezone'>>;
+export type StorePatch = Partial<Pick<StoreRow, 'name' | 'address' | 'phone' | 'whatsapp_number' | 'timezone'>> & {
+    dine_in_enabled?: boolean;
+    pickup_enabled?: boolean;
+    delivery_enabled?: boolean;
+    // undefined = sin cambios; null borra el costo de envio.
+    shipping_amount?: string | null;
+    // undefined = sin cambios; [] = siempre abierto.
+    opening_hours?: AvailabilitySlot[];
+};
 
 export interface IStoreRepository {
     list(tenantId: string): Promise<StoreRow[]>;

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -34,12 +35,18 @@ export function TextField({
 }: TextFieldProps) {
   const { colors, fonts } = useCatalogTokens();
   const [focused, setFocused] = useState(false);
+  const errorId = useId();
+  const webErrorProps =
+    Platform.OS === 'web' && error
+      ? ({ 'aria-invalid': true, 'aria-describedby': errorId } as unknown as Partial<TextInputProps>)
+      : null;
   return (
     <View style={[styles.container, containerStyle]}>
       {label ? <Text style={[styles.label, { color: colors.muted, fontFamily: fonts.medium }]}>{label}</Text> : null}
 
       <TextInput
         {...inputProps}
+        {...webErrorProps}
         editable={editable}
         onFocus={(e) => {
           setFocused(true);
@@ -64,7 +71,7 @@ export function TextField({
       />
 
       {error ? (
-        <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, fontFamily: fonts.body }]}>
+        <Text id={errorId} accessibilityRole="alert" style={[styles.error, { color: colors.danger, fontFamily: fonts.body }]}>
           {error}
         </Text>
       ) : null}

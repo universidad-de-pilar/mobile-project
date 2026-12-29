@@ -197,6 +197,9 @@ export function createOrderErrorMessage(error: unknown, childNames?: ReadonlyMap
         ? `Ya no están disponibles: ${names}. Los quitamos de la orden.`
         : 'Algunos productos ya no están disponibles. Los quitamos de la orden.';
     }
+    if (error.code === 'INVALID_DELIVERY') return 'Revisá los datos de entrega.';
+    if (error.code === 'DELIVERY_MODE_NOT_OFFERED') return 'El local ya no ofrece ese modo de entrega.';
+    if (error.code === 'STORE_CLOSED') return 'El local está cerrado en este horario.';
     if (error.code === 'STORE_NOT_FOUND') return 'No encontramos el local. Volvé a iniciar sesión.';
     if (error.status === 403) return 'No tenés permiso para crear órdenes.';
     if (error.status === 0) return 'No se pudo conectar con el servidor.';

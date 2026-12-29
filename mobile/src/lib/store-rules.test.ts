@@ -35,6 +35,18 @@ describe('storeErrorMessage', () => {
   it('names an invalid time zone', () => {
     expect(storeErrorMessage(new ApiError(400, 'INVALID_TIME_ZONE', 'x'))).toBe('Esa zona horaria no es válida.');
   });
+
+  it('maps delivery and opening-hours errors', () => {
+    expect(storeErrorMessage(new ApiError(409, 'AT_LEAST_ONE_DELIVERY_MODE', 'x'))).toBe(
+      'El local tiene que ofrecer al menos un modo de entrega.',
+    );
+    expect(storeErrorMessage(new ApiError(422, 'INVALID_SLOT', 'x'))).toBe(
+      'El fin de cada horario debe ser posterior al inicio.',
+    );
+    expect(storeErrorMessage(new ApiError(422, 'SLOT_OVERLAP', 'x'))).toBe(
+      'Hay horarios de atención que se superponen.',
+    );
+  });
 });
 
 describe('storeSettingsDirty', () => {

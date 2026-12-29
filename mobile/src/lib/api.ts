@@ -4,6 +4,12 @@ import { getActiveTenant } from '@/lib/active-tenant';
 import { ApiError, parseErrorDetails } from '@/lib/api-error';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
 import { normalizeCombo } from '@/lib/combo-rules';
+import {
+  normalizeDeliveryModes,
+  normalizeOpeningHours,
+  normalizeShippingAmount,
+  type DeliveryMode,
+} from '@/lib/delivery-rules';
 import { comparePrices, isValidCalendarDate, PRICE_RE, type ConditionalPrice } from '@/lib/price-rules';
 import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
@@ -11,6 +17,7 @@ import { resolveTenantSlug } from '@/lib/tenant';
 export type { ApiErrorDetail } from '@/lib/api-error';
 export { ApiError } from '@/lib/api-error';
 export type { AvailabilitySlot };
+export type { DeliveryMode };
 
 /** Zona horaria del local cuando la respuesta no la trae o no es IANA. */
 export const DEFAULT_STORE_TIME_ZONE = 'America/Argentina/Buenos_Aires';
@@ -103,9 +110,22 @@ export type CatalogCategory = {
   slots: AvailabilitySlot[];
 };
 
+export type PublicStore = {
+  store_id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+  /** Al menos un modo, en orden en_el_local, retiro, envio. */
+  delivery_modes: DeliveryMode[];
+  /** Costo fijo de envío; null = a coordinar con el local. */
+  shipping_amount: string | null;
+  /** Franjas de atención ordenadas; [] = siempre abierto. */
+  opening_hours: AvailabilitySlot[];
+};
+
 export type PublicCatalog = {
   tenant: { name: string; slug: string };
-  store: { store_id: string; name: string; slug: string; timezone: string };
+  store: PublicStore;
   categories: CatalogCategory[];
   /** Solo las etiquetas usadas por el catálogo, indexadas por código. */
   tags: Record<string, TagMeta>;
@@ -155,6 +175,11 @@ export type OrderInput = {
   note?: string;
   source_screen_id?: string;
   payment_method?: PaymentMethod;
+  delivery_mode?: DeliveryMode;
+  table_number?: string;
+  delivery_address?: string;
+  delivery_floor?: string;
+  delivery_phone?: string;
 };
 
 export type WhatsappPart = { part: number; total: number; text: string; url: string };
@@ -166,6 +191,10 @@ export type OrderResponse = {
   store: { name: string; slug: string };
   customer_name: string | null;
   note: string | null;
+  /** Ausentes en respuestas/órdenes guardadas antes de la entrega 2. */
+  delivery_mode?: DeliveryMode | null;
+  table_number?: string | null;
+  shipping_amount?: string | null;
   total: string;
   created_at: string;
   items: {
@@ -233,6 +262,10 @@ async function send<T>(
   if (!response.ok) {
     if (authenticated && response.status === 401) auth?.onUnauthorized();
     const details: unknown[] = Array.isArray(body.details) ? body.details : [];
+    const detailsObject: Record<string, unknown> =
+      typeof body.details === 'object' && body.details !== null && !Array.isArray(body.details)
+        ? (body.details as Record<string, unknown>)
+        : {};
     const records = details.filter((detail): detail is Record<string, unknown> => typeof detail === 'object' && detail !== null);
     throw new ApiError(
       response.status,
@@ -241,6 +274,7 @@ async function send<T>(
       records.flatMap((detail) => (typeof detail.name === 'string' && detail.name ? [detail.name] : [])),
       [...new Set(records.flatMap((detail) => (typeof detail.reason === 'string' ? [detail.reason] : [])))],
       parseErrorDetails(details),
+      detailsObject,
     );
   }
   return body as T;
@@ -479,18 +513,31 @@ function resolveStoreTimeZone(raw: unknown): string {
  * `tenantSlug` lo pasa la vista previa del backoffice: ahí la URL es `/admin/...`
  * y el comercio sale de la sesión, no de la ruta.
  */
-export async function getPublicCatalog(storeSlug: string, tenantSlug?: string | null): Promise<PublicCatalog> {
+export async function getPublicCatalog(
+  storeSlug: string,
+  tenantSlug?: string | null,
+  options?: { revalidate?: boolean },
+): Promise<PublicCatalog> {
+  // El catálogo público cachea 5 s: `no-cache` revalida con el ETag sin descartar el 304.
+  const init: RequestInit | undefined = options?.revalidate ? { cache: 'no-cache' } : undefined;
   // `theme` viaja como JSON crudo: se normaliza campo por campo (desconocidos => default).
   const catalog = await send<PublicCatalog & { theme: unknown }>(
     `/public/stores/${encodeURIComponent(storeSlug)}/catalog`,
-    undefined,
+    init,
     false,
     tenantSlug ?? resolveTenantSlug(),
   );
   const theme = catalog.theme ? resolveTheme(catalog.theme) : null;
   return {
     ...catalog,
-    store: { ...catalog.store, timezone: resolveStoreTimeZone(catalog.store?.timezone) },
+    store: {
+      ...catalog.store,
+      timezone: resolveStoreTimeZone(catalog.store?.timezone),
+      // Un catálogo sin los campos nuevos equivale al local histórico: solo En el local, sin costo y siempre abierto.
+      delivery_modes: normalizeDeliveryModes(catalog.store?.delivery_modes),
+      shipping_amount: normalizeShippingAmount(catalog.store?.shipping_amount),
+      opening_hours: normalizeOpeningHours(catalog.store?.opening_hours),
+    },
     tags: resolveTagMetaMap(catalog.tags),
     theme: theme ? { ...theme, images: resolveThemeImages(theme.images) } : null,
     categories: catalog.categories.map((c) => ({

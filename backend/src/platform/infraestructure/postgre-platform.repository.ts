@@ -50,8 +50,8 @@ const SUMMARY_SQL = `
         (SELECT count(*)::int FROM tenants WHERE NOT is_active) AS suspended_tenants,
         (SELECT count(*)::int FROM stores) AS total_stores,
         count(*) FILTER (WHERE status <> 'cancelada')::int AS orders,
-        ROUND(COALESCE(SUM(total) FILTER (WHERE status <> 'cancelada'), 0::numeric), 2)::text AS revenue,
-        ROUND(SUM(total) FILTER (WHERE status <> 'cancelada')
+        ROUND(COALESCE(SUM(total - COALESCE(shipping_amount, 0::numeric)) FILTER (WHERE status <> 'cancelada'), 0::numeric), 2)::text AS revenue,
+        ROUND(SUM(total - COALESCE(shipping_amount, 0::numeric)) FILTER (WHERE status <> 'cancelada')
               / NULLIF(count(*) FILTER (WHERE status <> 'cancelada'), 0), 2)::text AS avg_ticket
     FROM orders
     WHERE created_at >= $1 AND created_at < $2`;
@@ -61,7 +61,7 @@ const TENANTS_METRICS_SQL = `
     WITH period_orders AS (
         SELECT tenant_id,
                count(*) FILTER (WHERE status <> 'cancelada')::int AS orders,
-               ROUND(COALESCE(SUM(total) FILTER (WHERE status <> 'cancelada'), 0::numeric), 2)::text AS revenue
+               ROUND(COALESCE(SUM(total - COALESCE(shipping_amount, 0::numeric)) FILTER (WHERE status <> 'cancelada'), 0::numeric), 2)::text AS revenue
         FROM orders
         WHERE created_at >= $1 AND created_at < $2
         GROUP BY tenant_id

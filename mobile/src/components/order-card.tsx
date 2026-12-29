@@ -1,13 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Badge } from '@/components/ui/mostrador/badge';
 import { Button } from '@/components/ui/mostrador/button';
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
-import { Colors, Fonts, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import type { Order, OrderSummary } from '@/lib/admin-api';
 import { nextActions, orderSummary, orderTime } from '@/lib/admin-order-rules';
-import { formatPrice } from '@/lib/format-price';
+import {
+  DELIVERY_MODE_LABELS,
+  orderModeLabel,
+  orderTotals,
+  shippingDisplay,
+} from '@/lib/delivery-rules';
+import { formatCents, formatPrice } from '@/lib/format-price';
 import { orderRows } from '@/lib/option-rules';
 import { cancelConfirmText, paymentActions, paymentStatusLabel, type PaymentAction } from '@/lib/payment-rules';
 
@@ -49,6 +55,10 @@ export function OrderCard({
   const paymentStatus = paymentStatusLabel(order.payment?.status ?? null);
   const table = layout === 'table';
   const time = orderTime(order.created_at, new Date());
+  const modeLabel = orderModeLabel(order);
+  const delivery = detail?.delivery ?? null;
+  const totals = orderTotals(order.total, order.delivery_mode, order.shipping_amount);
+  const shippingLine = shippingDisplay(order.delivery_mode, order.shipping_amount);
 
   return (
     <View style={table ? styles.row : styles.card}>
@@ -64,7 +74,10 @@ export function OrderCard({
           <>
             <Text style={[styles.strong, styles.numeric, ORDER_COLUMNS.number]}>#{order.order_number}</Text>
             <Text style={[styles.muted, styles.numeric, ORDER_COLUMNS.time]}>{time}</Text>
-            <Text numberOfLines={1} style={[styles.text, ORDER_COLUMNS.customer]}>{order.customer_name || 'Sin nombre'}</Text>
+            <View style={[ORDER_COLUMNS.customer, styles.customerCell]}>
+              <Text numberOfLines={1} style={styles.text}>{order.customer_name || 'Sin nombre'}</Text>
+              {modeLabel ? <Text numberOfLines={1} style={[styles.muted, styles.numeric]}>{modeLabel}</Text> : null}
+            </View>
             <Text numberOfLines={1} style={[styles.muted, ORDER_COLUMNS.origin]}>
               {order.source_screen ? `QR · ${order.source_screen.name}` : '—'}
             </Text>
@@ -86,7 +99,9 @@ export function OrderCard({
               <Badge status={order.status} />
             </View>
             <View style={styles.line}>
-              <Text numberOfLines={1} style={[styles.muted, styles.shrink]}>{orderSummary(order)}</Text>
+              <Text numberOfLines={1} style={[styles.muted, styles.shrink]}>
+                {modeLabel ? `${orderSummary(order)} · ${modeLabel}` : orderSummary(order)}
+              </Text>
               <Text style={[styles.strong, styles.numeric]}>{formatPrice(order.total)}</Text>
             </View>
             {paymentStatus ? (
@@ -137,6 +152,64 @@ export function OrderCard({
               </Text>
             ) : null}
           </View>
+          {order.delivery_mode ? (
+            <View style={styles.delivery}>
+              <View style={styles.line}>
+                <Text style={styles.muted}>Modalidad</Text>
+                <Text style={styles.text}>{DELIVERY_MODE_LABELS[order.delivery_mode]}</Text>
+              </View>
+              {order.delivery_mode === 'en_el_local' && order.table_number ? (
+                <View style={styles.line}>
+                  <Text style={styles.muted}>Mesa</Text>
+                  <Text style={styles.text}>{order.table_number}</Text>
+                </View>
+              ) : null}
+              {order.delivery_mode === 'envio' && delivery ? (
+                <>
+                  <View style={styles.line}>
+                    <Text style={styles.muted}>Dirección</Text>
+                    <Text style={[styles.text, styles.value]}>{delivery.address}</Text>
+                  </View>
+                  {delivery.floor ? (
+                    <View style={styles.line}>
+                      <Text style={styles.muted}>Piso o referencia</Text>
+                      <Text style={[styles.text, styles.value]}>{delivery.floor}</Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.line}>
+                    <Text style={styles.muted}>Teléfono</Text>
+                    <Pressable
+                      accessibilityRole="link"
+                      accessibilityLabel={`Llamar al ${delivery.phone}`}
+                      onPress={() => void Linking.openURL(`tel:${delivery.phone.replace(/[^\d+]/g, '')}`)}
+                      hitSlop={8}
+                      style={styles.phoneLink}
+                    >
+                      <Text style={[styles.text, styles.phone]}>{delivery.phone}</Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : null}
+              {totals ? (
+                <View style={[styles.breakdown, { borderTopColor: Colors.border }]}>
+                  <View style={styles.line}>
+                    <Text style={styles.muted}>Productos</Text>
+                    <Text style={styles.text}>{formatCents(totals.productsCents)}</Text>
+                  </View>
+                  {shippingLine ? (
+                    <View style={styles.line}>
+                      <Text style={styles.muted}>{shippingLine.label}</Text>
+                      {shippingLine.amount ? <Text style={styles.text}>{shippingLine.amount}</Text> : null}
+                    </View>
+                  ) : null}
+                  <View style={styles.line}>
+                    <Text style={styles.strong}>Total</Text>
+                    <Text style={styles.strong}>{formatPrice(order.total)}</Text>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           {confirmingCancel ? (
             <View style={styles.actions}>
@@ -197,7 +270,18 @@ const styles = StyleSheet.create({
   },
   hovered: { backgroundColor: Colors.subtle },
   cardHead: { gap: Spacing.xs },
+  customerCell: { minWidth: 0 },
   line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md },
+  delivery: { gap: Spacing.xs, maxWidth: 480 },
+  value: { flexShrink: 1, textAlign: 'right' },
+  phoneLink: { minHeight: Layout.minTouchTarget, minWidth: Layout.minTouchTarget, justifyContent: 'center' },
+  phone: { textDecorationLine: 'underline' },
+  breakdown: {
+    marginTop: Spacing.xs,
+    paddingTop: Spacing.xs,
+    gap: Spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   // Las opciones del producto van indentadas bajo su línea.
   childLine: { paddingLeft: Spacing.md },
   childText: { color: Colors.muted, fontSize: Typography.small },

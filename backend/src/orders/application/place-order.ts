@@ -2,10 +2,11 @@ import { BadRequestException } from "@nestjs/common";
 import type { PaymentMethod } from "src/payments/domain/payment-status";
 import { isAvailableAtLocalParts } from "src/shared/domain/availability";
 import { effectivePriceAmount, groupPricesByProduct } from "src/shared/domain/pricing";
-import { toLocalDate, toLocalParts, type AvailabilitySlot } from "src/shared/domain/schedule";
+import { isWithinSlots, nextOpeningAt, toLocalDate, toLocalParts, type AvailabilitySlot } from "src/shared/domain/schedule";
+import { resolveOrderDelivery, type DeliveryInput } from "../domain/order-delivery";
 import { MAX_ORDER_LINES } from "../domain/order-limits";
 import {
-    invalidOptions, productsUnavailable, type InvalidOptionDetail, type UnavailableProduct,
+    invalidOptions, productsUnavailable, storeClosed, type InvalidOptionDetail, type UnavailableProduct,
 } from "../domain/order.errors";
 import type {
     IOrderRepository, NewOrderItem, OrderChildProduct, OrderCombo, OrderComboSlot, OrderComboSlotItem, OrderOption,
@@ -35,7 +36,7 @@ export interface PlaceOrderItem {
     children?: PlaceOrderChild[];
 }
 
-export interface PlaceOrderInput {
+export interface PlaceOrderInput extends DeliveryInput {
     items: PlaceOrderItem[];
     customer_name?: string | null;
     note?: string | null;
@@ -78,9 +79,21 @@ const invalidChildEntry = () =>
 
 // Nucleo compartido del alta publica y del alta desde el backoffice.
 // createdBy es null cuando el pedido lo crea un cliente anonimo. `now` es inyectable para los tests.
+// enforceOpeningHours solo lo usa el alta publica; el personal puede cargar pedidos fuera de horario.
 export async function placeOrder(
-    orderRepository: IOrderRepository, tenantId: string, store: OrderStore, input: PlaceOrderInput, createdBy: string | null, now: Date = new Date(),
+    orderRepository: IOrderRepository, tenantId: string, store: OrderStore, input: PlaceOrderInput, createdBy: string | null,
+    now: Date = new Date(), enforceOpeningHours = false,
 ){
+    const delivery = resolveOrderDelivery(store, input);
+    const localDate = toLocalDate(now, store.timezone);
+    const localNow = toLocalParts(now, store.timezone);
+    if (enforceOpeningHours){
+        const hours = store.opening_hours ?? [];
+        if (!isWithinSlots(hours, localNow.dayBit, localNow.time)){
+            throw storeClosed(nextOpeningAt(hours, now, store.timezone)?.toISOString() ?? null);
+        }
+    }
+
     return orderRepository.transaction(async (tx) => {
         const products = await tx.findProducts(tenantId, store.store_id, input.items.map((i) => i.product_id));
         const byId = new Map(products.map((p) => [p.product_id, p]));
@@ -148,10 +161,6 @@ export async function placeOrder(
         for (const option of optionRows){
             optionById.set(option.option_id, option);
         }
-
-        // La fecha y la hora local del local se resuelven una sola vez por pedido y se reutilizan en cada item.
-        const localDate = toLocalDate(now, store.timezone);
-        const localNow = toLocalParts(now, store.timezone);
 
         // 1) Estructura de la seleccion: 400 INVALID_OPTIONS antes de evaluar carreras o precios.
         const invalid: InvalidOptionDetail[] = [];
@@ -524,7 +533,11 @@ export async function placeOrder(
                 });
             }
         });
-        const total = fromCents(lines.reduce((sum, line) => sum + toCents(line.line_total), 0));
+        const productsTotal = fromCents(lines.reduce((sum, line) => sum + toCents(line.line_total), 0));
+        const shippingCents = delivery.shipping_amount !== null && toCents(delivery.shipping_amount) > 0
+            ? toCents(delivery.shipping_amount)
+            : 0;
+        const total = fromCents(toCents(productsTotal) + shippingCents);
 
         const sourceScreenId = input.source_screen_id && await tx.isActiveScreen(tenantId, store.store_id, input.source_screen_id)
             ? input.source_screen_id
@@ -537,6 +550,9 @@ export async function placeOrder(
         const { order_id, created_at } = await tx.insertOrder(tenantId, {
             store_id: store.store_id, order_number: orderNumber, source_screen_id: sourceScreenId,
             customer_name: customerName, note, total, payment_method: paymentMethod, payment_status: 'pendiente',
+            delivery_mode: delivery.delivery_mode, table_number: delivery.table_number,
+            delivery_address: delivery.delivery_address, delivery_floor: delivery.delivery_floor,
+            delivery_phone: delivery.delivery_phone, shipping_amount: delivery.shipping_amount,
             ...(createdBy ? { created_by: createdBy } : {}),
         });
         // line_total es columna generada: el INSERT solo lleva los campos de la linea.
@@ -561,6 +577,9 @@ export async function placeOrder(
             store: { name: store.name, slug: store.slug },
             customer_name: customerName,
             note,
+            delivery_mode: delivery.delivery_mode,
+            table_number: delivery.table_number,
+            shipping_amount: delivery.shipping_amount,
             total,
             payment: { method: paymentMethod, status: 'pendiente' as const },
             created_at,

@@ -165,6 +165,26 @@ describe('public catalog caching', () => {
     expect(res.headers['cache-control']).toBe('public, max-age=5');
   });
 
+  it('changes the ETag when delivery modes, shipping amount or opening hours change', async () => {
+    const store = {
+      store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires',
+      delivery_modes: ['en_el_local'], shipping_amount: null, opening_hours: [],
+    };
+    execute.mockResolvedValue({ ...catalog, store });
+    const first = await request(app.getHttpServer()).get('/public/stores/s/catalog');
+
+    const variants = [
+      { ...store, delivery_modes: ['en_el_local', 'retiro'] },
+      { ...store, shipping_amount: '500.00' },
+      { ...store, opening_hours: [{ days: 31, start: '08:00', end: '20:00' }] },
+    ];
+    for (const variant of variants) {
+      execute.mockResolvedValue({ ...catalog, store: variant });
+      const res = await request(app.getHttpServer()).get('/public/stores/s/catalog').set('If-None-Match', first.headers.etag).expect(200);
+      expect(res.headers.etag).not.toBe(first.headers.etag);
+    }
+  });
+
   it('keeps theme null without a published theme and caches the body as usual', async () => {
     execute.mockResolvedValue({ categories: [], tags: {}, theme: null });
 

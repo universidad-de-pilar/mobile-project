@@ -32,7 +32,7 @@ Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + 
 **Releases.** El MVP se entrega en dos releases (detalle y fechas en `docs/planificacion.md`):
 
 - **R1, demo del lunes 02/11/2026:** tenant con slug y ruta (`localhost:8081/local1` en local), login y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con cambio de estado, WhatsApp del local), reproductor de pantalla y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada y enlace `wa.me` dividido en partes cuando el mensaje es largo) y local sin número de WhatsApp con la orden visible en el backoffice. En R1 el local es único por tenant (se ve y se edita) y el producto tiene imagen (RF-012). R1 incluye también la integridad del pedido y del mensaje (RNF-001) y el QR legible a distancia (RNF-009).
-- **R2, desde el 03/11/2026:** catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS desde el backoffice, pedido solo dentro del local verificado por GPS, tenant suspendido, panel Root, métricas, despliegue de producción con certificado de dominio único y todo lo que no hace falta para la demostración de punta a punta de R1.
+- **R2, desde el 03/11/2026:** catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS desde el backoffice, tenant suspendido, panel Root, métricas, despliegue de producción con certificado de dominio único y todo lo que no hace falta para la demostración de punta a punta de R1. El pedido solo dentro del local verificado por GPS (RF-037) quedó descartado por el usuario por ser incompatible con el envío (HU-45, entrega 2).
 
 | Release | Historias de usuario |
 | --- | --- |
@@ -115,9 +115,9 @@ Notas de multi-tenancy:
 1. El cliente escanea el QR; se abre la web del local.
 2. Navega por categorías y agrega productos al carrito.
 3. Opcionalmente escribe nota y nombre.
-4. Confirma: el navegador pide permiso de ubicación y envía latitud, longitud y precisión junto con el pedido.
-5. El backend verifica que el cliente esté dentro del radio del local (si el local tiene ubicación guardada). Si está fuera, no guarda la orden y la web informa "Para hacer el pedido tenés que estar en el local"; el carrito se conserva. Si está dentro, guarda la orden en estado "generada" con su origen.
-6. Si el local tiene número de WhatsApp, se abre WhatsApp con el mensaje armado y el cliente lo envía. Si el mensaje es largo, se divide en partes numeradas y el cliente envía cada una con su botón "Enviar parte N/M". Si el local no tiene número, la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" y no abre WhatsApp.
+4. Elige la modalidad que ofrece el local ("En el local" con mesa opcional, "Retiro" o "Envío"); en envío completa dirección, piso o referencia opcional y teléfono.
+5. Confirma: el backend valida horario del local y modalidad; si está fuera de horario responde `STORE_CLOSED` y conserva el carrito. Si corresponde, guarda la orden en estado "generada" con su origen y el costo de envío como snapshot (el envío no se verifica por GPS: RF-037 fue descartado por el usuario).
+6. Si el local tiene número de WhatsApp, se abre WhatsApp con el mensaje armado (incluye modalidad y datos de envío) y el cliente lo envía. Si el mensaje es largo, se divide en partes numeradas y el cliente envía cada una con su botón "Enviar parte N/M". Si el local no tiene número, la web muestra "Tu pedido fue registrado, el comercio lo verá en su panel" y no abre WhatsApp.
 
 ### 6.4 El comercio gestiona las órdenes
 1. El empleado abre el listado de órdenes del local.
@@ -833,6 +833,8 @@ Requerimientos: RF-037 (depende de RF-036, RF-028 y RF-030; deseable RF-025)
 
 Release: R2
 
+**Estado: descartado por el usuario.** El pedido solo dentro del local verificado por GPS (RF-037) es incompatible con el envío a domicilio: los pedidos pueden hacerse desde el local, para retiro o con envío, y no se verifica la ubicación del cliente. Se conserva esta historia solo como registro de la decisión; los escenarios siguientes no se implementan.
+
 ```gherkin
 Escenario: Pedido dentro del radio
   Dado un local con ubicación guardada
@@ -1525,6 +1527,204 @@ Escenario: Datos de licencia validados
   Entonces la API responde 400 sin cambiar la licencia
 ```
 
+### HU-45 Modalidades de entrega, envío y horarios del local
+
+Como dueño del comercio quiero elegir qué modalidades ofrezco (en el local, retiro o envío), configurar el costo de envío y mis horarios de atención, y como cliente quiero elegir cómo recibo mi pedido y que el local reciba los datos de envío en el mensaje de WhatsApp.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos (solicitud de cambio de la entrega 2) e incorpora la decisión del usuario de descartar RF-037 (pedido solo dentro del local por GPS), incompatible con el envío.
+
+Release: posterior al MVP (entrega 2, E2).
+
+```gherkin
+Escenario: Un local nuevo o existente arranca solo con En el local
+  Dado un local existente sin modos configurados
+  Cuando se actualiza el esquema con el script 023
+  Entonces el local ofrece solo "En el local" y no ofrece retiro ni envío
+  Y su costo de envío es nulo y su horario está vacío (siempre abierto)
+
+Escenario: El dueño configura los modos y el costo de envío
+  Dado un dueño con permiso stores:update
+  Cuando habilita en el local, retiro y envío con shipping_amount "500.00"
+  Entonces el local los expone en GET /stores/:storeId
+  Y los campos omitidos conservan su valor
+
+Escenario: El costo de envío tiene tres estados
+  Dado un local con envío habilitado
+  Cuando el costo de envío es mayor a 0
+  Entonces ese monto se suma al total del pedido de envío
+  Cuando el costo es 0
+  Entonces el envío es gratis y no se suma
+  Cuando el costo es nulo
+  Entonces el mensaje indica "Envío: a coordinar con el local" y no se suma
+
+Escenario: No se puede dejar el local sin modalidades
+  Dado un local que solo ofrece "En el local"
+  Cuando el dueño intenta deshabilitar "En el local"
+  Entonces la API responde 409 AT_LEAST_ONE_DELIVERY_MODE y no guarda cambios
+
+Escenario: Horario de atención inválido o solapado
+  Dado un local con horarios configurados
+  Cuando el dueño envía una franja con fin anterior al inicio o dos franjas que se solapan
+  Entonces la API responde 422 INVALID_SLOT o SLOT_OVERLAP y no guarda nada
+
+Escenario: El dueño configura horarios de atención
+  Dado un local con horario vacío
+  Cuando el dueño guarda opening_hours con una franja de 08:00 a 20:00 de lunes a viernes
+  Entonces el local queda con esa franja y los datos del local y sus horarios se guardan juntos en una sola transacción
+  Cuando guarda opening_hours []
+  Entonces el local vuelve a estar siempre abierto
+
+Escenario: El catálogo público expone las modalidades y el horario
+  Dado un local con envío y horarios configurados
+  Cuando un cliente pide GET /public/stores/:storeSlug/catalog
+  Entonces store incluye delivery_modes, shipping_amount y opening_hours
+  Y el ETag cambia si cambia cualquiera de esos datos
+  Y el menú sigue visible aunque el local esté fuera de horario
+
+Escenario: Pedido en el local con mesa opcional
+  Dado un local que ofrece "En el local"
+  Cuando el cliente confirma un pedido con delivery_mode en_el_local y table_number "Mesa 5"
+  Entonces la orden guarda delivery_mode en_el_local y table_number "Mesa 5"
+  Y la respuesta pública incluye delivery_mode, table_number, shipping_amount y total
+
+Escenario: Pedido de envío con costo fijo
+  Dado un local con envío habilitado y shipping_amount "500.00"
+  Cuando el cliente confirma un pedido con delivery_mode envio, delivery_address, delivery_floor y delivery_phone válidos
+  Entonces el servidor suma 500.00 al total de los productos y guarda el snapshot del envío en la orden
+  Y el cliente nunca envía el costo de envío (si lo envía, se descarta)
+  Y la respuesta pública no expone delivery_address, delivery_floor ni delivery_phone como campos estructurados
+  Y el mensaje de WhatsApp incluye modalidad, dirección, piso/referencia, teléfono y el desglose Productos, Envío y Total
+
+Escenario: Pedido de envío sin costo o a coordinar en WhatsApp
+  Dado un pedido de envío con shipping_amount 0
+  Cuando se arma el mensaje de WhatsApp
+  Entonces el cierre muestra "Envío gratis", seguido de Total
+  Dado un pedido de envío con shipping_amount nulo
+  Cuando se arma el mensaje de WhatsApp
+  Entonces el cierre muestra "Envío: a coordinar con el local", seguido de Total
+
+Escenario: Modalidad no ofrecida
+  Dado un local que no ofrece envío
+  Cuando el cliente envía un pedido con delivery_mode envio
+  Entonces la API responde 409 DELIVERY_MODE_NOT_OFFERED y no guarda nada
+
+Escenario: Datos de entrega inválidos
+  Dado un pedido con delivery_mode retiro y table_number, o con delivery_mode envio sin dirección o teléfono o con teléfono inválido
+  Cuando se envía el pedido
+  Entonces la API responde 400 INVALID_DELIVERY con el detalle por campo y sin repetir los valores personales
+  Y no se guarda nada
+
+Escenario: Compatibilidad con clientes que no envían modalidad
+  Dado un local que solo ofrece retiro
+  Cuando un cliente antiguo confirma un pedido sin delivery_mode
+  Entonces la orden se registra con delivery_mode retiro
+  Dado un local que solo ofrece envío
+  Cuando falta delivery_mode
+  Entonces la API responde 400 INVALID_DELIVERY pidiendo el modo
+
+Escenario: Pedido público fuera de horario
+  Dado un local con horario de 08:00 a 12:00
+  Cuando un cliente intenta confirmar un pedido a las 12:00
+  Entonces la API responde 409 STORE_CLOSED con la próxima apertura en details.opens_at
+  Y no guarda la orden ni consume número de orden
+  Y el catálogo público sigue visible
+
+Escenario: El personal carga una orden fuera de horario
+  Dado un empleado con permiso orders:create para el local
+  Cuando crea una orden desde POST /orders fuera del horario de atención
+  Entonces la orden se registra igual con los mismos campos de entrega que el autopedido
+
+Escenario: Próxima apertura con medianoche, DST y vuelta de semana
+  Dado un local con franjas que cruzan la medianoche guardadas en dos filas contiguas
+  Cuando se calcula la próxima apertura
+  Entonces las filas 20:00-24:00 y 00:00-02:00 no se interpretan como cerrado a las 00:00
+  Y el cálculo respeta el cambio de horario de verano y la vuelta de semana
+
+Escenario: El listado del backoffice no muestra datos personales de envío
+  Dado una orden de envío con dirección y teléfono
+  Cuando un empleado consulta GET /orders
+  Entonces el listado incluye delivery_mode, table_number y shipping_amount
+  Pero no incluye delivery_address, delivery_floor ni delivery_phone
+  Cuando consulta GET /orders/:orderId
+  Entonces el detalle incluye delivery con address, floor y phone
+
+Escenario: Datos personales fuera de logs y auditoría
+  Dado un pedido de envío con dirección, piso y teléfono
+  Cuando se registra la orden y se consultan logs y auditoría
+  Entonces los logs y los metadatos de auditoría no contienen esos datos
+  Y los errores de validación tampoco repiten sus valores
+
+Escenario: El envío no cuenta como venta en las métricas
+  Dado un pedido entregado de envío con productos por 3000.00 y envío por 500.00
+  Cuando se consultan las métricas de ventas del local o de la plataforma
+  Entonces revenue, avg_ticket y los desgloses cuentan 3000.00 (total menos envío)
+  Y si el pedido se reembolsa, refunded_total cuenta el total completo de 3500.00
+  Y top_products no cambia
+
+Escenario: El checkout de Mercado Pago cobra el total con envío
+  Dado un pedido de envío con total que incluye el costo de envío
+  Cuando el cliente elige Mercado Pago
+  Entonces el checkout envía un único ítem por ese total, con el envío incluido
+
+Escenario: RF-037 descartado
+  Dado un pedido con envío a domicilio
+  Cuando el cliente confirma el pedido
+  Entonces el sistema no verifica la ubicación por GPS ni requiere el campo location
+
+Escenario: Catálogo y confirmación fuera de horario
+  Dado un local con horario de atención y el reloj fuera de las franjas
+  Cuando el cliente abre el catálogo público
+  Entonces ve un aviso compacto "Cerrado ahora · Abre hoy 11:30" con la próxima apertura en la zona del local
+  Y puede recorrer el menú y el carrito, pero la confirmación queda deshabilitada con el motivo visible
+  Y las filas contiguas de medianoche no se muestran como cerradas a las 00:00
+
+Escenario: El cliente elige cómo recibe el pedido
+  Dado un local con dos o más modalidades habilitadas
+  Cuando el cliente llega a confirmar
+  Entonces elige en "¿Cómo lo querés recibir?" entre las modalidades que ofrece el local
+  Y según la modalidad ve mesa opcional (En el local) o dirección, piso o referencia y teléfono (Envío)
+  Y el desglose muestra Productos, Envío (monto, "Envío gratis" o "El envío se coordina con el local") y Total
+  Y los errores por campo se anuncian y conserva lo cargado al cambiar de modalidad o reintentar
+  Y con una sola modalidad no hay selector
+  Y si el local cambió modalidades o envío con la página abierta, al reintentar ve los valores actualizados
+
+Escenario: Cambian el envío o las modalidades antes de confirmar
+  Dado un cliente en la confirmación con un total visible
+  Cuando el dueño cambia el costo de envío, quita la modalidad elegida o cierra el local antes de que confirme
+  Y el cliente toca confirmar
+  Entonces el sistema relee el catálogo antes de crear la orden
+  Y si el envío o la modalidad cambiaron, no crea la orden, actualiza los valores en pantalla y pide reconfirmar
+  Y si el local está cerrado, muestra el motivo y bloquea la confirmación
+  Y si la relectura falla, no crea la orden y permite reintentar
+  Y el alta del personal hace la misma verificación de envío y modalidades, sin bloqueo por horario
+
+Escenario: Controles de entrega accesibles y táctiles en web
+  Dado un cliente o empleado que usa la app web con teclado o lector de pantalla
+  Cuando recorre los radios y switches de entrega
+  Entonces exponen su estado marcado y se activan con Espacio o Enter una sola vez
+  Y los switches tienen un área táctil real de 44x44 sin mover el diseño
+  Y cada error por campo se anuncia una vez y el pie muestra un aviso cuando el campo queda fuera de vista
+
+Escenario: El dueño configura entrega y horario de atención en Ajustes
+  Dado un dueño con permiso stores:update
+  Cuando edita la sección Entrega
+  Entonces activa o desactiva En el local, Retiro y Envío con al menos una modalidad
+  Y con Envío habilitado carga el costo (vacío = a coordinar, 0 = gratis) aceptando los formatos de monto de precios
+  Y en Horario de atención agrega o quita franjas con el editor existente, incluidos los horarios que cruzan medianoche
+  Y sin franjas ve que el local está siempre abierto
+  Y los cambios sin guardar, los errores y los permisos funcionan como el resto de Ajustes
+
+Escenario: El personal ve y carga pedidos con modalidad y envío
+  Dado un empleado con permiso orders:create y una orden de envío
+  Cuando mira el listado de órdenes
+  Entonces cada orden nueva muestra una etiqueta compacta (Mesa 4, Retiro o Envío) y las anteriores se ven igual que antes
+  Y al expandir una orden de envío ve dirección, piso o referencia y teléfono con llamada directa, más el desglose Productos, Envío y Total
+  Cuando crea una orden nueva
+  Entonces elige la misma modalidad y campos que el autopedido, sin bloqueo por horario, y el total incluye el envío
+```
+
+Nota: el envío se coordina fuera del sistema (no hay zonas, distancias ni repartidores). Los horarios usan la misma forma de franjas semanales que la disponibilidad de productos: sin franjas el local está siempre abierto y una franja no cruza la medianoche (se guarda en dos filas). El mensaje de WhatsApp de un pedido sin modalidad (anterior a esta historia) conserva exactamente el texto anterior.
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25). Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice), HU-33 (medios y estado del pago) y HU-44 (licencias manuales) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25), salvo RF-037, que fue **descartado por el usuario** por ser incompatible con el envío. Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice), HU-33 (medios y estado del pago), HU-44 (licencias manuales) y HU-45 (modalidades de entrega, envío y horarios del local) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.

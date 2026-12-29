@@ -1,5 +1,8 @@
-import { Transform } from "class-transformer";
-import { IsString, Length, Matches, MaxLength, ValidateIf } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { ArrayMaxSize, IsArray, IsBoolean, IsString, Length, Matches, MaxLength, ValidateIf, ValidateNested } from "class-validator";
+import { AvailabilitySlotDto } from "src/shared/api/availability-slot.dto";
+import { PRICE_RE } from "src/shared/domain/pricing";
+import { MAX_SLOTS_PER_OWNER } from "src/shared/domain/schedule";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -36,4 +39,30 @@ export class UpdateStoreDto {
     @IsString()
     @MaxLength(64)
     timezone?: string;
+
+    @IsDefinedIfSent()
+    @IsBoolean()
+    dine_in_enabled?: boolean;
+
+    @IsDefinedIfSent()
+    @IsBoolean()
+    pickup_enabled?: boolean;
+
+    @IsDefinedIfSent()
+    @IsBoolean()
+    delivery_enabled?: boolean;
+
+    // Mismo formato que los precios; null borra el envio (se coordina con el local).
+    @NullableIfSent()
+    @IsString()
+    @Matches(PRICE_RE)
+    shipping_amount?: string | null;
+
+    // undefined = sin cambios; [] = siempre abierto; null = 400. Forma, solape y tope los valida el caso de uso/DTO.
+    @IsDefinedIfSent()
+    @IsArray()
+    @ArrayMaxSize(MAX_SLOTS_PER_OWNER)
+    @ValidateNested({ each: true })
+    @Type(() => AvailabilitySlotDto)
+    opening_hours?: AvailabilitySlotDto[];
 }

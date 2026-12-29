@@ -192,3 +192,77 @@ describe('ApiError details', () => {
     });
   });
 });
+
+describe('getPublicCatalog delivery normalization', () => {
+  it('un catálogo sin los campos nuevos queda solo con En el local, sin envío y siempre abierto', async () => {
+    const body: any = catalog();
+    delete body.store.delivery_modes;
+    delete body.store.shipping_amount;
+    delete body.store.opening_hours;
+    globalThis.fetch = respond(200, body) as typeof fetch;
+
+    const { store } = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(store.delivery_modes).toEqual(['en_el_local']);
+    expect(store.shipping_amount).toBeNull();
+    expect(store.opening_hours).toEqual([]);
+  });
+
+  it('normaliza modos, costo y franjas con valores inválidos', async () => {
+    globalThis.fetch = respond(200, catalog({
+      store: {
+        store_id: 's1',
+        name: 'Palermo',
+        slug: 'palermo',
+        timezone: 'America/Argentina/Buenos_Aires',
+        delivery_modes: ['envio', 'raro', 'en_el_local', 'envio'],
+        shipping_amount: '500.00',
+        opening_hours: [
+          { days: 96, start: '20:00', end: '24:00' },
+          { days: 0, start: '08:00', end: '12:00' },
+          { days: 31, start: '08:00', end: '20:00' },
+        ],
+      },
+    })) as typeof fetch;
+
+    const { store } = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(store.delivery_modes).toEqual(['en_el_local', 'envio']);
+    expect(store.shipping_amount).toBe('500.00');
+    expect(store.opening_hours).toEqual([
+      { days: 31, start: '08:00', end: '20:00' },
+      { days: 96, start: '20:00', end: '24:00' },
+    ]);
+  });
+
+  it('pide revalidación condicional del catálogo cuando se indica', async () => {
+    const fetchMock = respond(200, catalog());
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    await getPublicCatalog('palermo', 'unpilar', { revalidate: true });
+    expect((fetchMock.mock.calls[0][1] as RequestInit).cache).toBe('no-cache');
+
+    await getPublicCatalog('palermo', 'unpilar');
+    expect((fetchMock.mock.calls[1][1] as RequestInit).cache).toBeUndefined();
+  });
+
+  it('un costo con formato inválido o modos vacíos cae a los defaults', async () => {
+    globalThis.fetch = respond(200, catalog({
+      store: {
+        store_id: 's1',
+        name: 'Palermo',
+        slug: 'palermo',
+        timezone: 'America/Argentina/Buenos_Aires',
+        delivery_modes: [],
+        shipping_amount: 'abc',
+        opening_hours: 'nada',
+      },
+    })) as typeof fetch;
+
+    const { store } = await getPublicCatalog('palermo', 'unpilar');
+
+    expect(store.delivery_modes).toEqual(['en_el_local']);
+    expect(store.shipping_amount).toBeNull();
+    expect(store.opening_hours).toEqual([]);
+  });
+});

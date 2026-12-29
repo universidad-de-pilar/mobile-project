@@ -36,7 +36,14 @@ describe('GetPublicCatalogUseCase', () => {
   const tenantRepository = { findActiveStoreBySlug: jest.fn() };
   const themeRepository = { find: jest.fn() };
   const tenant = { tenant_id: 't1', name: 'UNPILAR', slug: 'unpilar' };
-  const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' };
+  const store = {
+    store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires',
+    dine_in_enabled: true, pickup_enabled: false, delivery_enabled: false, shipping_amount: null, opening_hours: [],
+  };
+  const publicStore = {
+    store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires',
+    delivery_modes: ['en_el_local'], shipping_amount: null, opening_hours: [],
+  };
   const useCase = new GetPublicCatalogUseCase(productRepository as any, tenantRepository as any, themeRepository as any);
 
   beforeEach(() => {
@@ -79,7 +86,7 @@ describe('GetPublicCatalogUseCase', () => {
 
   it('debe devolver categories [] y tags {} con catalogo vacio y theme null sin tema publicado', async () => {
     expect(await useCase.execute(tenant, 'palermo')).toEqual({
-      tenant: { name: 'UNPILAR', slug: 'unpilar' }, store, categories: [], tags: {}, theme: null,
+      tenant: { name: 'UNPILAR', slug: 'unpilar' }, store: publicStore, categories: [], tags: {}, theme: null,
     });
     expect(productRepository.findTagsByProductIds).not.toHaveBeenCalled();
   });
@@ -173,6 +180,27 @@ describe('GetPublicCatalogUseCase', () => {
     expect(result.categories[0].products[1].slots).toEqual([]);
     expect(productRepository.findSlotsByProductIds).toHaveBeenCalledWith('t1', ['p1', 'p2']);
     expect(productRepository.findSlotsByCategoryIds).toHaveBeenCalledWith('t1', ['c1']);
+  });
+
+  it('debe exponer modos, costo de envio y horarios del local ordenados', async () => {
+    tenantRepository.findActiveStoreBySlug.mockResolvedValue({
+      ...store, dine_in_enabled: true, pickup_enabled: true, delivery_enabled: true, shipping_amount: '500.00',
+      opening_hours: [
+        { days: 64, start: '10:00', end: '14:00' },
+        { days: 31, start: '08:00', end: '20:00' },
+      ],
+    });
+
+    const result = await useCase.execute(tenant, 'palermo');
+
+    expect(result.store).toEqual({
+      store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires',
+      delivery_modes: ['en_el_local', 'retiro', 'envio'], shipping_amount: '500.00',
+      opening_hours: [
+        { days: 31, start: '08:00', end: '20:00' },
+        { days: 64, start: '10:00', end: '14:00' },
+      ],
+    });
   });
 
   it('no debe consultar franjas con el catalogo vacio', async () => {

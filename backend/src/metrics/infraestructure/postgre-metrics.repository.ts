@@ -7,12 +7,14 @@ import {
 // ix_orders_store_created cubre tenant + local + rango de created_at.
 const RANGE_WHERE = `o.tenant_id = $1 AND o.store_id = $2 AND o.created_at >= $3 AND o.created_at < $4`;
 const SALES_ONLY = `o.status <> 'cancelada'`;
+// El envio no es venta: ingresos y ticket promedio usan solo productos; los reembolsos devuelven el total.
+const NET_SALE = `(o.total - COALESCE(o.shipping_amount, 0::numeric))`;
 
 const SUMMARY_SQL = `
     SELECT
         count(*) FILTER (WHERE o.status <> 'cancelada')::int AS orders,
-        ROUND(COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelada'), 0::numeric), 2)::text AS revenue,
-        ROUND(SUM(o.total) FILTER (WHERE o.status <> 'cancelada')
+        ROUND(COALESCE(SUM(${NET_SALE}) FILTER (WHERE o.status <> 'cancelada'), 0::numeric), 2)::text AS revenue,
+        ROUND(SUM(${NET_SALE}) FILTER (WHERE o.status <> 'cancelada')
               / NULLIF(count(*) FILTER (WHERE o.status <> 'cancelada'), 0), 2)::text AS avg_ticket,
         count(*) FILTER (WHERE o.status = 'cancelada')::int AS cancelled,
         count(*)::int AS total_orders,
@@ -24,14 +26,14 @@ const SUMMARY_SQL = `
 
 const BY_DAY_SQL = `
     SELECT to_char(o.created_at AT TIME ZONE $5::text, 'YYYY-MM-DD') AS day,
-           count(*)::int AS orders, ROUND(SUM(o.total), 2)::text AS revenue
+           count(*)::int AS orders, ROUND(SUM(${NET_SALE}), 2)::text AS revenue
     FROM orders o
     WHERE ${RANGE_WHERE} AND ${SALES_ONLY}
     GROUP BY 1 ORDER BY 1`;
 
 const BY_HOUR_SQL = `
     SELECT EXTRACT(HOUR FROM o.created_at AT TIME ZONE $5::text)::int AS hour,
-           count(*)::int AS orders, ROUND(SUM(o.total), 2)::text AS revenue
+           count(*)::int AS orders, ROUND(SUM(${NET_SALE}), 2)::text AS revenue
     FROM orders o
     WHERE ${RANGE_WHERE} AND ${SALES_ONLY}
     GROUP BY 1 ORDER BY 1`;
@@ -39,7 +41,7 @@ const BY_HOUR_SQL = `
 const BY_ORIGIN_SQL = `
     SELECT CASE WHEN o.created_by IS NOT NULL THEN 'backoffice'
                 WHEN o.source_screen_id IS NULL THEN 'no_qr' ELSE 'qr' END AS origin,
-           count(*)::int AS orders, ROUND(SUM(o.total), 2)::text AS revenue
+           count(*)::int AS orders, ROUND(SUM(${NET_SALE}), 2)::text AS revenue
     FROM orders o
     WHERE ${RANGE_WHERE} AND ${SALES_ONLY}
     GROUP BY 1 ORDER BY 1`;
@@ -57,7 +59,7 @@ const TOP_PRODUCTS_SQL = `
 // Solo ordenes con datos de pago: las anteriores a la funcionalidad (payment_status NULL) no entran.
 const BY_PAYMENT_METHOD_SQL = `
     SELECT COALESCE(o.payment_method, 'sin_definir') AS method,
-           count(*)::int AS orders, ROUND(SUM(o.total), 2)::text AS revenue
+           count(*)::int AS orders, ROUND(SUM(${NET_SALE}), 2)::text AS revenue
     FROM orders o
     WHERE ${RANGE_WHERE} AND ${SALES_ONLY} AND o.payment_status IS NOT NULL
     GROUP BY 1 ORDER BY 1`;

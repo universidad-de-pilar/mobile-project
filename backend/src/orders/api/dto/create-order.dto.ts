@@ -3,6 +3,7 @@ import {
     ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
 } from "class-validator";
 import { MAX_OPTION_QUANTITY } from "src/option-groups/domain/option-group.entity";
+import { DELIVERY_MODES, type DeliveryMode } from "src/orders/domain/order-delivery";
 import { PAYMENT_METHODS, type PaymentMethod } from "src/payments/domain/payment-status";
 
 // Opcion elegida de una linea; el grupo se infiere de la opcion y los precios del body se descartan.
@@ -80,6 +81,27 @@ class OrderBodyDto {
     @IsString()
     @MaxLength(200)
     note?: string;
+
+    // Los largos y el formato de telefono se validan en el dominio para responder INVALID_DELIVERY.
+    @IsOptional()
+    @IsIn(DELIVERY_MODES)
+    delivery_mode?: DeliveryMode | null;
+
+    @IsOptional()
+    @IsString()
+    table_number?: string | null;
+
+    @IsOptional()
+    @IsString()
+    delivery_address?: string | null;
+
+    @IsOptional()
+    @IsString()
+    delivery_floor?: string | null;
+
+    @IsOptional()
+    @IsString()
+    delivery_phone?: string | null;
 }
 
 export class CreateOrderDto extends OrderBodyDto {

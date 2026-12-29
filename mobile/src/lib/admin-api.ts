@@ -1,8 +1,17 @@
 import { Platform } from 'react-native';
 
 import type { OrderStatus } from '@/components/ui/mostrador/badge';
-import { authRequest, resolveImageUrl, type OrderPayment, type PaymentMethod, type PaymentStatus, type TagMeta } from '@/lib/api';
+import {
+  authRequest,
+  resolveImageUrl,
+  type DeliveryMode,
+  type OrderPayment,
+  type PaymentMethod,
+  type PaymentStatus,
+  type TagMeta,
+} from '@/lib/api';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import { normalizeOpeningHours, normalizeShippingAmount, type DeliveryPayload } from '@/lib/delivery-rules';
 import {
   normalizeCombo,
   type ComboChildSelection,
@@ -283,18 +292,54 @@ export async function uploadProductImage(id: string, image: PickedImage) {
   return withImage(await authRequest<Product>(`/products/${id}/image`, { method: 'PUT', body: await buildImageForm(image) }));
 }
 
+export type OrderDelivery = { address: string; floor: string | null; phone: string };
+
 export type OrderSummary = {
   order_id: string;
   order_number: number;
   status: OrderStatus;
   customer_name: string | null;
   note: string | null;
+  /** `null` en órdenes anteriores a la entrega 2. */
+  delivery_mode: DeliveryMode | null;
+  table_number: string | null;
+  /** Snapshot del envío; `null` en modos distintos de envío y en órdenes anteriores. */
+  shipping_amount: string | null;
   total: string;
   items_count: number;
   source_screen: { screen_id: string; name: string } | null;
   created_at: string;
   payment: OrderPayment;
 };
+
+const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
+
+const normalizeDeliveryMode = (value: unknown): DeliveryMode | null =>
+  value === 'en_el_local' || value === 'retiro' || value === 'envio' ? value : null;
+
+function withOrderSummary<T extends { delivery_mode?: unknown; table_number?: unknown; shipping_amount?: unknown }>(
+  order: T,
+): T & { delivery_mode: DeliveryMode | null; table_number: string | null; shipping_amount: string | null } {
+  return {
+    ...order,
+    delivery_mode: normalizeDeliveryMode(order.delivery_mode),
+    table_number: textOrNull(order.table_number),
+    shipping_amount: normalizeShippingAmount(order.shipping_amount),
+  };
+}
+
+function withOrderDelivery(raw: unknown): OrderDelivery | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.address !== 'string' || !obj.address || typeof obj.phone !== 'string' || !obj.phone) return null;
+  return { address: obj.address, floor: textOrNull(obj.floor), phone: obj.phone };
+}
+
+function withOrderDeliveryFields<T extends OrderSummary & { delivery?: unknown }>(
+  order: T,
+): T & { delivery: OrderDelivery | null } {
+  return { ...withOrderSummary(order), delivery: withOrderDelivery(order.delivery) };
+}
 
 export type OrderLineType = 'product' | 'option' | 'combo_child';
 
@@ -310,19 +355,20 @@ export type OrderItem = {
   line_total: string;
 };
 
-export type Order = OrderSummary & { items: OrderItem[] };
+export type Order = OrderSummary & { items: OrderItem[]; delivery: OrderDelivery | null };
 
 export type OrderQuery = { status?: OrderStatus; payment_status?: PaymentStatus; from?: string; to?: string; page: number };
 
 export const ORDERS_PAGE_SIZE = 20;
 
-export function listOrders(storeId: string, { status, payment_status, from, to, page }: OrderQuery) {
+export async function listOrders(storeId: string, { status, payment_status, from, to, page }: OrderQuery) {
   const params = new URLSearchParams({ store_id: storeId, page: String(page), limit: String(ORDERS_PAGE_SIZE) });
   if (status) params.set('status', status);
   if (payment_status) params.set('payment_status', payment_status);
   if (from) params.set('from', from);
   if (to) params.set('to', to);
-  return authRequest<{ data: OrderSummary[]; meta: { page: number; limit: number; total: number } }>(`/orders?${params}`);
+  const result = await authRequest<{ data: OrderSummary[]; meta: { page: number; limit: number; total: number } }>(`/orders?${params}`);
+  return { ...result, data: result.data.map(withOrderSummary) };
 }
 
 export type CreateOrderInput = {
@@ -335,7 +381,7 @@ export type CreateOrderInput = {
   }[];
   customer_name?: string;
   note?: string;
-};
+} & Partial<DeliveryPayload>;
 
 export type CreatedOrder = {
   order_id: string;
@@ -344,6 +390,9 @@ export type CreatedOrder = {
   store: { name: string; slug: string };
   customer_name: string | null;
   note: string | null;
+  delivery_mode: DeliveryMode | null;
+  table_number: string | null;
+  shipping_amount: string | null;
   /** Total calculado por el servidor. */
   total: string;
   created_at: string;
@@ -364,24 +413,26 @@ export type CreatedOrder = {
   payment: Pick<OrderPayment, 'method' | 'status'>;
 };
 
-export const createOrder = (storeId: string, input: CreateOrderInput) =>
-  authRequest<CreatedOrder>('/orders', json('POST', { store_id: storeId, ...input }));
+export async function createOrder(storeId: string, input: CreateOrderInput) {
+  const created = await authRequest<CreatedOrder>('/orders', json('POST', { store_id: storeId, ...input }));
+  return withOrderSummary(created);
+}
 
-export const getOrder = (id: string) => authRequest<Order>(`/orders/${id}`);
+export const getOrder = async (id: string) => withOrderDeliveryFields(await authRequest<Order>(`/orders/${id}`));
 
 /** Al cancelar una orden cobrada, el servidor suma el monto a devolver. */
 export type CancelledOrder = Order & { refund_amount?: string | null };
 
-export const updateOrderStatus = (id: string, status: OrderStatus) =>
-  authRequest<CancelledOrder>(`/orders/${id}/status`, json('PATCH', { status }));
+export const updateOrderStatus = async (id: string, status: OrderStatus) =>
+  withOrderDeliveryFields(await authRequest<CancelledOrder>(`/orders/${id}/status`, json('PATCH', { status })));
 
 /** Cobro en efectivo: `pendiente` -> `confirmado`. */
-export const confirmCashPayment = (orderId: string) =>
-  authRequest<Order>(`/orders/${orderId}/payment/cash`, { method: 'POST' });
+export const confirmCashPayment = async (orderId: string) =>
+  withOrderDeliveryFields(await authRequest<Order>(`/orders/${orderId}/payment/cash`, { method: 'POST' }));
 
 /** Reembolso manual: `a_reembolsar` -> `reembolsado`. */
-export const refundPayment = (orderId: string) =>
-  authRequest<Order>(`/orders/${orderId}/payment/refund`, { method: 'POST' });
+export const refundPayment = async (orderId: string) =>
+  withOrderDeliveryFields(await authRequest<Order>(`/orders/${orderId}/payment/refund`, { method: 'POST' }));
 
 export type PaymentMethodsConfig = {
   cash: { active: boolean };
@@ -445,12 +496,38 @@ export type Store = {
   self_order_url: string;
   /** Zona IANA del local; el servidor la valida al guardar. */
   timezone: string;
+  dine_in_enabled: boolean;
+  pickup_enabled: boolean;
+  delivery_enabled: boolean;
+  shipping_amount: string | null;
+  opening_hours: AvailabilitySlot[];
 };
 
-export const getStore = (id: string) => authRequest<Store>(`/stores/${id}`);
+// Backend anterior a la entrega 2: defaults del local histórico (solo En el local, sin costo, siempre abierto).
+const withStoreDelivery = (store: Store): Store => ({
+  ...store,
+  dine_in_enabled: typeof store.dine_in_enabled === 'boolean' ? store.dine_in_enabled : true,
+  pickup_enabled: typeof store.pickup_enabled === 'boolean' ? store.pickup_enabled : false,
+  delivery_enabled: typeof store.delivery_enabled === 'boolean' ? store.delivery_enabled : false,
+  shipping_amount: normalizeShippingAmount(store.shipping_amount),
+  opening_hours: normalizeOpeningHours(store.opening_hours),
+});
 
-export const updateStore = (id: string, input: { name?: string; whatsapp_number?: string | null; timezone?: string }) =>
-  authRequest<Store>(`/stores/${id}`, json('PATCH', input));
+export type StoreUpdateInput = {
+  name?: string;
+  whatsapp_number?: string | null;
+  timezone?: string;
+  dine_in_enabled?: boolean;
+  pickup_enabled?: boolean;
+  delivery_enabled?: boolean;
+  shipping_amount?: string | null;
+  opening_hours?: AvailabilitySlot[];
+};
+
+export const getStore = async (id: string) => withStoreDelivery(await authRequest<Store>(`/stores/${id}`));
+
+export const updateStore = async (id: string, input: StoreUpdateInput) =>
+  withStoreDelivery(await authRequest<Store>(`/stores/${id}`, json('PATCH', input)));
 
 // --- Tema del catálogo público (draft/published según el contrato) ---
 

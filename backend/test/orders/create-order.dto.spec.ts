@@ -61,6 +61,21 @@ describe('CreateOrderDto', () => {
     await expect(validate({ items: [item(1)], payment_method: 'tarjeta' })).rejects.toMatchObject({ status: 400 });
   });
 
+  it('debe aceptar los campos de entrega y descartar shipping_amount enviado por el cliente', async () => {
+    const dto: any = await validate({
+      items: [item(1)],
+      delivery_mode: 'envio', table_number: 'Mesa 5', delivery_address: 'Av. 1', delivery_floor: 'Piso 2',
+      delivery_phone: '11 2345-6789', shipping_amount: '1',
+    });
+
+    expect(dto).toMatchObject({
+      delivery_mode: 'envio', table_number: 'Mesa 5', delivery_address: 'Av. 1', delivery_floor: 'Piso 2',
+      delivery_phone: '11 2345-6789',
+    });
+    expect(dto).not.toHaveProperty('shipping_amount');
+    await expect(validate({ items: [item(1)], delivery_mode: 'motin' })).rejects.toMatchObject({ status: 400 });
+  });
+
   it('debe permitir omitir payment_method', async () => {
     const dto: any = await validate({ items: [item(1)] });
 
@@ -118,5 +133,14 @@ describe('CreateBackofficeOrderDto', () => {
     const dto: any = await validateBackoffice({ store_id: id(9), items: [item(1)], payment_method: 'cash' });
 
     expect(dto).not.toHaveProperty('payment_method');
+  });
+
+  it('debe aceptar los mismos campos de entrega en el alta del backoffice', async () => {
+    const dto: any = await validateBackoffice({
+      store_id: id(9), items: [item(1)], delivery_mode: 'retiro', delivery_phone: '11 2345-6789', shipping_amount: '1',
+    });
+
+    expect(dto).toMatchObject({ delivery_mode: 'retiro', delivery_phone: '11 2345-6789' });
+    expect(dto).not.toHaveProperty('shipping_amount');
   });
 });

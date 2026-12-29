@@ -75,6 +75,8 @@ describe('CreateOrderUseCase', () => {
     expect(tx.insertOrder).toHaveBeenCalledWith('t1', {
       store_id: 's1', order_number: 123, source_screen_id: 'sc1', customer_name: 'Ana', note: 'Sin hielo',
       total: '11500.00', payment_method: 'cash', payment_status: 'pendiente',
+      delivery_mode: 'en_el_local', table_number: null,
+      delivery_address: null, delivery_floor: null, delivery_phone: null, shipping_amount: null,
     });
     expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', [
       { line_number: 1, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
@@ -96,7 +98,7 @@ describe('CreateOrderUseCase', () => {
 
     expect(whatsapp_parts).toHaveLength(1);
     expect(whatsapp_parts[0].text).toBe(
-      'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\nTotal: $11.500,00',
+      'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nPago: Efectivo\nModalidad: En el local\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\nTotal: $11.500,00',
     );
     expect(whatsapp_parts[0].url).toMatch(/^https:\/\/wa\.me\/5491112345678\?text=/);
   });
@@ -254,6 +256,89 @@ describe('CreateOrderUseCase', () => {
 
     expect(tx.insertOrder).toHaveBeenCalled();
     expect(result.whatsapp_parts).toEqual([]);
+  });
+
+  describe('entrega, envio y horario del local', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('debe rechazar con 409 STORE_CLOSED fuera de horario en el autopedido sin abrir la transaccion', async () => {
+      // Martes 2026-12-08 12:00 en Buenos Aires: la franja 08:00-12:00 ya cerro.
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-08T15:00:00.000Z'));
+      orderRepository.findStoreBySlug.mockResolvedValue({
+        ...store, opening_hours: [{ days: 31, start: '08:00', end: '12:00' }],
+      });
+
+      const error: any = await useCase.execute('t1', 'palermo', { items: [{ product_id: 'p1', quantity: 1 }] }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toEqual({
+        statusCode: 409, message: 'El local está cerrado en este horario', error: 'Conflict', code: 'STORE_CLOSED',
+        details: { opens_at: '2026-12-09T11:00:00.000Z' },
+      });
+      expect(orderRepository.transaction).not.toHaveBeenCalled();
+    });
+
+    it('debe inferir retiro cuando el local solo ofrece ese modo', async () => {
+      orderRepository.findStoreBySlug.mockResolvedValue({
+        ...store, dine_in_enabled: false, pickup_enabled: true, delivery_enabled: false,
+      });
+
+      const result: any = await useCase.execute('t1', 'palermo', { items: [{ product_id: 'p1', quantity: 1 }] });
+
+      expect(result.delivery_mode).toBe('retiro');
+      expect(result).toMatchObject({ table_number: null, shipping_amount: null, total: '1500.00' });
+    });
+
+    it('envio con costo suma el envio, no expone la direccion ni el telefono y cobra el total con MP', async () => {
+      orderRepository.findStoreBySlug.mockResolvedValue({
+        ...store, dine_in_enabled: true, pickup_enabled: true, delivery_enabled: true, shipping_amount: '500.00',
+      });
+      offeredMethods.execute.mockResolvedValue(['mercadopago']);
+      checkout.execute.mockResolvedValue('https://mp/checkout');
+
+      const result: any = await useCase.execute('t1', 'palermo', {
+        items: [{ product_id: 'p1', quantity: 2 }, { product_id: 'p2', quantity: 1 }],
+        delivery_mode: 'envio', delivery_address: 'Av. Santa Fe 1234', delivery_floor: 'Piso 3', delivery_phone: '11 2345-6789',
+        customer_name: 'Ana', payment_method: 'mercadopago',
+      }, 'local1');
+
+      expect(result).toMatchObject({
+        delivery_mode: 'envio', table_number: null, shipping_amount: '500.00', total: '12000.00',
+      });
+      expect(result).not.toHaveProperty('delivery');
+      expect(result).not.toHaveProperty('delivery_address');
+      expect(result).not.toHaveProperty('delivery_floor');
+      expect(result).not.toHaveProperty('delivery_phone');
+      expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({
+        delivery_mode: 'envio', delivery_address: 'Av. Santa Fe 1234', delivery_floor: 'Piso 3',
+        delivery_phone: '11 2345-6789', shipping_amount: '500.00', total: '12000.00',
+      }));
+      expect(checkout.execute).toHaveBeenCalledWith('t1', 'local1', expect.anything(), expect.objectContaining({
+        total: '12000.00',
+      }));
+      expect(result.whatsapp_parts[0].text).toBe(
+        'Pedido #123\nLocal: Palermo\nCliente: Ana\nPago: Mercado Pago\nModalidad: Envío\nDirección: Av. Santa Fe 1234\n'
+        + 'Piso/Referencia: Piso 3\nTeléfono: 11 2345-6789\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\n'
+        + 'Productos: $11.500,00\nEnvío: $500,00\nTotal: $12.000,00',
+      );
+    });
+
+    it('la respuesta publica no expone campos estructurados de direccion ni telefono', async () => {
+      orderRepository.findStoreBySlug.mockResolvedValue({
+        ...store, delivery_enabled: true, shipping_amount: null,
+      });
+
+      const result: any = await useCase.execute('t1', 'palermo', {
+        items: [{ product_id: 'p1', quantity: 1 }],
+        delivery_mode: 'envio', delivery_address: 'Calle Secreta 123', delivery_phone: '11 7777-8888',
+      });
+
+      expect(result).not.toHaveProperty('delivery');
+      expect(result).not.toHaveProperty('delivery_address');
+      expect(result).not.toHaveProperty('delivery_floor');
+      expect(result).not.toHaveProperty('delivery_phone');
+      expect(result.whatsapp_parts[0].text).toContain('Dirección: Calle Secreta 123');
+    });
   });
 
   describe('disponibilidad por horario (reloj fijo)', () => {

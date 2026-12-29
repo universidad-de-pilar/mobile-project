@@ -1,5 +1,7 @@
 import type { SqlExecutor } from 'src/db/unit-of-work';
 import type { PaymentMethod, PaymentStatus } from 'src/payments/domain/payment-status';
+import type { AvailabilitySlot } from 'src/shared/domain/schedule';
+import type { DeliveryMode } from './order-delivery';
 import type { OrderStatus } from './order-status';
 
 export const ORDER_REPOSITORY = Symbol('ORDER_REPOSITORY')
@@ -11,6 +13,12 @@ export interface OrderStore {
     whatsapp_number: string | null;
     // Zona IANA del local para evaluar las franjas del pedido.
     timezone: string;
+    dine_in_enabled?: boolean;
+    pickup_enabled?: boolean;
+    delivery_enabled?: boolean;
+    shipping_amount?: string | null;
+    // Horarios de atencion en hora local; [] = siempre abierto.
+    opening_hours?: AvailabilitySlot[];
 }
 
 export interface OrderProduct {
@@ -102,6 +110,12 @@ export interface NewOrder {
     payment_status: PaymentStatus;
     // Solo las ordenes cargadas desde el backoffice; las del autopedido no lo envian.
     created_by?: string;
+    delivery_mode: DeliveryMode | null;
+    table_number: string | null;
+    delivery_address: string | null;
+    delivery_floor: string | null;
+    delivery_phone: string | null;
+    shipping_amount: string | null;
 }
 
 export interface NewOrderItem {
@@ -161,6 +175,9 @@ export interface OrderSummary {
     items_count: number;
     source_screen: { screen_id: string; name: string } | null;
     payment: OrderPayment;
+    delivery_mode: DeliveryMode | null;
+    table_number: string | null;
+    shipping_amount: string | null;
     created_at: Date;
     status_changed_at: Date;
     status_changed_by: string | null;
@@ -176,6 +193,8 @@ export interface MercadoPagoChargeSummary {
 }
 
 export interface OrderDetail extends OrderSummary {
+    // Solo en pedidos con delivery_mode envio; null en los demas y en las ordenes anteriores.
+    delivery: { address: string; floor: string | null; phone: string } | null;
     items: {
         line_number: number;
         line_type: 'product' | 'option' | 'combo_child';

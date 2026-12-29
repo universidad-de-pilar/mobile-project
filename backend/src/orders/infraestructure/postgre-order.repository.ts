@@ -175,11 +175,15 @@ class PostgreOrderTransaction implements IOrderTransaction {
     async insertOrder(tenantId: string, order: NewOrder): Promise<{ order_id: string; created_at: Date }> {
         const rows = await this.manager.query(
             `INSERT INTO orders (tenant_id, store_id, order_number, status, source_screen_id, customer_name, note, total,
-                                 payment_method, payment_status, created_by)
-             VALUES ($1, $2, $3, 'generada', $4, $5, $6, $7, $8, $9, $10) RETURNING order_id, created_at`,
+                                 payment_method, payment_status, created_by,
+                                 delivery_mode, table_number, delivery_address, delivery_floor, delivery_phone, shipping_amount)
+             VALUES ($1, $2, $3, 'generada', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+             RETURNING order_id, created_at`,
             [
                 tenantId, order.store_id, order.order_number, order.source_screen_id, order.customer_name, order.note, order.total,
                 order.payment_method, order.payment_status, order.created_by ?? null,
+                order.delivery_mode, order.table_number, order.delivery_address, order.delivery_floor, order.delivery_phone,
+                order.shipping_amount,
             ],
         );
         return rows[0];
@@ -214,6 +218,7 @@ class PostgreOrderTransaction implements IOrderTransaction {
 
 const SUMMARY_SELECT = `
     SELECT o.order_id, o.order_number, o.store_id, o.status, o.customer_name, o.note, o.total,
+           o.delivery_mode, o.table_number, o.shipping_amount,
            (SELECT count(*)::int FROM order_items i WHERE i.order_id = o.order_id AND i.line_type = 'product') AS items_count,
            CASE WHEN s.screen_id IS NULL THEN NULL
                 ELSE json_build_object('screen_id', s.screen_id, 'name', s.name) END AS source_screen,
@@ -236,15 +241,31 @@ export class PostgreOrderRepository implements IOrderRepository {
 
     async findStoreBySlug(tenantId: string, slug: string): Promise<OrderStore | null> {
         const rows = await this.dataSource.query(
-            'SELECT store_id, name, slug, whatsapp_number, timezone FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1',
+            `SELECT store_id, name, slug, whatsapp_number, timezone,
+                    dine_in_enabled, pickup_enabled, delivery_enabled, shipping_amount
+             FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1`,
             [tenantId, slug],
         );
-        return rows[0] ?? null;
+        if (!rows[0]) return null;
+        const hours = await this.dataSource.query(
+            `SELECT days, start_time::text AS start, end_time::text AS end
+             FROM store_hours WHERE tenant_id = $1 AND store_id = $2
+             ORDER BY days, start_time, end_time`,
+            [tenantId, rows[0].store_id],
+        );
+        return {
+            ...rows[0],
+            opening_hours: hours.map((row: { days: number; start: string; end: string }) => ({
+                days: row.days, start: row.start.slice(0, 5), end: row.end.slice(0, 5),
+            })),
+        };
     }
 
     async findStoreById(tenantId: string, storeId: string): Promise<OrderStore | null> {
         const rows = await this.dataSource.query(
-            'SELECT store_id, name, slug, whatsapp_number, timezone FROM stores WHERE tenant_id = $1 AND store_id = $2 AND is_active = true LIMIT 1',
+            `SELECT store_id, name, slug, whatsapp_number, timezone,
+                    dine_in_enabled, pickup_enabled, delivery_enabled, shipping_amount
+             FROM stores WHERE tenant_id = $1 AND store_id = $2 AND is_active = true LIMIT 1`,
             [tenantId, storeId],
         );
         return rows[0] ?? null;
@@ -272,16 +293,20 @@ export class PostgreOrderRepository implements IOrderRepository {
 
     async findById(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderDetail | null> {
         const executor = tx ?? this.dataSource;
-        // El resumen del cobro MP solo viaja en el detalle, no en el listado (E3-9).
+        // El resumen del cobro MP y los datos de entrega solo viajan en el detalle, no en el listado (E3-9).
         const rows = await executor.query(
             `SELECT detail.*,
+                    CASE WHEN detail.delivery_mode = 'envio'
+                         THEN json_build_object('address', od.delivery_address, 'floor', od.delivery_floor, 'phone', od.delivery_phone)
+                         ELSE NULL END AS delivery,
                     (SELECT json_build_object(
                                 'charge_id', mc.charge_id, 'mp_order_id', mc.mp_order_id, 'checkout_url', mc.checkout_url,
                                 'status', mc.status, 'expires_at', mc.expires_at, 'created_at', mc.created_at)
                      FROM mercadopago_charges mc
                      WHERE mc.tenant_id = $1 AND mc.order_id = $2
                      ORDER BY mc.created_at DESC LIMIT 1) AS mercadopago_charge
-             FROM (${SUMMARY_SELECT} WHERE o.tenant_id = $1 AND o.order_id = $2) detail`,
+             FROM (${SUMMARY_SELECT} WHERE o.tenant_id = $1 AND o.order_id = $2) detail
+             JOIN orders od ON od.order_id = detail.order_id AND od.tenant_id = $1`,
             [tenantId, orderId],
         );
         if (!rows[0]) return null;

@@ -24,7 +24,15 @@ const catalogWith = (
   prices: ConditionalPrice[] = [],
 ): PublicCatalog => ({
   tenant: { name: 'UNPILAR', slug: 'unpilar' },
-  store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
+  store: {
+    store_id: 's1',
+    name: 'Palermo',
+    slug: 'palermo',
+    timezone: 'America/Argentina/Buenos_Aires',
+    delivery_modes: ['en_el_local'],
+    shipping_amount: null,
+    opening_hours: [],
+  },
   categories: [
     {
       category_id: 'c1',

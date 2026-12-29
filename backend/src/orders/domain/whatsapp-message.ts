@@ -1,11 +1,17 @@
 import { paymentMethodLabel, type PaymentMethod } from 'src/payments/domain/payment-status';
+import type { DeliveryMode } from './order-delivery';
 
 export const WHATSAPP_MAX_PART_CHARS = 1500;
 
 export interface WhatsappStore { name: string; whatsapp_number: string | null }
+export interface WhatsappDelivery { address: string; floor: string | null; phone: string }
 export interface WhatsappOrder {
     order_number: number; customer_name: string | null; note: string | null; total: string;
     payment_method?: PaymentMethod | null;
+    delivery_mode?: DeliveryMode | null;
+    table_number?: string | null;
+    delivery?: WhatsappDelivery | null;
+    shipping_amount?: string | null;
 }
 export interface WhatsappLine {
     product_name: string;
@@ -20,8 +26,32 @@ export interface WhatsappLine {
 export interface WhatsappPart { part: number; total: number; text: string; url: string }
 
 const money = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const toCents = (amount: string) => Math.round(Number(amount) * 100);
+const fromCents = (cents: number) => (cents / 100).toFixed(2);
 
 export const formatMoney = (amount: string) => `$${money.format(Number(amount))}`;
+
+const DELIVERY_MODE_LABELS: Record<DeliveryMode, string> = {
+    en_el_local: 'En el local',
+    retiro: 'Retiro',
+    envio: 'Envío',
+};
+
+const totalLines = (order: WhatsappOrder): string[] => {
+    if (order.delivery_mode !== 'envio') {
+        return [`Total: ${formatMoney(order.total)}`];
+    }
+    const shipping = order.shipping_amount ?? null;
+    const productsTotal = fromCents(toCents(order.total) - toCents(shipping ?? '0'));
+    const shippingLine = shipping === null
+        ? 'Envío: a coordinar con el local'
+        : toCents(shipping) > 0 ? `Envío: ${formatMoney(shipping)}` : 'Envío gratis';
+    return [
+        `Productos: ${formatMoney(productsTotal)}`,
+        shippingLine,
+        `Total: ${formatMoney(order.total)}`,
+    ];
+};
 
 // Greedy fill; the header (with the part count) counts toward each part's limit.
 function split(head: (i: number) => string, items: string[], totalLine: string): string[] {
@@ -32,6 +62,10 @@ function split(head: (i: number) => string, items: string[], totalLine: string):
     for (const item of items) {
         const candidate = `${current}${count === 0 ? '\n\n' : '\n'}${item}`;
         if (candidate.length > WHATSAPP_MAX_PART_CHARS && count > 0) {
+            parts.push(current);
+            current = `${head(++i)}\n\n${item}`;
+        } else if (candidate.length > WHATSAPP_MAX_PART_CHARS) {
+            // La introduccion larga ocupa la parte 1 y el primer item abre la siguiente.
             parts.push(current);
             current = `${head(++i)}\n\n${item}`;
         } else {
@@ -79,13 +113,20 @@ export function buildWhatsappParts(store: WhatsappStore, order: WhatsappOrder, l
         ...(order.customer_name ? [`Cliente: ${order.customer_name}`] : []),
         ...(order.note ? [`Nota: ${order.note}`] : []),
         ...(order.payment_method ? [`Pago: ${paymentMethodLabel(order.payment_method)}`] : []),
+        ...(order.delivery_mode ? [`Modalidad: ${DELIVERY_MODE_LABELS[order.delivery_mode]}`] : []),
+        ...(order.table_number ? [`Mesa: ${order.table_number}`] : []),
+        ...(order.delivery_mode === 'envio' && order.delivery ? [
+            `Dirección: ${order.delivery.address}`,
+            ...(order.delivery.floor ? [`Piso/Referencia: ${order.delivery.floor}`] : []),
+            `Teléfono: ${order.delivery.phone}`,
+        ] : []),
     ].join('\n');
     const typeByLine = new Map<number, WhatsappLine['line_type']>();
     for (const line of lines) {
         if (line.line_number != null) typeByLine.set(line.line_number, line.line_type);
     }
     const items = lines.map((line) => formatLine(line, isChildOption(line, typeByLine)));
-    const totalLine = `Total: ${formatMoney(order.total)}`;
+    const totalLine = totalLines(order).join('\n');
     // Only the first part carries the store, customer and note lines.
     const headFor = (header: string) => (i: number) => (i === 0 ? `${header}\n${intro}` : header);
 

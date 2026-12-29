@@ -256,6 +256,13 @@ describe('createOrderErrorMessage', () => {
   });
 
   it('explains store, permission, network and unknown errors', () => {
+    expect(createOrderErrorMessage(new ApiError(400, 'INVALID_DELIVERY', 'x'))).toBe('Revisá los datos de entrega.');
+    expect(createOrderErrorMessage(new ApiError(409, 'DELIVERY_MODE_NOT_OFFERED', 'x'))).toBe(
+      'El local ya no ofrece ese modo de entrega.',
+    );
+    expect(createOrderErrorMessage(new ApiError(409, 'STORE_CLOSED', 'x'))).toBe(
+      'El local está cerrado en este horario.',
+    );
     expect(createOrderErrorMessage(new ApiError(404, 'STORE_NOT_FOUND', 'x'))).toBe('No encontramos el local. Volvé a iniciar sesión.');
     expect(createOrderErrorMessage(new ApiError(403, null, 'x'))).toBe('No tenés permiso para crear órdenes.');
     expect(createOrderErrorMessage(new ApiError(0, null, 'x'))).toBe('No se pudo conectar con el servidor.');

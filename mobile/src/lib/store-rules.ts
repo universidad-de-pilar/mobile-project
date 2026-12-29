@@ -40,6 +40,9 @@ export function storeSettingsDirty(
 export function storeErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_TIME_ZONE') return 'Esa zona horaria no es válida.';
+    if (error.code === 'AT_LEAST_ONE_DELIVERY_MODE') return 'El local tiene que ofrecer al menos un modo de entrega.';
+    if (error.code === 'INVALID_SLOT') return 'El fin de cada horario debe ser posterior al inicio.';
+    if (error.code === 'SLOT_OVERLAP') return 'Hay horarios de atención que se superponen.';
     if (error.status === 403) return 'No tenés permiso para editar el local.';
     if (error.status === 0) return 'No se pudo conectar con el servidor.';
     if (error.status === 400) return 'Revisá los datos ingresados.';

@@ -2,6 +2,19 @@ import { Tenant } from "./tenant.entity";
 import type { LicenseType, TenantLicense } from "./license";
 import type { StoreRow } from "src/stores/domain/store.repository";
 import type { SqlExecutor } from "src/db/unit-of-work";
+import type { AvailabilitySlot } from "src/shared/domain/schedule";
+
+export interface ActiveStorePublic {
+    store_id: string;
+    name: string;
+    slug: string;
+    timezone: string;
+    dine_in_enabled: boolean;
+    pickup_enabled: boolean;
+    delivery_enabled: boolean;
+    shipping_amount: string | null;
+    opening_hours: AvailabilitySlot[];
+}
 
 export const TENANT_REPOSITORY = Symbol('TENANT_REPOSITORY')
 
@@ -51,5 +64,5 @@ export interface ITenantRepository{
     isStoreOfTenant(tenantId:string, storeId:string):Promise<boolean>;
     // null = sin restriccion (owner/root); para un empleado, sus locales activos asignados.
     allowedStoreIds(tenantId:string, userId:string):Promise<string[] | null>;
-    findActiveStoreBySlug(tenantId:string, slug:string):Promise<{ store_id:string; name:string; slug:string; timezone:string } | null>;
+    findActiveStoreBySlug(tenantId:string, slug:string):Promise<ActiveStorePublic | null>;
 }

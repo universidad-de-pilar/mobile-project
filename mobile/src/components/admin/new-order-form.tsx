@@ -14,6 +14,7 @@ import { TopBar } from '@/components/ui/mostrador/top-bar';
 import { Colors, Fonts, Layout, Typography, Spacing } from '@/components/ui/mostrador/tokens';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useSession } from '@/context/SessionContext';
+import { ApiError } from '@/lib/api';
 import {
   confirmCashPayment,
   createOrder,
@@ -24,11 +25,28 @@ import {
   type Category,
   type CreatedOrder,
   type Product,
+  type Store,
 } from '@/lib/admin-api';
 import { buildOrderableCatalog, createOrderErrorMessage, createPriceCheck, orderBarLabel } from '@/lib/admin-order-rules';
 import { paymentErrorMessage } from '@/lib/payment-rules';
 import { quantityByProduct, toOrderItems, totalCents, type CartLine } from '@/lib/cart-rules';
 import { comboChildrenLabel, type ComboChildSelection } from '@/lib/combo-rules';
+import {
+  catalogChangeBeforeOrder,
+  catalogChangeMessage,
+  chooseDeliveryMode,
+  deliveryErrorsFromApi,
+  EMPTY_DELIVERY_FORM,
+  offeredDeliveryModes,
+  resolveDelivery,
+  REVALIDATE_ERROR_MESSAGE,
+  shippingCents,
+  type DeliveryField,
+  type DeliveryFieldErrors,
+  type DeliveryForm,
+  type DeliveryMode,
+  type DeliverySnapshot,
+} from '@/lib/delivery-rules';
 import { formatPrice } from '@/lib/format-price';
 import { selectionLabel, type OptionSelection } from '@/lib/option-rules';
 import { initialNewOrder, newOrderReducer } from '@/lib/new-order-reducer';
@@ -41,11 +59,20 @@ type OrderData = {
   products: Product[];
   /** Hijos de combos que no están en el menú del local: solo para sus grupos y nombres. */
   childProducts: Product[];
+  /** Configuración del local para modos de entrega y envío; null si no se pudo leer. */
+  store: Store | null;
   timeZone: string;
   now: Date;
 };
 
 type Loaded = { key: string; data?: OrderData };
+
+const FORM_TO_ERROR_FIELD: Record<keyof DeliveryForm, DeliveryField> = {
+  tableNumber: 'table_number',
+  address: 'delivery_address',
+  floor: 'delivery_floor',
+  phone: 'delivery_phone',
+};
 
 const PANEL_WIDTH = 340;
 // Entre 900 y 1000 px de ventana el área útil es chica (menú lateral): panel más angosto.
@@ -62,6 +89,9 @@ export function NewOrderForm() {
   const [{ lines, error }, dispatch] = useReducer(newOrderReducer, initialNewOrder);
   const [customerName, setCustomerName] = useState('');
   const [note, setNote] = useState('');
+  const [chosenMode, setChosenMode] = useState<DeliveryMode | null>(null);
+  const [deliveryForm, setDeliveryForm] = useState<DeliveryForm>(EMPTY_DELIVERY_FORM);
+  const [deliveryErrors, setDeliveryErrors] = useState<DeliveryFieldErrors>({});
   const [sending, setSending] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   // Producto con grupos elegido en el catálogo: abre la hoja de opciones.
@@ -99,7 +129,14 @@ export function NewOrderForm() {
         if (!active) return;
         setLoaded({
           key,
-          data: { categories, products, childProducts: fetched, timeZone: row?.timezone ?? DEFAULT_TIME_ZONE, now: new Date() },
+          data: {
+            categories,
+            products,
+            childProducts: fetched,
+            store: row,
+            timeZone: row?.timezone ?? DEFAULT_TIME_ZONE,
+            now: new Date(),
+          },
         });
       })
       .catch(() => active && setLoaded({ key }));
@@ -125,6 +162,11 @@ export function NewOrderForm() {
     [data],
   );
   const itemCount = lines.reduce((sum, l) => sum + l.quantity, 0);
+  const offeredModes = data ? offeredDeliveryModes(data.store ?? {}) : ['en_el_local' as DeliveryMode];
+  const modeInfo = chooseDeliveryMode(offeredModes, chosenMode);
+  const mode = modeInfo.mode;
+  const shippingAmount = data?.store?.shipping_amount ?? null;
+  const totalWithShipping = totalCents(lines) + shippingCents(mode, shippingAmount);
   // Grupos por producto (menú + hijos de combos) para la etiqueta y las hojas de configuración.
   const productsById = useMemo(
     () => new Map([...(data?.products ?? []), ...(data?.childProducts ?? [])].map((product) => [product.product_id, product])),
@@ -181,7 +223,10 @@ export function NewOrderForm() {
       ]);
       const now = new Date();
       const timeZone = row?.timezone ?? DEFAULT_TIME_ZONE;
-      setLoaded({ key, data: { categories, products, childProducts: data?.childProducts ?? [], timeZone, now } });
+      setLoaded({
+        key,
+        data: { categories, products, childProducts: data?.childProducts ?? [], store: row, timeZone, now },
+      });
       dispatch({ type: 'keepOrderable', products, availability: { categories, timeZone, now } });
       dispatch({ type: 'keepValid', products });
     } catch {
@@ -191,10 +236,54 @@ export function NewOrderForm() {
 
   async function confirm() {
     if (!store || lines.length === 0) return;
+    const delivery = resolveDelivery(offeredModes, chosenMode, deliveryForm);
+    setDeliveryErrors(delivery.fieldErrors);
+    if (delivery.error || !delivery.payload) {
+      dispatch({ type: 'setError', error: delivery.error });
+      return;
+    }
     if (!lock.acquire()) return;
     setSending(true);
     dispatch({ type: 'setError', error: null });
     try {
+      let freshStore: Store;
+      try {
+        // El alta del personal también relee el local dentro del lock para no cobrar un envío viejo.
+        freshStore = await getStore(store.store_id);
+      } catch {
+        dispatch({ type: 'setError', error: REVALIDATE_ERROR_MESSAGE });
+        return;
+      }
+      const shown: DeliverySnapshot = {
+        delivery_modes: offeredModes,
+        shipping_amount: shippingAmount,
+        opening_hours: data?.store?.opening_hours ?? [],
+        timezone: data?.store?.timezone ?? data?.timeZone ?? DEFAULT_TIME_ZONE,
+      };
+      const fresh: DeliverySnapshot = {
+        delivery_modes: offeredDeliveryModes(freshStore),
+        shipping_amount: freshStore.shipping_amount,
+        opening_hours: freshStore.opening_hours,
+        timezone: freshStore.timezone,
+      };
+      const checkedAt = new Date();
+      const change = catalogChangeBeforeOrder({
+        mode: delivery.mode!,
+        shown,
+        fresh,
+        now: checkedAt,
+        enforceOpeningHours: false,
+      });
+      setLoaded((current) =>
+        current?.data
+          ? { ...current, data: { ...current.data, store: freshStore, timeZone: freshStore.timezone } }
+          : current,
+      );
+      if (change) {
+        dispatch({ type: 'setError', error: catalogChangeMessage(change, fresh, checkedAt) });
+        if (change === 'mode_not_offered') setDeliveryErrors({});
+        return;
+      }
       const name = customerName.trim();
       const text = note.trim();
       setCreated(
@@ -202,11 +291,21 @@ export function NewOrderForm() {
           items: toOrderItems(lines),
           ...(name ? { customer_name: name } : {}),
           ...(text ? { note: text } : {}),
+          ...delivery.payload,
         }),
       );
     } catch (e) {
-      dispatch({ type: 'setError', error: createOrderErrorMessage(e, childNames) });
-      if ((e as { code?: string }).code === 'PRODUCTS_UNAVAILABLE') await dropUnavailable();
+      if (e instanceof ApiError && e.code === 'INVALID_DELIVERY') {
+        const fields = deliveryErrorsFromApi(e);
+        setDeliveryErrors(fields);
+        dispatch({
+          type: 'setError',
+          error: (Object.values(fields)[0] as string | undefined) ?? 'Revisá los datos de entrega.',
+        });
+      } else {
+        dispatch({ type: 'setError', error: createOrderErrorMessage(e, childNames) });
+        if ((e as { code?: string }).code === 'PRODUCTS_UNAVAILABLE') await dropUnavailable();
+      }
     } finally {
       lock.release();
       setSending(false);
@@ -222,7 +321,31 @@ export function NewOrderForm() {
     dispatch({ type: 'reset' });
     setCustomerName('');
     setNote('');
+    setChosenMode(null);
+    setDeliveryForm(EMPTY_DELIVERY_FORM);
+    setDeliveryErrors({});
   }
+
+  const selectMode = (next: DeliveryMode) => {
+    setChosenMode(next);
+    setDeliveryErrors((prev) => {
+      if (!prev.delivery_mode) return prev;
+      const copy = { ...prev };
+      delete copy.delivery_mode;
+      return copy;
+    });
+  };
+
+  const changeDelivery = (field: keyof DeliveryForm, value: string) => {
+    setDeliveryForm((prev) => ({ ...prev, [field]: value }));
+    const errorField = FORM_TO_ERROR_FIELD[field];
+    setDeliveryErrors((prev) => {
+      if (!prev[errorField]) return prev;
+      const copy = { ...prev };
+      delete copy[errorField];
+      return copy;
+    });
+  };
 
   // Solo efectivo en esta entrega: "Cobrar después" deja el pago pendiente en el listado.
   async function payCash() {
@@ -287,6 +410,13 @@ export function NewOrderForm() {
     onRemove: remove,
     lineLabel,
     onConfirm: () => void confirm(),
+    offeredModes,
+    mode,
+    onSelectMode: selectMode,
+    deliveryForm,
+    onDeliveryChange: changeDelivery,
+    deliveryErrors,
+    shippingAmount,
   };
 
   let body;
@@ -333,7 +463,7 @@ export function NewOrderForm() {
         <StickyFooter safeArea={false}>
           {error && !sheetOpen ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           <Button
-            title={orderBarLabel(itemCount, totalCents(lines))}
+            title={orderBarLabel(itemCount, totalWithShipping)}
             disabled={lines.length === 0}
             onPress={() => setSheetOpen(true)}
             fullWidth

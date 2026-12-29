@@ -126,7 +126,15 @@ describe('reevaluatePrices', () => {
   const MONDAY_NOON = new Date('2026-12-07T15:00:00Z'); // 12:00 BA
   const catalogWith = (prices: ConditionalPrice[], price = '10.00', optionGroups: PublicOptionGroup[] = []): PublicCatalog => ({
     tenant: { name: 'UNPILAR', slug: 'unpilar' },
-    store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
+    store: {
+      store_id: 's1',
+      name: 'Palermo',
+      slug: 'palermo',
+      timezone: 'America/Argentina/Buenos_Aires',
+      delivery_modes: ['en_el_local'],
+      shipping_amount: null,
+      opening_hours: [],
+    },
     categories: [
       {
         category_id: 'c1',
@@ -511,7 +519,15 @@ describe('combos en el carrito', () => {
 
   const comboCatalog = (combo: PublicCombo | null = structure, price = '45.00'): PublicCatalog => ({
     tenant: { name: 'UNPILAR', slug: 'unpilar' },
-    store: { store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires' },
+    store: {
+      store_id: 's1',
+      name: 'Palermo',
+      slug: 'palermo',
+      timezone: 'America/Argentina/Buenos_Aires',
+      delivery_modes: ['en_el_local'],
+      shipping_amount: null,
+      opening_hours: [],
+    },
     categories: [
       {
         category_id: 'c1',

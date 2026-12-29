@@ -3,12 +3,13 @@ import { CreateMercadoPagoCheckoutUseCase } from "src/payments/application/creat
 import { GetOfferedPaymentMethodsUseCase } from "src/payments/application/get-offered-payment-methods.use-case";
 import { paymentMethodNotOffered, paymentMethodRequired } from "src/payments/domain/payment.errors";
 import type { PaymentMethod } from "src/payments/domain/payment-status";
+import { resolveOrderDelivery, type DeliveryInput } from "../domain/order-delivery";
 import { buildWhatsappParts } from "../domain/whatsapp-message";
 import { storeNotFound } from "../domain/order.errors";
 import { ORDER_REPOSITORY, type IOrderRepository } from "../domain/order.repository";
 import { placeOrder } from "./place-order";
 
-export interface CreateOrderInput {
+export interface CreateOrderInput extends DeliveryInput {
     items: {
         product_id: string; quantity: number;
         options?: { option_id: string; quantity?: number }[];
@@ -48,7 +49,10 @@ export class CreateOrderUseCase {
             if (!offered.includes(paymentMethod)) throw paymentMethodNotOffered(paymentMethod);
         }
 
-        const order = await placeOrder(this.orderRepository, tenantId, store, { ...input, payment_method: paymentMethod }, null);
+        const order = await placeOrder(
+            this.orderRepository, tenantId, store, { ...input, payment_method: paymentMethod }, null, undefined, true,
+        );
+        const delivery = resolveOrderDelivery(store, input);
 
         // La orden ya quedo registrada: si MP falla, se cobra en el local y checkout_url es null (D5).
         const checkoutUrl = paymentMethod === "mercadopago" && tenantSlug
@@ -63,6 +67,11 @@ export class CreateOrderUseCase {
                 {
                     order_number: order.order_number, customer_name: order.customer_name, note: order.note, total: order.total,
                     payment_method: order.payment.method,
+                    delivery_mode: order.delivery_mode, table_number: order.table_number,
+                    delivery: delivery.delivery_address !== null
+                        ? { address: delivery.delivery_address, floor: delivery.delivery_floor, phone: delivery.delivery_phone! }
+                        : null,
+                    shipping_amount: order.shipping_amount,
                 },
                 order.items,
             ),

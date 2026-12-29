@@ -4,6 +4,7 @@ import { toPublicTheme } from "src/catalog-theme/domain/theme";
 import {
     groupProductOptionGroups, type OptionGroupKind, type OptionGroupSelectionType,
 } from "src/option-groups/domain/option-group.entity";
+import { offeredDeliveryModes } from "src/orders/domain/order-delivery";
 import { groupPricesByProduct, type ConditionalPrice } from "src/shared/domain/pricing";
 import { compareSlots, type AvailabilitySlot } from "src/shared/domain/schedule";
 import type { Tenant } from "src/tenants/domain/tenant.entity";
@@ -72,6 +73,15 @@ export class GetPublicCatalogUseCase {
         if (!store){
             throw new NotFoundException({ statusCode: 404, message: 'Store not found', error: 'Not Found', code: 'STORE_NOT_FOUND' });
         }
+        const publicStore = {
+            store_id: store.store_id,
+            name: store.name,
+            slug: store.slug,
+            timezone: store.timezone,
+            delivery_modes: offeredDeliveryModes(store),
+            shipping_amount: store.shipping_amount ?? null,
+            opening_hours: [...(store.opening_hours ?? [])].sort(compareSlots),
+        };
 
         // Las etiquetas y franjas se piden aparte para no tocar la consulta caliente del catalogo ni su indice.
         const [lines, theme, tags] = await Promise.all([
@@ -128,7 +138,7 @@ export class GetPublicCatalogUseCase {
 
         return {
             tenant: { name: tenant.name, slug: tenant.slug },
-            store,
+            store: publicStore,
             // Una categoria sin productos visibles no se expone (todos sus combos quedaron bloqueados).
             categories: [...categories.values()].filter((category) => category.products.length > 0),
             // Solo los codigos usados, ordenados por sort_order: es el contrato publico de las etiquetas.

@@ -64,6 +64,36 @@ export const productsUnavailable = (details: UnavailableProduct[]) =>
 export const orderNotFound = () =>
     new NotFoundException({ statusCode: 404, message: 'Order not found', error: 'Not Found', code: 'ORDER_NOT_FOUND' });
 
+export type InvalidDeliveryField =
+    | 'delivery_mode'
+    | 'table_number'
+    | 'delivery_address'
+    | 'delivery_floor'
+    | 'delivery_phone';
+export type InvalidDeliveryReason = 'required' | 'not_allowed' | 'too_long' | 'invalid';
+export interface InvalidDeliveryDetail {
+    field: InvalidDeliveryField;
+    reason: InvalidDeliveryReason;
+}
+
+export const invalidDelivery = (details: InvalidDeliveryDetail[]) =>
+    new BadRequestException({
+        statusCode: 400, message: 'Los datos de entrega no son válidos', error: 'Bad Request',
+        code: 'INVALID_DELIVERY', details,
+    });
+
+export const deliveryModeNotOffered = (deliveryMode: string) =>
+    new ConflictException({
+        statusCode: 409, message: 'El local no ofrece ese modo de entrega', error: 'Conflict',
+        code: 'DELIVERY_MODE_NOT_OFFERED', details: { delivery_mode: deliveryMode },
+    });
+
+export const storeClosed = (opensAt: string | null) =>
+    new ConflictException({
+        statusCode: 409, message: 'El local está cerrado en este horario', error: 'Conflict',
+        code: 'STORE_CLOSED', details: { opens_at: opensAt },
+    });
+
 export const invalidStatusTransition = (from: string, to: string, allowed: string[]) =>
     new ConflictException({
         statusCode: 409, message: 'Transición de estado no permitida', error: 'Conflict', code: 'INVALID_STATUS_TRANSITION',

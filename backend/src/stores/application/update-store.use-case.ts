@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { validateSlots } from "src/shared/domain/schedule";
 import { isValidTimeZone } from "src/shared/domain/time-zone";
 import { invalidTimeZone } from "src/shared/domain/time-zone.errors";
 import { Tenant } from "src/tenants/domain/tenant.entity";
@@ -24,6 +25,14 @@ export class UpdateStoreUseCase {
             // Zona IANA invalida: 400 antes de tocar la base.
             if (!isValidTimeZone(input.timezone)) throw invalidTimeZone();
             patch.timezone = input.timezone;
+        }
+        if (input.dine_in_enabled !== undefined) patch.dine_in_enabled = input.dine_in_enabled;
+        if (input.pickup_enabled !== undefined) patch.pickup_enabled = input.pickup_enabled;
+        if (input.delivery_enabled !== undefined) patch.delivery_enabled = input.delivery_enabled;
+        if (input.shipping_amount !== undefined) patch.shipping_amount = input.shipping_amount;
+        if (input.opening_hours !== undefined) {
+            validateSlots(input.opening_hours);
+            patch.opening_hours = input.opening_hours;
         }
         if (Object.keys(patch).length === 0) throw emptyUpdate();
 

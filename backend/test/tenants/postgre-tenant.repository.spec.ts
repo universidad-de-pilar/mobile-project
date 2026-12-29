@@ -65,6 +65,27 @@ describe('PostgreTenantRepository licencias', () => {
     }
   });
 
+  it('findActiveStoreBySlug lee modos, envio y horarios del local', async () => {
+    db.manager.query
+      .mockResolvedValueOnce([{
+        store_id: 's1', name: 'Palermo', slug: 'palermo', timezone: 'America/Argentina/Buenos_Aires',
+        dine_in_enabled: true, pickup_enabled: false, delivery_enabled: true, shipping_amount: '500.00',
+      }])
+      .mockResolvedValueOnce([{ days: 1, start: '08:00:00', end: '24:00:00' }]);
+
+    const store = await repository.findActiveStoreBySlug('t1', 'palermo');
+
+    const [storeSql, storeParams] = db.manager.query.mock.calls[0];
+    expect(storeSql).toContain('delivery_enabled');
+    expect(storeSql).toContain('shipping_amount');
+    expect(storeParams).toEqual(['t1', 'palermo']);
+    expect(db.manager.query.mock.calls[1][0]).toContain('FROM store_hours');
+    expect(store).toMatchObject({
+      delivery_enabled: true, shipping_amount: '500.00',
+      opening_hours: [{ days: 1, start: '08:00', end: '24:00' }],
+    });
+  });
+
   it('update del PATCH solo permite name e is_active, nunca la licencia', async () => {
     db.manager.query.mockResolvedValue([[row], 1]);
 

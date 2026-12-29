@@ -1,11 +1,12 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { canAccessStore } from "src/tenants/domain/store-access";
 import { TENANT_REPOSITORY, type ITenantRepository } from "src/tenants/domain/tenant.repository";
+import type { DeliveryInput } from "../domain/order-delivery";
 import { storeNotFound } from "../domain/order.errors";
 import { ORDER_REPOSITORY, type IOrderRepository } from "../domain/order.repository";
 import { placeOrder } from "./place-order";
 
-export interface CreateBackofficeOrderInput {
+export interface CreateBackofficeOrderInput extends DeliveryInput {
     store_id: string;
     items: {
         product_id: string; quantity: number;
@@ -36,7 +37,11 @@ export class CreateBackofficeOrderUseCase {
         // El origen QR no aplica: se ignora cualquier source_screen_id.
         return placeOrder(
             this.orderRepository, tenantId, store,
-            { items: input.items, customer_name: input.customer_name, note: input.note, source_screen_id: null },
+            {
+                items: input.items, customer_name: input.customer_name, note: input.note, source_screen_id: null,
+                delivery_mode: input.delivery_mode, table_number: input.table_number,
+                delivery_address: input.delivery_address, delivery_floor: input.delivery_floor, delivery_phone: input.delivery_phone,
+            },
             userId,
         );
     }

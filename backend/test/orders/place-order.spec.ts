@@ -381,6 +381,90 @@ describe('placeOrder con reloj fijo', () => {
     });
   });
 
+  describe('modos de entrega, envio y horario del local', () => {
+    const atLocal = at('2026-12-07T12:00:00-03:00'); // lunes 12:00 en Buenos Aires
+    const runWith = (storeOverride: object, input: object, checkHours = false, now = atLocal) =>
+      placeOrder(orderRepository as any, 't1', { ...store, ...storeOverride }, { items, ...input } as any, null, now, checkHours);
+    const onlyDineIn = { dine_in_enabled: true, pickup_enabled: false, delivery_enabled: false, shipping_amount: null };
+
+    it('envio con costo fijo suma el envio al total y guarda el snapshot sin exponer direccion ni telefono', async () => {
+      const result: any = await runWith(
+        { dine_in_enabled: true, pickup_enabled: true, delivery_enabled: true, shipping_amount: '500.00' },
+        { delivery_mode: 'envio', delivery_address: ' Av. Santa Fe 1234 ', delivery_floor: 'Piso 3', delivery_phone: '11 2345-6789' },
+      );
+
+      expect(result).toMatchObject({
+        delivery_mode: 'envio', table_number: null, shipping_amount: '500.00', total: '3500.00',
+      });
+      expect(result).not.toHaveProperty('delivery');
+      expect(result).not.toHaveProperty('delivery_address');
+      expect(result).not.toHaveProperty('delivery_phone');
+      expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({
+        delivery_mode: 'envio', delivery_address: 'Av. Santa Fe 1234', delivery_floor: 'Piso 3',
+        delivery_phone: '11 2345-6789', shipping_amount: '500.00', total: '3500.00',
+      }));
+    });
+
+    it('envio gratis o a coordinar no suma al total', async () => {
+      const free: any = await runWith(
+        { delivery_enabled: true, shipping_amount: '0.00' },
+        { delivery_mode: 'envio', delivery_address: 'Av. 1', delivery_phone: '11 2345-6789' },
+      );
+      const toAgree: any = await runWith(
+        { delivery_enabled: true, shipping_amount: null },
+        { delivery_mode: 'envio', delivery_address: 'Av. 1', delivery_phone: '11 2345-6789' },
+      );
+
+      expect(free).toMatchObject({ shipping_amount: '0.00', total: '3000.00' });
+      expect(toAgree).toMatchObject({ shipping_amount: null, total: '3000.00' });
+    });
+
+    it('en el local guarda la mesa opcional y retiro no lleva datos extra', async () => {
+      const dineIn: any = await runWith(onlyDineIn, { table_number: ' Mesa 4 ' });
+      const pickup: any = await runWith({ dine_in_enabled: false, pickup_enabled: true }, {});
+
+      expect(dineIn).toMatchObject({ delivery_mode: 'en_el_local', table_number: 'Mesa 4', shipping_amount: null });
+      expect(pickup).toMatchObject({ delivery_mode: 'retiro', table_number: null, shipping_amount: null });
+    });
+
+    it('rechaza un modo no ofrecido o datos invalidos antes de abrir la transaccion', async () => {
+      const notOffered: any = await runWith(onlyDineIn, { delivery_mode: 'retiro' }).catch((e: any) => e);
+      const invalid: any = await runWith({ delivery_enabled: true, shipping_amount: null }, { delivery_mode: 'envio' }).catch((e: any) => e);
+
+      expect(notOffered).toBeInstanceOf(ConflictException);
+      expect(notOffered.getResponse()).toMatchObject({ code: 'DELIVERY_MODE_NOT_OFFERED' });
+      expect(invalid.getResponse()).toMatchObject({
+        code: 'INVALID_DELIVERY',
+        details: [{ field: 'delivery_address', reason: 'required' }, { field: 'delivery_phone', reason: 'required' }],
+      });
+      expect(tx.insertOrder).not.toHaveBeenCalled();
+    });
+
+    it('el alta publica rechaza fuera de horario con STORE_CLOSED y la proxima apertura', async () => {
+      const hours = [{ days: 31, start: '08:00', end: '12:00' }];
+      const error: any = await runWith({ opening_hours: hours }, {}, true).catch((e: any) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toEqual({
+        statusCode: 409, message: 'El local está cerrado en este horario', error: 'Conflict', code: 'STORE_CLOSED',
+        details: { opens_at: '2026-12-08T11:00:00.000Z' }, // martes 08:00 en Buenos Aires
+      });
+      expect(tx.insertOrder).not.toHaveBeenCalled();
+    });
+
+    it('el personal puede cargar fuera de horario y el borde de apertura se respeta en el publico', async () => {
+      const hours = [{ days: 31, start: '08:00', end: '12:00' }];
+
+      await expect(runWith({ opening_hours: hours }, {}, false)).resolves.toMatchObject({ order_number: 50 });
+      await expect(runWith({ opening_hours: hours }, {}, true, at('2026-12-07T08:00:00-03:00')))
+        .resolves.toMatchObject({ order_number: 50 });
+      await expect(runWith({ opening_hours: [{ days: 1, start: '20:00', end: '24:00' }, { days: 2, start: '00:00', end: '02:00' }] }, {}, true, at('2026-12-08T00:00:00-03:00')))
+        .resolves.toMatchObject({ order_number: 50 });
+      await expect(runWith({ opening_hours: [] }, {}, true, at('2026-12-07T03:00:00-03:00')))
+        .resolves.toMatchObject({ order_number: 50 });
+    });
+  });
+
   describe('combos', () => {
     const runWith = (items: object[], now = at('2026-12-07T12:00:00-03:00')) =>
       placeOrder(orderRepository as any, 't1', store, { items } as any, null, now);

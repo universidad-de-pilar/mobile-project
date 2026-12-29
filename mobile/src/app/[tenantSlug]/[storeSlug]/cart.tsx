@@ -38,6 +38,7 @@ export default function CartScreen() {
   );
   const combos = useMemo(() => (catalog ? catalogCombos(catalog) : new Map()), [catalog]);
   const blocked = availability.blocked.size > 0 || availability.linesLimit !== null;
+  const offersShipping = Boolean(catalog?.store.delivery_modes.includes('envio'));
   const toCatalog = () => router.replace(`/${tenantSlug}/${storeSlug}`);
 
   return (
@@ -124,9 +125,16 @@ export default function CartScreen() {
                 </Text>
               </View>
               <View style={[styles.row, styles.totalRow, { borderTopColor: colors.border }]}>
-                <Text style={[styles.totalLabel, { color: colors.ink, fontFamily: fonts.title }]}>Total</Text>
+                <Text style={[styles.totalLabel, { color: colors.ink, fontFamily: fonts.title }]}>
+                  {offersShipping ? 'Total de productos' : 'Total'}
+                </Text>
                 <Text style={[styles.total, { color: colors.cta, fontFamily: fonts.title }]}>{formatCents(totalCents)}</Text>
               </View>
+              {offersShipping ? (
+                <Text style={[styles.label, { color: colors.muted, fontFamily: fonts.body }]}>
+                  El envío se agrega al confirmar el pedido.
+                </Text>
+              ) : null}
               {blocked ? (
                 <Text
                   accessibilityRole="alert"

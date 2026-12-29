@@ -64,3 +64,70 @@ export const toLocalDate = (now: Date, timeZone: string): string => {
 // Sin franjas = siempre dentro.
 export const isWithinSlots = (slots: AvailabilitySlot[], dayBit: number, time: string) =>
     slots.length === 0 || slots.some((s) => (s.days & dayBit) !== 0 && s.start <= time && time < s.end);
+
+const WEEKDAY_BIT_BY_GETDAY = [64, 1, 2, 4, 8, 16, 32];
+
+// Minutos de reloj de pared local (fecha y hora como si fueran UTC) de un instante UTC.
+const localWallMinutes = (instantMs: number, timeZone: string): number => {
+    const date = new Date(instantMs);
+    const [year, month, day] = toLocalDate(date, timeZone).split('-').map(Number);
+    const [hour, minute] = toLocalParts(date, timeZone).time.split(':').map(Number);
+    return Date.UTC(year, month - 1, day, hour, minute) / 60000;
+};
+
+const offsetMinutesAt = (instantMs: number, timeZone: string): number =>
+    localWallMinutes(instantMs, timeZone) - Math.floor(instantMs / 60000);
+
+// Instantes UTC (ms) de una hora local de reloj; en el retroceso de DST puede haber dos.
+// Si la hora cae en el hueco de primavera, devuelve el instante en que el reloj la alcanza.
+const wallTimeInstants = (year: number, month: number, day: number, time: string, timeZone: string): number[] => {
+    const [hour, minute] = time.split(':').map(Number);
+    const target = Date.UTC(year, month - 1, day, hour, minute) / 60000;
+    const offsets = [...new Set([
+        offsetMinutesAt((target - 24 * 60) * 60000, timeZone),
+        offsetMinutesAt((target + 24 * 60) * 60000, timeZone),
+    ])];
+    const candidates = offsets.map((offset) => target - offset);
+    const exact = candidates.filter((candidate) => localWallMinutes(candidate * 60000, timeZone) === target);
+    if (exact.length > 0) {
+        return [...new Set(exact)].sort((a, b) => a - b).map((candidate) => candidate * 60000);
+    }
+    // Hueco de DST: el reloj salta por encima de la hora local pedida.
+    let lo = Math.min(...candidates);
+    let hi = Math.max(...candidates);
+    if (localWallMinutes(lo * 60000, timeZone) >= target) return [lo * 60000];
+    if (localWallMinutes(hi * 60000, timeZone) < target) return [];
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (localWallMinutes(mid * 60000, timeZone) >= target) hi = mid;
+        else lo = mid + 1;
+    }
+    return [lo * 60000];
+};
+
+// Proximo inicio de franja desde `now` (inclusive), en la zona del local. null si no hay
+// franjas o si ninguna abre en los proximos 14 dias (dos semanas: una franja semanal puede
+// saltearse por DST y la proxima aparicion queda hasta 13 dias despues de hoy).
+export const nextOpeningAt = (slots: AvailabilitySlot[], now: Date, timeZone: string): Date | null => {
+    if (slots.length === 0) return null;
+    const [year, month, day] = toLocalDate(now, timeZone).split('-').map(Number);
+    const nowMs = now.getTime();
+    for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
+        const calendar = new Date(Date.UTC(year, month - 1, day + dayOffset));
+        const dayBit = WEEKDAY_BIT_BY_GETDAY[calendar.getUTCDay()];
+        let best: number | null = null;
+        for (const slot of slots) {
+            if ((slot.days & dayBit) === 0) continue;
+            for (const instant of wallTimeInstants(
+                calendar.getUTCFullYear(), calendar.getUTCMonth() + 1, calendar.getUTCDate(), slot.start, timeZone,
+            )) {
+                if (instant < nowMs || (best !== null && instant >= best)) continue;
+                const local = toLocalParts(new Date(instant), timeZone);
+                if (!isWithinSlots([slot], local.dayBit, local.time)) continue;
+                best = instant;
+            }
+        }
+        if (best !== null) return new Date(best);
+    }
+    return null;
+};

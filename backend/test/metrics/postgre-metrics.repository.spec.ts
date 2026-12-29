@@ -137,4 +137,35 @@ describe('PostgreMetricsRepository', () => {
     const { sql } = await call(() => repository.summary('t1', range));
     expect(sql).toMatch(/AVG\([^)]*\)\s+FILTER \(WHERE o\.status = 'entregada'\)/);
   });
+
+  it('todos los ingresos y el ticket promedio excluyen el envio con total - COALESCE(shipping_amount, 0)', async () => {
+    const net = '(o.total - COALESCE(o.shipping_amount, 0::numeric))';
+    const revenueQueries = [
+      () => repository.summary('t1', range),
+      () => repository.byDay('t1', range),
+      () => repository.byHour('t1', range),
+      () => repository.byOrigin('t1', range),
+      () => repository.byPaymentMethod('t1', range),
+    ];
+    for (const run of revenueQueries) {
+      const { sql } = await call(run);
+      expect(sql).toContain(net);
+    }
+    const { sql: summarySql } = await call(() => repository.summary('t1', range));
+    expect(summarySql).toContain(`ROUND(COALESCE(SUM(${net}) FILTER (WHERE o.status <> 'cancelada'), 0::numeric), 2)::text AS revenue`);
+    expect(summarySql).toContain(`ROUND(SUM(${net}) FILTER (WHERE o.status <> 'cancelada')`);
+    expect(summarySql).toContain('AS avg_ticket');
+  });
+
+  it('top_products sigue usando line_total y los reembolsos usan el total completo con envio', async () => {
+    const { sql: topSql } = await call(() => repository.topProducts('t1', range));
+    expect(topSql).toContain('SUM(oi.line_total)');
+    expect(topSql).not.toContain('shipping_amount');
+
+    db.query.mockResolvedValue([{ refunded_total: '150.00' }]);
+    await repository.refundedTotal('t1', range);
+    const [refundSql] = db.query.mock.calls.find(([s]) => String(s).includes('refunded_total')) as [string];
+    expect(refundSql).toContain('SUM(o.total)');
+    expect(refundSql).not.toContain('shipping_amount');
+  });
 });

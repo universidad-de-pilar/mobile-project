@@ -5,7 +5,7 @@ import type { SqlExecutor } from "src/db/unit-of-work";
 import { Tenant } from "../domain/tenant.entity";
 import { invalidSlug, slugTaken } from "../domain/tenant.errors";
 import type { TenantLicense } from "../domain/license";
-import { CreateTenantData, ITenantRepository, TenantMembershipRow, TenantPatch, TenantRow } from "../domain/tenant.repository";
+import { ActiveStorePublic, CreateTenantData, ITenantRepository, TenantMembershipRow, TenantPatch, TenantRow } from "../domain/tenant.repository";
 import { TenantOrmEntity } from "./tenant.orm-entity";
 
 const TENANT_COLUMNS = 'tenant_id, name, slug, is_active, license_type, license_expires_at, created_at';
@@ -145,12 +145,25 @@ export class PostgreTenantRepository implements ITenantRepository{
         if (rows.length === 0) return null;
         return rows.map((r: { store_id: string | null }) => r.store_id).filter((id: string | null): id is string => id !== null);
     }
-    async findActiveStoreBySlug(tenantId: string, slug: string): Promise<{ store_id: string; name: string; slug: string; timezone: string } | null> {
+    async findActiveStoreBySlug(tenantId: string, slug: string): Promise<ActiveStorePublic | null> {
         const rows = await this.tenantDb.manager.query(
-            "SELECT store_id, name, slug, timezone FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1",
+            `SELECT store_id, name, slug, timezone, dine_in_enabled, pickup_enabled, delivery_enabled, shipping_amount
+             FROM stores WHERE tenant_id = $1 AND slug = $2 AND is_active = true LIMIT 1`,
             [tenantId, slug],
         );
-        return rows[0] ?? null;
+        if (!rows[0]) return null;
+        const hours = await this.tenantDb.manager.query(
+            `SELECT days, start_time::text AS start, end_time::text AS end
+             FROM store_hours WHERE tenant_id = $1 AND store_id = $2
+             ORDER BY days, start_time, end_time`,
+            [tenantId, rows[0].store_id],
+        );
+        return {
+            ...rows[0],
+            opening_hours: hours.map((row: { days: number; start: string; end: string }) => ({
+                days: row.days, start: row.start.slice(0, 5), end: row.end.slice(0, 5),
+            })),
+        };
     }
 
 }

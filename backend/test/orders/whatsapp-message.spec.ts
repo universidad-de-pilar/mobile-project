@@ -140,6 +140,84 @@ describe('buildWhatsappParts', () => {
     );
   });
 
+  describe('modalidades de entrega', () => {
+    it('debe agregar la modalidad y la mesa en En el local', () => {
+      const [part] = buildWhatsappParts(store, order({ delivery_mode: 'en_el_local', table_number: 'Mesa 5' }), [line('Agua')]);
+
+      expect(part.text).toBe(
+        'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nModalidad: En el local\nMesa: Mesa 5\n\n'
+        + '2 x Agua — $3.000,00\n\nTotal: $3.000,00',
+      );
+    });
+
+    it('debe agregar la modalidad Retiro sin datos de envio', () => {
+      const [part] = buildWhatsappParts(store, order({ delivery_mode: 'retiro' }), [line('Agua')]);
+
+      expect(part.text).toContain('\nModalidad: Retiro\n\n');
+      expect(part.text).not.toContain('Dirección:');
+      expect(part.text).not.toContain('Productos:');
+    });
+
+    it('debe incluir direccion, piso, telefono y el desglose cuando el envio tiene costo', () => {
+      const [part] = buildWhatsappParts(store, order({
+        total: '3500.00', delivery_mode: 'envio', shipping_amount: '500.00',
+        delivery: { address: 'Av. Santa Fe 1234', floor: 'Piso 3', phone: '11 2345-6789' },
+      }), [line('Agua 500 ml')]);
+
+      expect(part.text).toBe(
+        'Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nModalidad: Envío\nDirección: Av. Santa Fe 1234\n'
+        + 'Piso/Referencia: Piso 3\nTeléfono: 11 2345-6789\n\n2 x Agua 500 ml — $3.000,00\n\n'
+        + 'Productos: $3.000,00\nEnvío: $500,00\nTotal: $3.500,00',
+      );
+    });
+
+    it('debe omitir el piso si no existe y mostrar Envío gratis o a coordinar', () => {
+      const free = buildWhatsappParts(store, order({
+        total: '3000.00', delivery_mode: 'envio', shipping_amount: '0.00',
+        delivery: { address: 'Av. 1', floor: null, phone: '11 2345-6789' },
+      }), [line('Agua')])[0].text;
+      const toAgree = buildWhatsappParts(store, order({
+        total: '3000.00', delivery_mode: 'envio', shipping_amount: null,
+        delivery: { address: 'Av. 1', floor: null, phone: '11 2345-6789' },
+      }), [line('Agua')])[0].text;
+
+      expect(free).toContain('\nDirección: Av. 1\nTeléfono: 11 2345-6789\n');
+      expect(free).not.toContain('Piso/Referencia:');
+      expect(free).toContain('\n\nProductos: $3.000,00\nEnvío gratis\nTotal: $3.000,00');
+      expect(toAgree).toContain('\n\nProductos: $3.000,00\nEnvío: a coordinar con el local\nTotal: $3.000,00');
+    });
+
+    it('debe dividir un envio largo sin superar 1500 caracteres ni perder datos', () => {
+      const lines = Array.from({ length: 40 }, (_, i) =>
+        line(`Producto numero ${i + 1} ${'x'.repeat(50)}`, 1, '100.00', '100.00'),
+      );
+      const longOrder = order({
+        order_number: 999, customer_name: 'C'.repeat(50), note: 'N'.repeat(200), total: '4000.00',
+        payment_method: 'cash', delivery_mode: 'envio', shipping_amount: '500.00',
+        delivery: { address: 'A'.repeat(255), floor: 'F'.repeat(100), phone: '11 2345-6789' },
+      });
+
+      const parts = buildWhatsappParts({ name: 'L'.repeat(150), whatsapp_number: '+5491112345678' }, longOrder, lines);
+
+      expect(parts.length).toBeGreaterThan(1);
+      parts.forEach((p, i) => {
+        expect(p.text.length).toBeLessThanOrEqual(WHATSAPP_MAX_PART_CHARS);
+        expect(p.part).toBe(i + 1);
+        expect(p.total).toBe(parts.length);
+        expect(p.text.startsWith(`Pedido #999 — parte ${i + 1}/${parts.length}`)).toBe(true);
+      });
+      expect(parts[0].text).toContain(`Local: ${'L'.repeat(150)}`);
+      expect(parts[0].text).toContain(`Dirección: ${'A'.repeat(255)}`);
+      expect(parts[0].text).toContain(`Piso/Referencia: ${'F'.repeat(100)}`);
+      expect(parts[0].text).toContain('Teléfono: 11 2345-6789');
+      expect(parts[0].text).toContain(`Nota: ${'N'.repeat(200)}`);
+      const itemLines = parts.flatMap((p) => p.text.split('\n').filter((l) => /^\d+ x /.test(l)));
+      expect(itemLines).toEqual(lines.map((l) => `${l.quantity} x ${l.product_name} — $100,00`));
+      parts.slice(0, -1).forEach((p) => expect(p.text).not.toContain('Productos:'));
+      expect(parts[parts.length - 1].text.endsWith('Productos: $3.500,00\nEnvío: $500,00\nTotal: $4.000,00')).toBe(true);
+    });
+  });
+
   it('debe dividir en partes conservando la indentacion del hijo y de su opcion', () => {
     const combo = { ...line('Combo', 1, '100.00', '100.00'), line_type: 'product' as const, parent_line_number: null, line_number: 1 };
     const children = Array.from({ length: 60 }, (_, i) => ({

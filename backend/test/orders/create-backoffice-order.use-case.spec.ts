@@ -101,6 +101,8 @@ describe('CreateBackofficeOrderUseCase', () => {
     expect(tx.insertOrder).toHaveBeenCalledWith('t1', {
       store_id: 's1', order_number: 124, source_screen_id: null, customer_name: 'Ana', note: 'Sin hielo',
       total: '11500.00', payment_method: null, payment_status: 'pendiente', created_by: 'u1',
+      delivery_mode: 'en_el_local', table_number: null,
+      delivery_address: null, delivery_floor: null, delivery_phone: null, shipping_amount: null,
     });
     expect(tx.insertItems).toHaveBeenCalledWith('t1', 'o1', [
       { line_number: 1, line_type: 'product', parent_line_number: null, group_id: null, group_name: null, option_id: null, product_id: 'p1', product_name: 'Agua 500 ml', unit_price: '1500.00', quantity: 2 },
@@ -136,6 +138,38 @@ describe('CreateBackofficeOrderUseCase', () => {
     expect(tx.nextOrderNumber).not.toHaveBeenCalled();
     expect(tx.insertOrder).not.toHaveBeenCalled();
     expect(tx.insertItems).not.toHaveBeenCalled();
+  });
+
+  describe('entrega y horario del local', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it('el personal puede cargar una orden fuera del horario de atencion', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-08T15:00:00.000Z'));
+      orderRepository.findStoreById.mockResolvedValue({
+        ...store, opening_hours: [{ days: 31, start: '08:00', end: '12:00' }],
+      });
+
+      await expect(useCase.execute('t1', 'u1', {
+        store_id: 's1', items: [{ product_id: 'p1', quantity: 1 }],
+      })).resolves.toMatchObject({ order_number: 124 });
+    });
+
+    it('acepta los mismos campos de entrega y envio que el autopedido', async () => {
+      orderRepository.findStoreById.mockResolvedValue({
+        ...store, dine_in_enabled: true, delivery_enabled: true, shipping_amount: '250.00',
+      });
+
+      const result: any = await useCase.execute('t1', 'u1', {
+        store_id: 's1', items: [{ product_id: 'p1', quantity: 2 }],
+        delivery_mode: 'envio', delivery_address: 'Av. 1', delivery_phone: '11 2345-6789',
+      });
+
+      expect(result).toMatchObject({ delivery_mode: 'envio', shipping_amount: '250.00', total: '3250.00' });
+      expect(tx.insertOrder).toHaveBeenCalledWith('t1', expect.objectContaining({
+        delivery_mode: 'envio', delivery_address: 'Av. 1', delivery_floor: null, delivery_phone: '11 2345-6789',
+        shipping_amount: '250.00', created_by: 'u1',
+      }));
+    });
   });
 
   describe('disponibilidad por horario (reloj fijo)', () => {
