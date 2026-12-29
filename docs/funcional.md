@@ -1725,6 +1725,147 @@ Escenario: El personal ve y carga pedidos con modalidad y envío
 
 Nota: el envío se coordina fuera del sistema (no hay zonas, distancias ni repartidores). Los horarios usan la misma forma de franjas semanales que la disponibilidad de productos: sin franjas el local está siempre abierto y una franja no cruza la medianoche (se guarda en dos filas). El mensaje de WhatsApp de un pedido sin modalidad (anterior a esta historia) conserva exactamente el texto anterior.
 
+### HU-46 Tablero de pedidos, cocina y seguimiento
+
+Como empleado quiero ver los pedidos activos en un tablero por estado y en una pantalla de cocina para prepararlos más rápido, y como cliente quiero seguir mi pedido con un enlace para saber cuándo está listo.
+
+Requerimientos: sin RF asignado todavía. Agrega funcionalidad fuera de la tabla de requerimientos (solicitud de cambio de la entrega 3).
+
+Release: posterior al MVP (entrega 3, E3).
+
+```gherkin
+Escenario: El tablero muestra los pedidos activos de las últimas 24 horas
+  Dado un empleado con permiso orders:read y un local con pedidos en generada, en_preparacion, lista, entregada y cancelada
+  Cuando consulta GET /orders?store_id&view=board
+  Entonces recibe solo las órdenes activas (generada, en_preparacion, lista) creadas en las últimas 24 horas, de la más vieja a la más nueva
+  Y cada orden trae order_id, order_number, store_id, status, customer_name, note, total, delivery_mode, table_number, payment {method, status}, created_at, status_changed_at e items con line_number, line_type, parent_line_number, group_name, product_name y quantity
+  Y meta.total cuenta las órdenes activas de las últimas 24 horas y meta.older_active_count cuenta las activas más viejas
+  Y no incluye direcciones ni teléfonos de envío
+
+Escenario: La pestaña Órdenes abre en Tablero con Historial al lado
+  Dado un empleado que abre la pestaña Órdenes
+  Entonces ve el selector "Tablero" (elegido por defecto) e "Historial"
+  Cuando elige "Historial"
+  Entonces ve la lista de siempre (Hoy, Generadas, Todas, paginación, detalle, cobros y reembolsos) sin cambios
+  Y solo hay un sondeador activo por pantalla
+
+Escenario: El tablero muestra columnas, contadores y tarjetas completas
+  Dado un tablero con pedidos en los tres estados activos
+  Cuando se ve en pantalla ancha (web)
+  Entonces muestra las columnas Nuevos, En preparación y Listos lado a lado con sus contadores
+  Y en un teléfono las secciones se apilan sin scroll horizontal
+  Y cada tarjeta muestra número, tiempo transcurrido desde created_at ("Recién" debajo de un minuto; si no "hace 32 min" o "hace 1 h 10 min"), modalidad y mesa, nombre del cliente, estado del pago, ítems con opciones y combos indentados, nota y total
+  Y el botón del siguiente estado va primero a todo el ancho de la tarjeta y Cancelar y "Cobrado en efectivo" van en una fila debajo con menos peso visual, sin saltar de línea ni envolver texto a 360 px
+  Y Cancelar pide confirmación dentro de la tarjeta, en una fila que tampoco se parte a 360 px
+  Y muestra "Cobrado en efectivo" cuando el pago está pendiente
+  Y un botón principal del siguiente estado avanza la orden y una entregada o cancelada desaparece del tablero después de la respuesta
+  Y "Cobrado en efectivo" confirma el pago sin recargar la página
+  Y el tablero vacío muestra "No hay pedidos activos"
+
+Escenario: Sin permiso de actualización el tablero es de solo lectura
+  Dado un empleado sin orders:update
+  Cuando abre el tablero o la cocina
+  Entonces ve los pedidos y el aviso de solo lectura, sin botones de acción ni Cancelar
+  Y si la API responde 403 ve el estado "No tenés permiso para ver los pedidos"
+
+Escenario: Hay pedidos activos de hace más de 24 horas
+  Dado un tablero con older_active_count mayor a cero
+  Entonces ve el aviso "Hay N pedidos activos de hace más de 24 horas." con un enlace "Ver en Historial · Todas"
+  Cuando lo toca
+  Entonces se abre Historial con el filtro Todas seleccionado
+
+Escenario: Una acción no bloquea a las demás tarjetas y un 409 explica y relee
+  Dado un tablero con dos pedidos activos
+  Cuando se inicia una acción lenta en una tarjeta
+  Entonces la acción de la otra tarjeta se completa sin esperar a la primera
+  Y si el servidor responde 409 INVALID_STATUS_TRANSITION o INVALID_PAYMENT_TRANSITION la tarjeta explica que la orden o el pago ya cambió y el tablero se vuelve a pedir
+  Y si falla la red con tarjetas ya cargadas se conservan las tarjetas y aparece "Sin conexión · datos de hace X"
+  Y al volver la conexión el aviso desaparece
+
+Escenario: Una respuesta vieja de un sondeo no revive un estado ya cambiado
+  Dado un tablero con un sondeo en curso que traerá datos viejos
+  Cuando se completa una acción sobre un pedido antes de que llegue esa respuesta
+  Entonces la respuesta vieja se descarta y la tarjeta conserva el estado nuevo
+  Y si se cambia de local A→B→A con una respuesta vieja de A todavía en vuelo, esa respuesta se descarta y tampoco reinicia los contadores de secuencia: el siguiente refresco inmediato se aplica
+
+Escenario: El sondeo corre cada 15 s con la pantalla enfocada; oculto según el sonido
+  Dado el tablero o la cocina abiertos
+  Cuando pasan 15 segundos con la pantalla enfocada y la pestaña visible
+  Entonces se pide una actualización
+  Y si la pestaña queda oculta con el sonido apagado o bloqueado (o en nativo la app pasa a segundo plano) no hay sondeos
+  Y en web, mientras la pantalla sigue enfocada y el sonido está realmente encendido (estado "Sonido activado"), se sigue sondeando y el AudioContext sigue vivo con la pestaña oculta para avisar pedidos nuevos
+  Y al volver a visible se actualiza de inmediato, sin doble beep
+  Y los navegadores pueden demorar los temporizadores de una pestaña oculta hasta cerca de un minuto; no se compensa con workarounds
+
+Escenario: Cocina es el mismo tablero en pantalla completa
+  Dado un empleado con permiso orders:read
+  Cuando abre /admin/cocina
+  Entonces ve la misma pantalla de tablero sin barra de pestañas
+  Y en cualquier plataforma desde 720 dp de ancho ve tres columnas lado a lado; si no, secciones apiladas
+  Y ve número, tiempo sin "hace" ("32 min", "1 h 10 min", "Recién") en una sola línea sin envolver, modalidad y mesa, ítems, nota y el botón del siguiente estado con texto grande legible a 2 metros
+  Y con tres columnas los títulos Nuevos, En preparación y Listos quedan en una sola línea y alineados, también a 800 dp
+  Y no ve nombre del cliente, total, estado del pago ni Cancelar
+  Y tiene botones de sonido, pantalla completa (solo web) y Salir con el mismo tamaño legible del resto de la pantalla
+  Y si el usuario tiene varios locales puede cambiar de local
+  Y la pantalla se mantiene encendida mientras está abierta, sin fallar si la plataforma no lo soporta, se vuelve a pedir en web cuando la pestaña vuelve a visible (el navegador libera el wake lock al ocultarla) y se libera al salir
+
+Escenario: Aviso sonoro de pedidos nuevos
+  Dado el tablero o la cocina abiertos con el sonido encendido
+  Cuando llega el primer sondeo con pedidos de un local
+  Entonces no suena
+  Cuando llegan varios pedidos nuevos en estado generada en un mismo sondeo
+  Entonces suena una sola vez un beep de dos tonos (Web Audio en web, wav corto con expo-audio en Android)
+  Y una orden nueva que otra caja ya pasó a preparación o listo no suena y queda marcada como vista
+  Y los pedidos creados en este dispositivo no suenan
+  Y cambiar de local reinicia lo visto y la primera carga del nuevo local no suena
+  Y tras una falla de red los pedidos nuevos suenan una única vez al volver
+  Y en web, con la pestaña oculta y el sonido encendido, el sondeo y el AudioContext siguen activos y los pedidos nuevos suenan; al volver se refresca de inmediato sin repetir el beep
+  Y con el sonido apagado o bloqueado la pestaña oculta pausa el sondeo como siempre
+  Y el botón de sonido tiene estados "Sonido activado", "Sonido apagado" y "Activar sonido" cuando el navegador bloquea el audio
+  Y si el AudioContext pasa de suspendido a running por su cuenta (statechange), la etiqueta se actualiza sin tocar nada y el oyente se quita al liberar
+  Y la preferencia web se guarda en localStorage
+  Y al encender el sonido suena una vez como confirmación
+  Y al salir de la pantalla se liberan los recursos de audio
+
+Escenario: El cliente sigue su pedido con un enlace público
+  Dado un pedido creado desde el autopedido
+  Cuando la respuesta pública incluye tracking_url
+  Entonces la pantalla final muestra el bloque "Seguí tu pedido" con "Abrir seguimiento" y "Copiar enlace", también si el local no tiene WhatsApp
+  Y las órdenes guardadas antes de esta entrega, sin tracking_url, no muestran el bloque
+  Y el retorno de Mercado Pago no cambia
+
+Escenario: La página de seguimiento muestra número, estado, pasos, modalidad y local
+  Dado un cliente que abre /[tenantSlug]/[storeSlug]/pedido/[orderId]
+  Cuando consulta GET /public/orders/:orderId/tracking con X-Tenant-Slug
+  Entonces ve el número del pedido, el estado y el paso Recibido → En preparación → Listo → Entregado
+  Y para envío el tercer paso y el estado dicen "Listo para enviar"
+  Y ve la modalidad y mesa si corresponde y el nombre del local
+  Y no ve nombre del cliente, total ni datos personales
+  Y un pedido cancelado no muestra stepper y dice "Cancelado"
+  Y si el catálogo publicado existe usa su tema; si no, tokens neutros
+  Y cada cambio de estado se anuncia con cortesía (aria-live polite) para lectores de pantalla
+
+Escenario: Seguimiento con sondeo, estados especiales y errores
+  Dado un seguimiento cargado
+  Cuando pasan 15 segundos con la página visible y el pedido no está entregado ni cancelado
+  Entonces se vuelve a consultar el estado y se actualiza la pantalla
+  Y si la pestaña queda oculta o el pedido ya está entregado o cancelado no se sondea más
+  Y al volver a visible se actualiza de inmediato
+  Y si el enlace no existe, es de otro comercio o pasó el plazo de 7 días, la API responde 404 ORDER_NOT_FOUND y se ve "No encontramos este pedido"
+  Y después de un 404 no se vuelve a sondear
+  Y si el comercio está suspendido, la API responde 503 TENANT_SUSPENDED y se ve "Estamos en mantenimiento"
+  Y si falla la primera carga se ve un error con Reintentar
+  Y si falla un sondeo con datos cargados se conservan los datos y aparece "Sin conexión · datos de hace X"
+  Y la página funciona aunque falle el catálogo o el local esté inactivo
+
+Escenario: La pantalla del televisor no muestra pedidos listos
+  Dado el reproductor de pantalla del local reproduciendo su contenido
+  Cuando un pedido pasa a listo o entregado
+  Entonces el televisor sigue mostrando solo la lista de contenido configurada y no anuncia pedidos listos
+```
+
+Nota: el tablero, la cocina y el seguimiento no reemplazan al reproductor de pantalla: el televisor no muestra pedidos listos ni avisos de cocina. La API de tablero y seguimiento es de la entrega 3 y se documenta en `docs/api.md`. En web, con el sonido encendido el aviso de pedidos nuevos sigue activo con la pestaña oculta; los navegadores pueden demorar los temporizadores de una pestaña oculta hasta cerca de un minuto (se documenta, no se compensa con workarounds). En nativo el sondeo se pausa en segundo plano. "Recién" aplica debajo de un minuto; el tablero usa "hace X" y la cocina omite "hace".
+
 ## 9. Trazabilidad
 
-Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25), salvo RF-037, que fue **descartado por el usuario** por ser incompatible con el envío. Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice), HU-33 (medios y estado del pago), HU-44 (licencias manuales) y HU-45 (modalidades de entrega, envío y horarios del local) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.
+Todos los RF (RF-001 a RF-037) están cubiertos por al menos una historia (HU-01 a HU-25), salvo RF-037, que fue **descartado por el usuario** por ser incompatible con el envío. Cada historia lleva su release (R1 o R2) y coincide con la columna Release de `docs/requerimientos.xlsx`. HU-26 (métricas de ventas), HU-27 a HU-30 (panel root), HU-31 (personalización del catálogo público), HU-32 (crear órdenes desde el backoffice), HU-33 (medios y estado del pago), HU-44 (licencias manuales), HU-45 (modalidades de entrega, envío y horarios del local) y HU-46 (tablero de pedidos, cocina y seguimiento) todavía no tienen RF asignado y se registran como solicitudes de cambio. Los casos de prueba se vinculan en la matriz de trazabilidad de `docs/testing.md`.

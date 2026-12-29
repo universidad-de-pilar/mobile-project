@@ -9,6 +9,7 @@ import { PlaylistsController } from 'src/content/api/playlists.controller';
 import { ScreensController } from 'src/screens/api/screens.controller';
 import { StoresController } from 'src/stores/api/stores.controller';
 import { OrdersController } from 'src/orders/api/orders.controller';
+import { PublicOrderTrackingController } from 'src/orders/api/public-order-tracking.controller';
 import { TenantsController } from 'src/tenants/api/tenants.controller';
 import { EmployeesController } from 'src/employees/api/employees.controller';
 import { MetricsController } from 'src/metrics/api/metrics.controller';
@@ -144,6 +145,11 @@ describe('Permisos requeridos por ruta', () => {
   it('el estado público de pago no exige sesión ni permisos', () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, PublicOrderPaymentController.prototype.get)).toBe(true);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, PublicOrderPaymentController.prototype.get)).toBeUndefined();
+  });
+
+  it('el seguimiento público del pedido no exige sesión ni permisos', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, PublicOrderTrackingController.prototype.get)).toBe(true);
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, PublicOrderTrackingController.prototype.get)).toBeUndefined();
   });
 
   it('GET /tags exige products:read (el empleado lo tiene; no crea permiso nuevo)', () => {

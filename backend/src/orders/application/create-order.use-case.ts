@@ -3,6 +3,7 @@ import { CreateMercadoPagoCheckoutUseCase } from "src/payments/application/creat
 import { GetOfferedPaymentMethodsUseCase } from "src/payments/application/get-offered-payment-methods.use-case";
 import { paymentMethodNotOffered, paymentMethodRequired } from "src/payments/domain/payment.errors";
 import type { PaymentMethod } from "src/payments/domain/payment-status";
+import { webOrigin } from "src/tenants/domain/web-origin";
 import { resolveOrderDelivery, type DeliveryInput } from "../domain/order-delivery";
 import { buildWhatsappParts } from "../domain/whatsapp-message";
 import { storeNotFound } from "../domain/order.errors";
@@ -53,6 +54,7 @@ export class CreateOrderUseCase {
             this.orderRepository, tenantId, store, { ...input, payment_method: paymentMethod }, null, undefined, true,
         );
         const delivery = resolveOrderDelivery(store, input);
+        const trackingUrl = tenantSlug ? `${webOrigin(tenantSlug)}/${store.slug}/pedido/${order.order_id}` : null;
 
         // La orden ya quedo registrada: si MP falla, se cobra en el local y checkout_url es null (D5).
         const checkoutUrl = paymentMethod === "mercadopago" && tenantSlug
@@ -61,6 +63,7 @@ export class CreateOrderUseCase {
 
         return {
             ...order,
+            tracking_url: trackingUrl,
             checkout_url: checkoutUrl,
             whatsapp_parts: buildWhatsappParts(
                 store,
@@ -72,6 +75,7 @@ export class CreateOrderUseCase {
                         ? { address: delivery.delivery_address, floor: delivery.delivery_floor, phone: delivery.delivery_phone! }
                         : null,
                     shipping_amount: order.shipping_amount,
+                    tracking_url: trackingUrl,
                 },
                 order.items,
             ),

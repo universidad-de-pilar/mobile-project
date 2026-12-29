@@ -13,6 +13,7 @@ import {
 import { comparePrices, isValidCalendarDate, PRICE_RE, type ConditionalPrice } from '@/lib/price-rules';
 import { resolveTheme, type ThemeImages, type ThemeSpec } from '@/lib/theme';
 import { resolveTenantSlug } from '@/lib/tenant';
+import { normalizeTracking, type TrackingOrder } from '@/lib/tracking-rules';
 
 export type { ApiErrorDetail } from '@/lib/api-error';
 export { ApiError } from '@/lib/api-error';
@@ -215,6 +216,8 @@ export type OrderResponse = {
   payment: { method: PaymentMethod | null; status: PaymentStatus };
   /** URL del checkout de Mercado Pago; `null` si no aplica o si MP no pudo iniciarlo. */
   checkout_url: string | null;
+  /** Enlace público de seguimiento; ausente en respuestas y órdenes guardadas antes de la entrega 3. */
+  tracking_url?: string | null;
 };
 
 /** Detalle de un error con `details`: ver `api-error.ts`. */
@@ -566,6 +569,19 @@ export function createOrder(storeSlug: string, input: OrderInput): Promise<Order
 /** Estado público del pago de una orden, sin datos personales; lo consulta `done` al volver del checkout. */
 export function getPublicPaymentStatus(orderId: string): Promise<PublicPaymentStatus> {
   return request<PublicPaymentStatus>(`/public/orders/${encodeURIComponent(orderId)}/payment`);
+}
+
+/** Seguimiento público del pedido (sin nombre ni total); 404 ORDER_NOT_FOUND o 503 TENANT_SUSPENDED. */
+export async function getPublicOrderTracking(orderId: string, tenantSlug?: string | null): Promise<TrackingOrder> {
+  const raw = await send<unknown>(
+    `/public/orders/${encodeURIComponent(orderId)}/tracking`,
+    undefined,
+    false,
+    tenantSlug ?? resolveTenantSlug(),
+  );
+  const tracking = normalizeTracking(raw);
+  if (!tracking) throw new ApiError(500, null, 'Respuesta inválida del servidor.');
+  return tracking;
 }
 
 /** Medios que el comercio ofrece en el autopedido; Mercado Pago solo si está activo y conectado. */

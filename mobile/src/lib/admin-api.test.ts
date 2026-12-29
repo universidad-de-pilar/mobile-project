@@ -8,6 +8,7 @@ import {
   getOptionGroup,
   getOrder,
   getStore,
+  listBoardOrders,
   listOptionGroups,
   listOrders,
   listProducts,
@@ -456,6 +457,78 @@ describe('orders delivery fields API', () => {
     globalThis.fetch = respond(200, { ...oldSummary, items: [] }) as unknown as typeof fetch;
     const old = await getOrder('o1');
     expect(old).toMatchObject({ delivery_mode: null, table_number: null, shipping_amount: null, delivery: null });
+  });
+
+  it('listBoardOrders pide view=board, normaliza ítems y pago y descarta estados no activos', async () => {
+    const fetchMock = respond(200, {
+      data: [
+        {
+          order_id: 'o1',
+          order_number: 12,
+          store_id: 's1',
+          status: 'en_preparacion',
+          customer_name: 'Ana',
+          note: null,
+          total: '1500.00',
+          delivery_mode: 'en_el_local',
+          table_number: '4',
+          payment: { method: 'cash', status: 'pendiente' },
+          created_at: '2026-12-29T12:00:00.000Z',
+          status_changed_at: '2026-12-29T12:05:00.000Z',
+          items: [
+            { line_number: 1, line_type: 'product', parent_line_number: null, group_name: null, product_name: 'Café', quantity: 2 },
+            { line_number: 2, line_type: 'option', parent_line_number: 1, group_name: 'Leche', product_name: 'Deslactosada', quantity: 2 },
+          ],
+        },
+        { order_id: 'o2', order_number: 13, store_id: 's1', status: 'entregada', items: [] },
+        {
+          order_id: 'o3',
+          order_number: 14,
+          store_id: 's1',
+          status: 'generada',
+          customer_name: null,
+          note: 'Sin azúcar',
+          total: '3500.00',
+          delivery_mode: 'otro',
+          table_number: null,
+          payment: { method: 'raro', status: 'raro' },
+          created_at: '2026-12-29T12:10:00.000Z',
+          items: 'no-es-lista',
+        },
+      ],
+      meta: { total: 2, older_active_count: 3 },
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await listBoardOrders('s1');
+
+    const path = pathOf(fetchMock.mock.calls[0][0]);
+    expect(path).toContain('/orders?');
+    expect(path).toContain('store_id=s1');
+    expect(path).toContain('view=board');
+    expect(result.meta).toEqual({ total: 2, older_active_count: 3 });
+    expect(result.data.map((o) => o.order_id)).toEqual(['o1', 'o3']);
+    expect(result.data[0]).toMatchObject({
+      status: 'en_preparacion',
+      delivery_mode: 'en_el_local',
+      table_number: '4',
+      status_changed_at: '2026-12-29T12:05:00.000Z',
+      payment: { method: 'cash', status: 'pendiente' },
+    });
+    expect(result.data[0].items).toHaveLength(2);
+    expect(result.data[0].items[1]).toMatchObject({ line_type: 'option', parent_line_number: 1, group_name: 'Leche' });
+    expect(result.data[1]).toMatchObject({
+      note: 'Sin azúcar',
+      delivery_mode: null,
+      payment: { method: null, status: null },
+      status_changed_at: '2026-12-29T12:10:00.000Z',
+      items: [],
+    });
+  });
+
+  it('listBoardOrders completa metadatos ausentes', async () => {
+    globalThis.fetch = respond(200, { data: [] }) as unknown as typeof fetch;
+    expect((await listBoardOrders('s1')).meta).toEqual({ total: 0, older_active_count: 0 });
   });
 
   it('createOrder envía los campos de entrega y normaliza la orden creada', async () => {

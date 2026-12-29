@@ -28,6 +28,7 @@ function Tab({ label, active, onPress }: { label: string; active: boolean; onPre
     <Pressable
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
+      aria-selected={active}
       onPress={onPress}
       {...focusProps}
       style={[styles.tab, active && styles.tabActive, ringStyle]}

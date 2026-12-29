@@ -57,6 +57,7 @@ import {
 import { formatCents } from '@/lib/format-price';
 import { invalidOptionsMessage } from '@/lib/option-rules';
 import { saveLastOrder } from '@/lib/last-order';
+import { markOwnOrder } from '@/lib/own-orders';
 import { loadSourceScreen } from '@/lib/source-screen';
 import { buildOrderInput, MAX_NAME, MAX_NOTE } from '@/lib/order-rules';
 import { shouldRedirectToCheckout } from '@/lib/checkout-rules';
@@ -234,6 +235,7 @@ export default function ConfirmScreen() {
         return;
       }
       const order = await createOrder(storeSlug, { ...input, ...delivery.payload });
+      markOwnOrder(order.order_id);
       saveLastOrder(storeSlug, order);
       // Checkout online: solo web, misma pestaña; el retorno de MP cae en done y sessionStorage sobrevive (E3-5).
       if (Platform.OS === 'web' && shouldRedirectToCheckout(order)) {

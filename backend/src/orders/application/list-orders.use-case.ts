@@ -8,6 +8,7 @@ import { OrderStatus } from "../domain/order-status";
 
 export interface ListOrdersQuery {
     store_id: string;
+    view?: 'board';
     status?: OrderStatus;
     payment_status?: PaymentStatus;
     from?: string;
@@ -29,6 +30,11 @@ export class ListOrdersUseCase {
     async execute(tenantId: string, query: ListOrdersQuery, userId: string){
         if (!(await this.tenantRepository.isStoreOfTenant(tenantId, query.store_id))
             || !(await canAccessStore(this.tenantRepository, tenantId, userId, query.store_id))) throw storeNotFound();
+
+        if (query.view === 'board') {
+            const { rows, older_active_count } = await this.orderRepository.listBoard(tenantId, query.store_id);
+            return { data: rows, meta: { total: rows.length, older_active_count } };
+        }
 
         const page = query.page ?? 1;
         const limit = query.limit ?? 20;

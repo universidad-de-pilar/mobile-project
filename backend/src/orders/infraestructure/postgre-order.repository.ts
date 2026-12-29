@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from "typeorm";
 import type { SqlExecutor } from "src/db/unit-of-work";
 import { OrderStatus } from "../domain/order-status";
 import {
-    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderCategorySlot, OrderChildProduct, OrderCombo, OrderDetail, OrderListFilter, OrderOption, OrderPriceSlot, OrderProduct, OrderProductOptionGroup, OrderProductPrice, OrderProductSlot, OrderSlotItemAssignment, OrderStore, OrderSummary,
+    IOrderRepository, IOrderTransaction, NewOrder, NewOrderItem, OrderBoardRow, OrderCategorySlot, OrderChildProduct, OrderCombo, OrderDetail, OrderListFilter, OrderOption, OrderPriceSlot, OrderProduct, OrderProductOptionGroup, OrderProductPrice, OrderProductSlot, OrderSlotItemAssignment, OrderStore, OrderSummary, OrderTracking,
 } from "../domain/order.repository";
 
 class PostgreOrderTransaction implements IOrderTransaction {
@@ -289,6 +289,65 @@ export class PostgreOrderRepository implements IOrderRepository {
             [...params, filter.limit, filter.offset],
         );
         return { rows, total };
+    }
+
+    async listBoard(tenantId: string, storeId: string): Promise<{ rows: OrderBoardRow[]; older_active_count: number }> {
+        const rows: OrderBoardRow[] = await this.dataSource.query(
+            `SELECT o.order_id, o.order_number, o.store_id, o.status, o.customer_name, o.note, o.total,
+                    o.delivery_mode, o.table_number,
+                    json_build_object('method', o.payment_method, 'status', o.payment_status) AS payment,
+                    o.created_at, o.status_changed_at,
+                    COALESCE((SELECT json_agg(json_build_object(
+                                        'line_number', i.line_number,
+                                        'line_type', i.line_type,
+                                        'parent_line_number', i.parent_line_number,
+                                        'group_name', i.group_name,
+                                        'product_name', i.product_name,
+                                        'quantity', i.quantity
+                                    ) ORDER BY i.line_number)
+                              FROM order_items i
+                              WHERE i.tenant_id = o.tenant_id AND i.order_id = o.order_id), '[]'::json) AS items
+             FROM orders o
+             WHERE o.tenant_id = $1 AND o.store_id = $2
+               AND o.status IN ('generada', 'en_preparacion', 'lista')
+               AND o.created_at >= now() - interval '24 hours'
+             ORDER BY o.created_at ASC, o.order_id ASC`,
+            [tenantId, storeId],
+        );
+        const [{ older_active_count }] = await this.dataSource.query(
+            `SELECT count(*)::int AS older_active_count
+             FROM orders o
+             WHERE o.tenant_id = $1 AND o.store_id = $2
+               AND o.status IN ('generada', 'en_preparacion', 'lista')
+               AND o.created_at < now() - interval '24 hours'`,
+            [tenantId, storeId],
+        );
+        return { rows, older_active_count };
+    }
+
+    async findTracking(tenantId: string, orderId: string): Promise<OrderTracking | null> {
+        // Sin filtro de local activo: el seguimiento sigue disponible aunque el local se desactive.
+        const rows = await this.dataSource.query(
+            `SELECT o.order_number, o.status, o.delivery_mode, o.table_number,
+                    s.name AS store_name, s.slug AS store_slug, t.name AS tenant_name
+             FROM orders o
+             JOIN stores s ON s.store_id = o.store_id AND s.tenant_id = o.tenant_id
+             JOIN tenants t ON t.tenant_id = o.tenant_id
+             WHERE o.tenant_id = $1 AND o.order_id = $2
+               AND o.created_at >= now() - interval '7 days'
+             LIMIT 1`,
+            [tenantId, orderId],
+        );
+        const row = rows[0];
+        if (!row) return null;
+        return {
+            order_number: row.order_number,
+            status: row.status,
+            delivery_mode: row.delivery_mode,
+            table_number: row.table_number,
+            store: { name: row.store_name, slug: row.store_slug },
+            tenant: { name: row.tenant_name },
+        };
     }
 
     async findById(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderDetail | null> {

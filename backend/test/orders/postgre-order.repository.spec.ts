@@ -298,6 +298,76 @@ describe('PostgreOrderRepository', () => {
     });
   });
 
+  describe('listBoard', () => {
+    it('consulta solo activas de las ultimas 24 horas con items anidados y cuenta las anteriores', async () => {
+      const row = {
+        order_id: 'o1', order_number: 1, store_id: 's1', status: 'generada', customer_name: 'Ana', note: null,
+        total: '3500.00', delivery_mode: 'en_el_local', table_number: 'Mesa 1',
+        payment: { method: 'cash', status: 'pendiente' }, created_at: new Date(), status_changed_at: new Date(),
+        items: [{ line_number: 1, line_type: 'product', parent_line_number: null, group_name: null, product_name: 'Agua', quantity: 2 }],
+      };
+      dataSource.query.mockResolvedValueOnce([row]).mockResolvedValueOnce([{ older_active_count: 2 }]);
+
+      const result = await repository.listBoard('t1', 's1');
+
+      expect(result).toEqual({ rows: [row], older_active_count: 2 });
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(params).toEqual(['t1', 's1']);
+      expect(sql).toContain("o.status IN ('generada', 'en_preparacion', 'lista')");
+      expect(sql).toContain("o.created_at >= now() - interval '24 hours'");
+      expect(sql).toContain('ORDER BY o.created_at ASC, o.order_id ASC');
+      expect(sql).toContain("json_build_object('method', o.payment_method, 'status', o.payment_status) AS payment");
+      expect(sql).toContain("'line_type', i.line_type");
+      expect(sql).toContain("'group_name', i.group_name");
+      expect(sql).toContain("'product_name', i.product_name");
+      expect(sql).toContain('ORDER BY i.line_number');
+      expect(sql).toContain('i.tenant_id = o.tenant_id');
+      expect(sql).not.toContain('unit_price');
+      expect(sql).not.toContain('line_total');
+      expect(sql).not.toContain('delivery_address');
+      expect(sql).not.toContain('delivery_floor');
+      expect(sql).not.toContain('delivery_phone');
+      const [countSql, countParams] = dataSource.query.mock.calls[1];
+      expect(countSql).toContain("o.status IN ('generada', 'en_preparacion', 'lista')");
+      expect(countSql).toContain("o.created_at < now() - interval '24 hours'");
+      expect(countSql).toContain('count(*)::int AS older_active_count');
+      expect(countParams).toEqual(['t1', 's1']);
+    });
+  });
+
+  describe('findTracking', () => {
+    it('filtra por tenant y ventana de 7 dias, sin exigir local activo, y arma store y tenant', async () => {
+      dataSource.query.mockResolvedValueOnce([{
+        order_number: 12, status: 'en_preparacion', delivery_mode: 'retiro', table_number: null,
+        store_name: 'Palermo', store_slug: 'palermo', tenant_name: 'UNPILAR',
+      }]);
+
+      const tracking = await repository.findTracking('t1', 'o1');
+
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(params).toEqual(['t1', 'o1']);
+      expect(sql).toContain('o.tenant_id = $1 AND o.order_id = $2');
+      expect(sql).toContain("o.created_at >= now() - interval '7 days'");
+      expect(sql).toContain('JOIN stores s ON s.store_id = o.store_id AND s.tenant_id = o.tenant_id');
+      expect(sql).toContain('JOIN tenants t ON t.tenant_id = o.tenant_id');
+      expect(sql).not.toContain('is_active');
+      expect(sql).not.toContain('customer_name');
+      expect(sql).not.toContain('note');
+      expect(sql).not.toContain('total');
+      expect(sql).not.toContain('payment_');
+      expect(tracking).toEqual({
+        order_number: 12, status: 'en_preparacion', delivery_mode: 'retiro', table_number: null,
+        store: { name: 'Palermo', slug: 'palermo' }, tenant: { name: 'UNPILAR' },
+      });
+    });
+
+    it('debe devolver null si no hay fila', async () => {
+      dataSource.query.mockResolvedValueOnce([]);
+
+      await expect(repository.findTracking('t1', 'o1')).resolves.toBeNull();
+    });
+  });
+
   describe('findById', () => {
     it('debe devolver el pago anidado con sus seis campos', async () => {
       dataSource.query.mockResolvedValueOnce([{ order_id: 'o1', payment: { method: 'cash', status: 'pendiente' } }]);

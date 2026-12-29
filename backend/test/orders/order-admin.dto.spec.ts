@@ -26,4 +26,16 @@ describe('ListOrdersQueryDto', () => {
 
     expect(dto.payment_status).toBeUndefined();
   });
+
+  it('debe aceptar view=board y rechazar cualquier otro valor', async () => {
+    await expect(validate({ store_id, view: 'board' })).resolves.toMatchObject({ view: 'board' });
+    await expect(validate({ store_id, view: 'kds' })).rejects.toMatchObject({ status: 400 });
+    await expect(validate({ store_id, view: '' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('con view=board ignora filtros y paginacion aunque lleguen invalidos', async () => {
+    const dto: any = await validate({ store_id, view: 'board', status: 'x', page: 'x', limit: 999 });
+
+    expect(dto).toMatchObject({ store_id, view: 'board' });
+  });
 });

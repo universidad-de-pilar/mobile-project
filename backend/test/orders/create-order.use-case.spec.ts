@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { CreateOrderUseCase } from 'src/orders/application/create-order.use-case';
 
 describe('CreateOrderUseCase', () => {
+  const originalTemplate = process.env.WEB_ORIGIN_TEMPLATE;
   const store = { store_id: 's1', name: 'Palermo', slug: 'palermo', whatsapp_number: '+5491112345678', timezone: 'America/Argentina/Buenos_Aires' };
   const createdAt = new Date('2026-11-02T15:30:00.000Z');
   const tx = {
@@ -27,8 +28,14 @@ describe('CreateOrderUseCase', () => {
   const agua = { product_id: 'p1', category_id: 'c1', name: 'Agua 500 ml', price: '1500.00', sold_out: false };
   const sandwich = { product_id: 'p2', category_id: 'c1', name: 'Sándwich', price: '8500.00', sold_out: false };
 
+  afterAll(() => {
+    if (originalTemplate === undefined) delete process.env.WEB_ORIGIN_TEMPLATE;
+    else process.env.WEB_ORIGIN_TEMPLATE = originalTemplate;
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.WEB_ORIGIN_TEMPLATE = 'http://localhost:8081/{slug}';
     orderRepository.findStoreBySlug.mockResolvedValue(store);
     offeredMethods.execute.mockResolvedValue(['cash']);
     tx.findProducts.mockResolvedValue([agua, sandwich]);
@@ -258,6 +265,19 @@ describe('CreateOrderUseCase', () => {
     expect(result.whatsapp_parts).toEqual([]);
   });
 
+  it('debe devolver tracking_url aun sin WhatsApp y agregarlo a la introduccion', async () => {
+    const withWhatsapp = await useCase.execute('t1', 'palermo', dto(), 'local1');
+    orderRepository.findStoreBySlug.mockResolvedValue({ ...store, whatsapp_number: null });
+    const withoutWhatsapp = await useCase.execute('t1', 'palermo', dto({ payment_method: 'cash' }), 'local1');
+
+    expect(withWhatsapp.tracking_url).toBe('http://localhost:8081/local1/palermo/pedido/o1');
+    expect(withoutWhatsapp.tracking_url).toBe('http://localhost:8081/local1/palermo/pedido/o1');
+    expect(withoutWhatsapp.whatsapp_parts).toEqual([]);
+    expect(withWhatsapp.whatsapp_parts[0].text).toContain(
+      '\nSeguimiento: http://localhost:8081/local1/palermo/pedido/o1\n\n2 x Agua 500 ml',
+    );
+  });
+
   describe('entrega, envio y horario del local', () => {
     afterEach(() => jest.useRealTimers());
 
@@ -318,7 +338,8 @@ describe('CreateOrderUseCase', () => {
       }));
       expect(result.whatsapp_parts[0].text).toBe(
         'Pedido #123\nLocal: Palermo\nCliente: Ana\nPago: Mercado Pago\nModalidad: Envío\nDirección: Av. Santa Fe 1234\n'
-        + 'Piso/Referencia: Piso 3\nTeléfono: 11 2345-6789\n\n2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\n'
+        + 'Piso/Referencia: Piso 3\nTeléfono: 11 2345-6789\nSeguimiento: http://localhost:8081/local1/palermo/pedido/o1\n\n'
+        + '2 x Agua 500 ml — $3.000,00\n1 x Sándwich — $8.500,00\n\n'
         + 'Productos: $11.500,00\nEnvío: $500,00\nTotal: $12.000,00',
       );
     });

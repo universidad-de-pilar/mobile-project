@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -27,10 +28,12 @@ const POLL_TIMEOUT_MS = 60000;
 
 export default function DoneScreen() {
   const { tenantSlug, storeSlug } = useLocalSearchParams<{ tenantSlug: string; storeSlug: string }>();
-  const { colors, fonts, theme } = useCatalogTokens();
+  const { colors, fonts, shapes, theme } = useCatalogTokens();
   const [order] = useState(() => loadLastOrder(storeSlug));
   const [opened, setOpened] = useState<number[]>([]);
   const [failed, setFailed] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [trackingFailed, setTrackingFailed] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus | null>(order?.payment?.status ?? null);
   const [chargeStatus, setChargeStatus] = useState<ChargeStatus | null>(null);
 
@@ -87,6 +90,29 @@ export default function DoneScreen() {
     Linking.openURL(order.whatsapp_parts[index].url).then(
       () => setOpened((cur) => [...new Set([...cur, index])]),
       () => setFailed(true),
+    );
+  };
+
+  // Órdenes guardadas antes de esta entrega no traen el enlace de seguimiento.
+  const trackingUrl = typeof order.tracking_url === 'string' && order.tracking_url ? order.tracking_url : null;
+
+  const openTracking = () => {
+    if (!trackingUrl) return;
+    setTrackingFailed(false);
+    Linking.openURL(trackingUrl).catch(() => setTrackingFailed(true));
+  };
+
+  const copyTracking = () => {
+    if (!trackingUrl) return;
+    Clipboard.setStringAsync(trackingUrl).then(
+      () => {
+        setLinkCopied(true);
+        setTrackingFailed(false);
+      },
+      () => {
+        setLinkCopied(false);
+        setTrackingFailed(true);
+      },
     );
   };
 
@@ -163,6 +189,38 @@ export default function DoneScreen() {
             </View>
           ) : null}
           <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>{message}</Text>
+          {trackingUrl ? (
+            <View
+              style={[
+                styles.tracking,
+                { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shapes.feedback },
+              ]}
+            >
+              <Text
+                accessibilityRole="header"
+                style={[styles.trackingTitle, { color: colors.ink, fontFamily: fonts.subtitle }]}
+              >
+                Seguí tu pedido
+              </Text>
+              <Text style={[styles.message, { color: colors.muted, fontFamily: fonts.body }]}>
+                Mirá en qué estado está sin tener que escribirnos.
+              </Text>
+              <View style={styles.trackingActions}>
+                <Button title="Abrir seguimiento" fullWidth onPress={openTracking} />
+                <Button title="Copiar enlace" variant="secondary" fullWidth onPress={copyTracking} />
+              </View>
+              {linkCopied ? (
+                <Text accessibilityRole="alert" style={[styles.trackingNote, { color: colors.successText, fontFamily: fonts.medium }]}>
+                  Enlace copiado
+                </Text>
+              ) : null}
+              {trackingFailed ? (
+                <Text accessibilityRole="alert" style={[styles.error, { color: colors.dangerText, fontFamily: fonts.medium }]}>
+                  No pudimos completar la acción. Intentá nuevamente.
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
           {failed ? (
             <Text accessibilityRole="alert" style={[styles.error, { color: colors.dangerText, fontFamily: fonts.medium }]}>
               No pudimos abrir WhatsApp. Intentá nuevamente.
@@ -202,6 +260,18 @@ const styles = StyleSheet.create({
   number: { fontSize: Typography.display },
   delivery: { alignItems: 'center', gap: 2 },
   message: { fontSize: Typography.bodyLarge, textAlign: 'center' },
+  tracking: {
+    width: '100%',
+    maxWidth: 440,
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
+    padding: Spacing.lg,
+    borderWidth: 1,
+  },
+  trackingTitle: { fontSize: Typography.subtitle, textAlign: 'center' },
+  trackingActions: { width: '100%', gap: Spacing.sm, marginTop: Spacing.xs },
+  trackingNote: { fontSize: Typography.body, textAlign: 'center' },
   paymentState: { alignItems: 'center', gap: Spacing.xs },
   paymentTitle: { fontSize: Typography.bodyLarge, textAlign: 'center' },
   error: { fontSize: Typography.body, textAlign: 'center' },

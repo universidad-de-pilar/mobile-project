@@ -1282,6 +1282,7 @@ Un pedido con combos tiene tres niveles: la línea `product` del combo, una lín
 | Parámetro | Regla |
 | --- | --- |
 | `store_id` | UUID, obligatorio |
+| `view` | opcional; único valor admitido `board` (cualquier otro da 400). Ver tablero abajo |
 | `status` | opcional: `generada`, `en_preparacion`, `lista`, `entregada` o `cancelada` |
 | `payment_status` | opcional: `pendiente`, `confirmado`, `a_reembolsar` o `reembolsado` |
 | `from`, `to` | opcionales, ISO 8601 (`from` inclusive, `to` exclusivo) |
@@ -1297,6 +1298,40 @@ Un pedido con combos tiene tres niveles: la línea `product` del combo, una lín
 
 Lista vacía: `{ "data": [], "meta": { "page": 1, "limit": 20, "total": 0 } }` (el cliente muestra "aún no hay órdenes").
 - Errores: 400 `status` o `payment_status` desconocido, fecha inválida o `limit` fuera de rango; 404 `STORE_NOT_FOUND`.
+
+#### Tablero operativo (`view=board`)
+
+Con `view=board` el endpoint devuelve el tablero del local y **ignora** el resto de los filtros y la paginación (`status`, `payment_status`, `from`, `to`, `page`, `limit`); con `view=board` esos parámetros no se validan. Mantiene el permiso `orders:read` y los mismos controles de local (`404 STORE_NOT_FOUND` si no es del tenant o no está asignado al empleado). No pagina.
+
+- Incluye las órdenes del local en estado `generada`, `en_preparacion` o `lista` creadas dentro de las últimas 24 horas (`created_at >= ahora - 24 h`).
+- Orden fijo: `created_at` ascendente y, a igual instante, `order_id` ascendente.
+- `older_active_count` cuenta las órdenes activas del local (`generada`, `en_preparacion` o `lista`) anteriores a esa ventana (`created_at < ahora - 24 h`); no se incluyen en `data`. `total` es la cantidad de órdenes de `data`.
+- Cada orden del tablero **no** expone dirección, piso, teléfono ni precios unitarios:
+
+```json
+{
+  "data": [
+    {
+      "order_id": "f0a1…", "order_number": 123, "store_id": "9d3e…", "status": "generada",
+      "customer_name": "Ana", "note": "Sin hielo", "total": "3500.00",
+      "delivery_mode": "en_el_local", "table_number": "Mesa 5",
+      "payment": { "method": "cash", "status": "pendiente" },
+      "created_at": "2026-12-29T15:30:00.000Z", "status_changed_at": "2026-12-29T15:30:00.000Z",
+      "items": [
+        { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
+          "product_name": "Agua 500 ml", "quantity": 2 },
+        { "line_number": 2, "line_type": "option", "parent_line_number": 1, "group_name": "Tamaño",
+          "product_name": "Grande", "quantity": 2 }
+      ]
+    }
+  ],
+  "meta": { "total": 1, "older_active_count": 2 }
+}
+```
+
+`items` va en orden `line_number` (depth-first, igual que el detalle) y conserva la jerarquía con `line_type`, `parent_line_number` y `group_name`; no incluye `unit_price`, `line_total`, `option_id` ni `product_id`. `total` viaja como cadena y `created_at`/`status_changed_at` como instantes ISO 8601. Tablero vacío: `{ "data": [], "meta": { "total": 0, "older_active_count": 0 } }`.
+
+- Errores: 400 `view` distinto de `board` o `store_id` no UUID; 403 sin `orders:read`; 404 `STORE_NOT_FOUND`.
 
 ### 9.2 `GET /orders/:orderId`
 - Permiso: `orders:read`. RF-031. Respuesta 200: `Order`. Errores: 404.
@@ -1712,6 +1747,7 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
   "shipping_amount": "500.00",
   "total": "6000.00",
   "payment": { "method": "cash", "status": "pendiente" },
+  "tracking_url": "https://mostrador.io/local1/palermo/pedido/f0a1…",
   "checkout_url": null,
   "created_at": "2026-11-02T15:30:00.000Z",
   "items": [ { "line_number": 1, "line_type": "product", "parent_line_number": null, "group_name": null,
@@ -1768,6 +1804,8 @@ La línea `combo_child` lleva el `product_id` del hijo, el nombre snapshot, el `
 `payment` refleja lo guardado: `method` es el medio elegido (o `null` si el comercio no ofrece ninguno) y `status` arranca en `pendiente`. Cuando hay un medio, el WhatsApp muestra la línea `Pago: Efectivo` o `Pago: Mercado Pago`; sin medio, la línea se omite y el pedido se cobra en el local.
 
 `delivery_mode` es el modo resuelto para la orden (el enviado o el inferido según las reglas de la sección 1.10). `table_number` solo viaja con `en_el_local`; `shipping_amount` es el snapshot del local (`"0.00"`, un monto mayor a `0` o `null` para coordinar) o `null` en los demás modos. La respuesta pública no devuelve los campos de envío como datos estructurados: el cliente ya los conoce y solo se usan para armar el mensaje de WhatsApp. `location` está descartado y no se guarda.
+
+`tracking_url` (entrega 3) es el enlace público de seguimiento del pedido: origen web del tenant (según `WEB_ORIGIN_TEMPLATE`) + `/` + slug del local + `/pedido/` + `order_id`, por ejemplo `https://mostrador.io/local1/palermo/pedido/f0a1…`. Está siempre presente, aunque el local no tenga WhatsApp; el alta desde el backoffice (`POST /orders`) no lo incluye.
 
 `checkout_url` (HU-33, entrega 3) es la URL del checkout de Mercado Pago cuando el medio es `mercadopago` y Mercado Pago creó la orden; en cualquier otro caso es `null` (efectivo, sin medio, Mercado Pago no conectado/sin secreto o Mercado Pago caído al crear). La orden queda **siempre** en `generada` con el pago `pendiente`; el pago se confirma recién con el webhook o el estado público (11.2/11.3). Si `checkout_url` es `null`, el cliente paga en el local.
 
@@ -1832,6 +1870,7 @@ Mesa: Mesa 5                     <- solo en la parte 1 y solo si hay table_numbe
 Dirección: Av. Santa Fe 1234     <- solo en la parte 1, con modalidad Envío
 Piso/Referencia: Piso 3          <- solo en la parte 1, con Envío y solo si hay piso/referencia
 Teléfono: 11 2345-6789           <- solo en la parte 1, con modalidad Envío
+Seguimiento: https://mostrador.io/local1/palermo/pedido/f0a1…  <- solo en la parte 1; tracking_url del pedido
                                  <- línea en blanco
 2 x Agua 500 ml — $3.000,00      <- una línea por ítem: "{cantidad} x {nombre} — {line_total}"
   + Grande ×2 — $1.000,00        <- hija con recargo: "  + {nombre} ×{cantidad} — {line_total}" (F5-N2)
@@ -1846,14 +1885,14 @@ Envío: $500,00                   <- "$500,00", "Envío gratis" (0) o "Envío: a
 Total: $9.350,00                 <- solo en la última parte
 ```
 
-Las órdenes sin `delivery_mode` (anteriores a la entrega 2) conservan exactamente el texto anterior, con la línea `Total` como único cierre. Las órdenes con modalidad agregan la línea `Modalidad`, la `Mesa` si existe y, en `envio`, `Dirección`, `Piso/Referencia` (si hay) y `Teléfono`; además, solo en `envio`, el cierre desglosa `Productos`, `Envío` y `Total`.
+Las órdenes sin `delivery_mode` (anteriores a la entrega 2) conservan exactamente el texto anterior, con la línea `Total` como único cierre. Las órdenes con modalidad agregan la línea `Modalidad`, la `Mesa` si existe y, en `envio`, `Dirección`, `Piso/Referencia` (si hay) y `Teléfono`; además, solo en `envio`, el cierre desglosa `Productos`, `Envío` y `Total`. El alta pública agrega siempre `Seguimiento: <tracking_url>` como última línea de la introducción (solo en la parte 1); el texto no se modifica si el pedido no tiene `tracking_url`.
 
 Reglas de división:
 
 1. Límite: `WHATSAPP_MAX_PART_CHARS` (1500), medido en caracteres del texto sin codificar, **incluido** el encabezado y los saltos de línea.
 2. Si el texto completo cabe en 1500 caracteres sale una sola parte con encabezado `Pedido #123`.
 3. Si no cabe, se prueba con M = 2, 3, ... partes y se toma el primer M para el que el reparto resulta en M partes como máximo. Cada parte lleva el encabezado `Pedido #123 — parte i/M`, que cuenta dentro de su límite.
-4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, la introducción (local, cliente, nota, pago, modalidad y datos de entrega) y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem.** Con la introducción más larga, ninguna parte supera los 1500 caracteres y no se pierde ningún dato: la introducción y los datos de entrega van solo en la parte 1 y el cierre (la línea `Total` o el desglose `Productos`/`Envío`/`Total`) va solo al final de la última parte; si no entra, abre una parte nueva.
+4. El reparto es voraz y ordenado: se llena la parte 1 con el encabezado, la introducción (local, cliente, nota, pago, modalidad, datos de entrega y seguimiento) y los ítems que entren; la línea de un ítem que no entra pasa **completa** a la parte siguiente. **Nunca se corta una línea de ítem ni la línea `Seguimiento`.** Con la introducción más larga, ninguna parte supera los 1500 caracteres y no se pierde ningún dato: la introducción y los datos de entrega van solo en la parte 1 y el cierre (la línea `Total` o el desglose `Productos`/`Envío`/`Total`) va solo al final de la última parte; si no entra, abre una parte nueva. La URL de seguimiento tampoco se parte con los campos en su largo máximo.
 5. Las líneas de opción van indentadas con dos espacios bajo su producto (`+` y la cantidad si el recargo es mayor que 0, `·` si es 0) y son líneas propias: si no entran, pasan completas a la parte siguiente como cualquier ítem. Las líneas `combo_child` van indentadas dos espacios bajo su combo con `{cantidad} x {nombre} — {line_total}` (el total de cada hijo es su recargo × cantidad, `$0,00` si está incluido) y las opciones de un hijo suman dos espacios más. Un pedido con combos genera más partes.
 6. `url` = `https://wa.me/<numero sin "+">?text=<encodeURIComponent(text)>`, por ejemplo número `+5491112345678` da `https://wa.me/5491112345678?text=...`. Tildes, `&` y saltos de línea quedan codificados.
 7. El sistema no puede confirmar que el cliente envió las partes; el pedido queda `generada` hasta que el local lo cambie.
@@ -1878,6 +1917,27 @@ Reglas de división:
 - **No se confía en el cuerpo**: se re-consulta `GET https://api.mercadopago.com/v1/orders/{data.id}` con el token del comercio y se valida `external_reference == order_id` y `user_id == mp_user_id`. La firma se valida antes: manifest `id:{data.id en minúsculas};request-id:{x-request-id};ts:{ts};` (pares ausentes omitidos), HMAC-SHA256 hex con el `webhook_secret` descifrado del comercio y comparación en tiempo constante. **Sin tolerancia de `ts`** (C2): los reintentos llegan horas después y la repetición es inofensiva.
 - Respuestas: **200** (vacío) si se procesó, si la notificación no es `type=order` o si la orden no es nuestra; **401** `INVALID_WEBHOOK_SIGNATURE` si la firma no valida; **500** `MERCADOPAGO_WEBHOOK_FAILED` si falta el secreto, la conexión está caída o falla la re-consulta (Mercado Pago reintenta 0/15/30 min/6 h/48 h/96 h…). Siempre responde en menos de 22 s.
 - Idempotencia: `UPDATE orders ... WHERE payment_status = 'pendiente'` + estado del cobro; un reintento afecta 0 filas y solo agrega un evento `webhook` a la auditoría (`mercadopago_charge_events`). El JSON guardado es una **lista blanca** (sin `payer`, email, tarjeta ni identificación).
+
+### 11.4 `GET /public/orders/:orderId/tracking`
+
+- Auth: `@Public()`; tenant por `X-Tenant-Slug` (como el resto de `/public`). Lectura sin sesión para la pantalla pública de seguimiento del pedido.
+- Respuesta 200, **sin datos personales** (`Cache-Control: no-store`):
+
+```json
+{
+  "order_number": 123,
+  "status": "en_preparacion",
+  "delivery_mode": "en_el_local",
+  "table_number": "Mesa 5",
+  "store": { "name": "Palermo", "slug": "palermo" },
+  "tenant": { "name": "UNPILAR" }
+}
+```
+
+`status` es `generada`, `en_preparacion`, `lista`, `entregada` o `cancelada`; `delivery_mode` es `en_el_local`, `retiro`, `envio` o `null` en órdenes anteriores a la entrega 2; `table_number` solo existe con `en_el_local` (`null` en los demás casos). No expone cliente, nota, total, items, pago ni fechas.
+- Vigencia: solo responde mientras `created_at` esté dentro de los últimos 7 días (`created_at >= ahora - 7 días`). Un pedido vencido, inexistente o de otro comercio responde el mismo 404 `ORDER_NOT_FOUND`.
+- Funciona aunque el local esté inactivo (`stores.is_active = false`).
+- Errores: 400 si `orderId` no es UUID; 404 `ORDER_NOT_FOUND`; 404 `TENANT_NOT_FOUND`; 503 `TENANT_SUSPENDED` (comercio suspendido, como en el resto de `/public`).
 
 ### `GET /media/*`
 - Auth: `@Public()`. Archivos estáticos servidos desde `UPLOADS_DIR`. RF-012, RF-018, RF-024. Las URL `image_url`, `url` y las imágenes del tema son rutas de este tipo (`/media/<tenant_id>/products/<uuid>.<ext>`, `/media/<tenant_id>/content/<uuid>.<ext>`, `/media/<tenant_id>/themes/<uuid>.webp`). Encabezados: `Cache-Control: public, max-age=31536000, immutable`. No lista directorios. 404 si no existe. Los nombres son UUID no adivinables; el contenido de un tenant es público para quien conozca la URL.
@@ -1951,7 +2011,7 @@ Estilo de código existente: `recurso:acción` (por ejemplo `products:create`, c
 | Backoffice (JWT) | 69 | `/me` 2; `/stores` 3; `/categories` 4; `/products` 8, `/tags` 1; `/menus` 7; `/option-groups` 5; `/catalog-theme` 7; `/content` 3; `/playlists` 7; `/screens` 6; `/orders` 6; `/payment-methods` 3; `/employees` 6; `/metrics` 1 |
 | Administrador de la plataforma (JWT `root`) | 12 | `/tenants` 8 (secciones 3.1 y 3.2); `/users` 2 (3.3); `/metrics/platform` 1 (3.4); `/audit` 1 (3.5) |
 | Pantalla (token o código) | 3 | `GET /player/:token/playlist`, `POST /player/pairings`, `GET /player/pairings/:claimSecret` |
-| Cliente público (anónimo) | 6 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /public/orders/:orderId/payment` (11.2), `POST /webhooks/mercadopago` (11.3), `GET /media/*` |
+| Cliente público (anónimo) | 7 | `GET /public/stores/:storeSlug/catalog`, `GET /public/payment-methods`, `POST /public/stores/:storeSlug/orders`, `GET /public/orders/:orderId/payment` (11.2), `POST /webhooks/mercadopago` (11.3), `GET /public/orders/:orderId/tracking` (11.4), `GET /media/*` |
 | **Total** | **92** | |
 
 Criterio de conteo: se cuenta cada operación documentada con método y ruta. La fila de cliente público incluye los seis endpoints de la sección 11; cinco corresponden a controladores (`PublicCatalogController`, `PublicPaymentMethodsController`, `PublicOrdersController`, `PublicOrderPaymentController` y `WebhooksController`) y `GET /media/*` es una ruta estática servida por el backend, sin controlador.

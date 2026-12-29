@@ -221,8 +221,44 @@ export interface OrderListFilter {
     limit: number;
 }
 
+export interface OrderBoardItem {
+    line_number: number;
+    line_type: 'product' | 'option' | 'combo_child';
+    parent_line_number: number | null;
+    group_name: string | null;
+    product_name: string;
+    quantity: number;
+}
+
+export interface OrderBoardRow {
+    order_id: string;
+    order_number: number;
+    store_id: string;
+    status: OrderStatus;
+    customer_name: string | null;
+    note: string | null;
+    total: string;
+    delivery_mode: DeliveryMode | null;
+    table_number: string | null;
+    payment: { method: PaymentMethod | null; status: PaymentStatus | null };
+    created_at: Date;
+    status_changed_at: Date;
+    items: OrderBoardItem[];
+}
+
+export interface OrderTracking {
+    order_number: number;
+    status: OrderStatus;
+    delivery_mode: DeliveryMode | null;
+    table_number: string | null;
+    store: { name: string; slug: string };
+    tenant: { name: string };
+}
+
 export interface IOrderRepository {
     list(tenantId: string, filter: OrderListFilter): Promise<{ rows: OrderSummary[]; total: number }>;
+    listBoard(tenantId: string, storeId: string): Promise<{ rows: OrderBoardRow[]; older_active_count: number }>;
+    findTracking(tenantId: string, orderId: string): Promise<OrderTracking | null>;
     // `tx` permite leer la orden dentro de la transaccion de la cancelacion.
     findById(tenantId: string, orderId: string, tx?: SqlExecutor): Promise<OrderDetail | null>;
     // false when the order is no longer in `from` (lost a race).

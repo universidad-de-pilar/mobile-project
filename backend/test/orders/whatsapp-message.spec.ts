@@ -30,6 +30,17 @@ describe('buildWhatsappParts', () => {
     expect(parts[0].url).toBe(`https://wa.me/5491112345678?text=${encodeURIComponent(parts[0].text)}`);
   });
 
+  it('debe agregar Seguimiento al final de la introduccion de la parte 1', () => {
+    const url = 'https://mostrador.io/local1/palermo/pedido/00000000-0000-4000-8000-000000000001';
+    const parts = buildWhatsappParts(store, order({ tracking_url: url }), [line('Agua 500 ml')]);
+
+    expect(parts).toHaveLength(1);
+    expect(parts[0].text).toBe(
+      `Pedido #123\nLocal: Palermo\nCliente: Ana\nNota: Sin hielo\nSeguimiento: ${url}\n\n`
+      + '2 x Agua 500 ml — $3.000,00\n\nTotal: $3.000,00',
+    );
+  });
+
   it('debe omitir cliente y nota si no existen', () => {
     const [part] = buildWhatsappParts(store, order({ customer_name: null, note: null }), [line('Agua')]);
 
@@ -216,6 +227,31 @@ describe('buildWhatsappParts', () => {
       parts.slice(0, -1).forEach((p) => expect(p.text).not.toContain('Productos:'));
       expect(parts[parts.length - 1].text.endsWith('Productos: $3.500,00\nEnvío: $500,00\nTotal: $4.000,00')).toBe(true);
     });
+  });
+
+  it('debe dividir con campos maximos y tracking sin superar 1500 ni partir la URL', () => {
+    const url = `https://mostrador.io/${'t'.repeat(30)}/${'l'.repeat(30)}/pedido/00000000-0000-4000-8000-000000000001`;
+    const lines = Array.from({ length: 40 }, (_, i) =>
+      line(`Producto numero ${i + 1} ${'x'.repeat(50)}`, 1, '100.00', '100.00'),
+    );
+    const longOrder = order({
+      order_number: 999, customer_name: 'C'.repeat(50), note: 'N'.repeat(200), total: '4000.00',
+      payment_method: 'mercadopago', delivery_mode: 'envio', table_number: 'M'.repeat(20), shipping_amount: '500.00',
+      delivery: { address: 'A'.repeat(255), floor: 'F'.repeat(100), phone: '1'.repeat(30) },
+      tracking_url: url,
+    });
+
+    const parts = buildWhatsappParts({ name: 'L'.repeat(150), whatsapp_number: '+5491112345678' }, longOrder, lines);
+
+    expect(parts.length).toBeGreaterThan(1);
+    parts.forEach((p, i) => {
+      expect(p.text.length).toBeLessThanOrEqual(WHATSAPP_MAX_PART_CHARS);
+      expect(p.part).toBe(i + 1);
+      expect(p.total).toBe(parts.length);
+    });
+    expect(parts[0].text).toContain(`Seguimiento: ${url}\n`);
+    const occurrences = parts.flatMap((p) => p.text.split('\n').filter((l) => l.startsWith('Seguimiento:')));
+    expect(occurrences).toEqual([`Seguimiento: ${url}`]);
   });
 
   it('debe dividir en partes conservando la indentacion del hijo y de su opcion', () => {

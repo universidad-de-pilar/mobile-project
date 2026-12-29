@@ -11,6 +11,7 @@ import {
   type TagMeta,
 } from '@/lib/api';
 import type { AvailabilitySlot } from '@/lib/availability-rules';
+import { isBoardStatus, type BoardItem, type BoardOrder } from '@/lib/board-rules';
 import { normalizeOpeningHours, normalizeShippingAmount, type DeliveryPayload } from '@/lib/delivery-rules';
 import {
   normalizeCombo,
@@ -369,6 +370,65 @@ export async function listOrders(storeId: string, { status, payment_status, from
   if (to) params.set('to', to);
   const result = await authRequest<{ data: OrderSummary[]; meta: { page: number; limit: number; total: number } }>(`/orders?${params}`);
   return { ...result, data: result.data.map(withOrderSummary) };
+}
+
+export type { BoardItem, BoardOrder };
+
+const PAYMENT_METHODS: readonly unknown[] = ['cash', 'mercadopago'];
+const PAYMENT_STATUSES: readonly unknown[] = ['pendiente', 'confirmado', 'a_reembolsar', 'reembolsado'];
+const BOARD_LINE_TYPES: readonly OrderLineType[] = ['product', 'option', 'combo_child'];
+
+function withBoardOrder(raw: BoardOrder): BoardOrder | null {
+  if (typeof raw !== 'object' || raw === null || !isBoardStatus(raw.status)) return null;
+  const payment = (typeof raw.payment === 'object' && raw.payment !== null ? raw.payment : {}) as Record<string, unknown>;
+  const items: BoardItem[] = (Array.isArray(raw.items) ? raw.items : []).map((item, index) => ({
+    line_number: typeof item?.line_number === 'number' ? item.line_number : index + 1,
+    line_type: BOARD_LINE_TYPES.includes(item?.line_type) ? item.line_type : 'product',
+    parent_line_number: typeof item?.parent_line_number === 'number' ? item.parent_line_number : null,
+    group_name: textOrNull(item?.group_name),
+    product_name: typeof item?.product_name === 'string' ? item.product_name : '',
+    quantity: typeof item?.quantity === 'number' ? item.quantity : 1,
+  }));
+  return {
+    order_id: String(raw.order_id ?? ''),
+    order_number: typeof raw.order_number === 'number' ? raw.order_number : 0,
+    store_id: typeof raw.store_id === 'string' ? raw.store_id : '',
+    status: raw.status,
+    customer_name: textOrNull(raw.customer_name),
+    note: textOrNull(raw.note),
+    total: typeof raw.total === 'string' ? raw.total : '0.00',
+    delivery_mode: normalizeDeliveryMode(raw.delivery_mode),
+    table_number: textOrNull(raw.table_number),
+    payment: {
+      method: PAYMENT_METHODS.includes(payment.method) ? (payment.method as PaymentMethod) : null,
+      status: PAYMENT_STATUSES.includes(payment.status) ? (payment.status as PaymentStatus) : null,
+    },
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : '',
+    status_changed_at: typeof raw.status_changed_at === 'string' ? raw.status_changed_at : typeof raw.created_at === 'string' ? raw.created_at : '',
+    items,
+  };
+}
+
+export type BoardResult = { data: BoardOrder[]; meta: { total: number; older_active_count: number } };
+
+/** Tablero: órdenes activas de las últimas 24 h, de la más vieja a la más nueva, con sus ítems. */
+export async function listBoardOrders(storeId: string): Promise<BoardResult> {
+  const params = new URLSearchParams({ store_id: storeId, view: 'board' });
+  const result = await authRequest<{
+    data?: BoardOrder[];
+    meta?: { total?: unknown; older_active_count?: unknown };
+  }>(`/orders?${params}`);
+  const data = (Array.isArray(result.data) ? result.data : []).flatMap((order) => {
+    const normalized = withBoardOrder(order);
+    return normalized ? [normalized] : [];
+  });
+  return {
+    data,
+    meta: {
+      total: typeof result.meta?.total === 'number' ? result.meta.total : data.length,
+      older_active_count: typeof result.meta?.older_active_count === 'number' ? result.meta.older_active_count : 0,
+    },
+  };
 }
 
 export type CreateOrderInput = {

@@ -40,7 +40,7 @@ services:
         type: SECRET
       - key: JWT_EXPIRE_SECONDS
         scope: RUN_TIME
-        value: "600"
+        value: "43200"
       - key: WEB_ORIGIN_TEMPLATE
         scope: RUN_TIME
         value: https://mostrador.io/{slug}

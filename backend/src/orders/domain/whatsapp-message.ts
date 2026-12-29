@@ -12,6 +12,7 @@ export interface WhatsappOrder {
     table_number?: string | null;
     delivery?: WhatsappDelivery | null;
     shipping_amount?: string | null;
+    tracking_url?: string | null;
 }
 export interface WhatsappLine {
     product_name: string;
@@ -120,6 +121,7 @@ export function buildWhatsappParts(store: WhatsappStore, order: WhatsappOrder, l
             ...(order.delivery.floor ? [`Piso/Referencia: ${order.delivery.floor}`] : []),
             `Teléfono: ${order.delivery.phone}`,
         ] : []),
+        ...(order.tracking_url ? [`Seguimiento: ${order.tracking_url}`] : []),
     ].join('\n');
     const typeByLine = new Map<number, WhatsappLine['line_type']>();
     for (const line of lines) {

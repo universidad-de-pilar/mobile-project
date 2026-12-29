@@ -1,7 +1,9 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ChangeOrderStatusUseCase } from 'src/orders/application/change-order-status.use-case';
+import { GetOrderTrackingUseCase } from 'src/orders/application/get-order-tracking.use-case';
 import { GetOrderUseCase } from 'src/orders/application/get-order.use-case';
 import { ListOrdersUseCase } from 'src/orders/application/list-orders.use-case';
+import { PublicOrderTrackingController } from 'src/orders/api/public-order-tracking.controller';
 
 const expectCode = async (promise: Promise<unknown>, type: any, code: string) => {
   const error: any = await promise.catch((e) => e);
@@ -14,7 +16,9 @@ const payment = (status: string | null = null) => ({
 });
 
 describe('Orders admin use cases', () => {
-  const orderRepository = { list: jest.fn(), findById: jest.fn(), changeStatus: jest.fn() };
+  const orderRepository = {
+    list: jest.fn(), listBoard: jest.fn(), findById: jest.fn(), findTracking: jest.fn(), changeStatus: jest.fn(),
+  };
   const tenantRepository = { isStoreOfTenant: jest.fn(), allowedStoreIds: jest.fn() };
   const tx = { query: jest.fn() };
   const unitOfWork = { run: jest.fn((work: any) => work(tx)) };
@@ -76,6 +80,62 @@ describe('Orders admin use cases', () => {
         from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', offset: 20, limit: 10,
       });
       expect(result).toEqual({ data: [], meta: { page: 3, limit: 10, total: 0 } });
+    });
+
+    it('debe devolver el tablero activo ignorando filtros y paginacion', async () => {
+      const rows = [{ order_id: 'o1', items: [] }];
+      orderRepository.listBoard.mockResolvedValue({ rows, older_active_count: 4 });
+
+      const result = await useCase().execute('t1', {
+        store_id: 's1', view: 'board', status: 'cancelada', payment_status: 'confirmado',
+        from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', page: 3, limit: 10,
+      }, 'u1');
+
+      expect(orderRepository.listBoard).toHaveBeenCalledWith('t1', 's1');
+      expect(orderRepository.list).not.toHaveBeenCalled();
+      expect(result).toEqual({ data: rows, meta: { total: 1, older_active_count: 4 } });
+    });
+
+    it('debe aplicar los mismos controles de local al tablero', async () => {
+      tenantRepository.allowedStoreIds.mockResolvedValue(['s2']);
+
+      await expectCode(useCase().execute('t1', { store_id: 's1', view: 'board' }, 'u1'), NotFoundException, 'STORE_NOT_FOUND');
+      expect(orderRepository.listBoard).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GetOrderTrackingUseCase', () => {
+    const useCase = () => new GetOrderTrackingUseCase(orderRepository as any);
+
+    it('debe fallar con ORDER_NOT_FOUND si no existe, es de otro tenant o vencio', async () => {
+      orderRepository.findTracking.mockResolvedValue(null);
+
+      await expectCode(useCase().execute('t1', 'o1'), NotFoundException, 'ORDER_NOT_FOUND');
+      expect(orderRepository.findTracking).toHaveBeenCalledWith('t1', 'o1');
+    });
+
+    it('debe devolver solo los datos publicos de seguimiento', async () => {
+      const tracking = {
+        order_number: 12, status: 'en_preparacion', delivery_mode: 'en_el_local', table_number: 'Mesa 2',
+        store: { name: 'Palermo', slug: 'palermo' }, tenant: { name: 'UNPILAR' },
+      };
+      orderRepository.findTracking.mockResolvedValue(tracking);
+
+      await expect(useCase().execute('t1', 'o1')).resolves.toEqual(tracking);
+    });
+
+    it('el controller publico responde sin sesion y con Cache-Control no-store', async () => {
+      orderRepository.findTracking.mockResolvedValue({
+        order_number: 12, status: 'generada', delivery_mode: 'retiro', table_number: null,
+        store: { name: 'Palermo', slug: 'palermo' }, tenant: { name: 'UNPILAR' },
+      });
+      const controller = new PublicOrderTrackingController(useCase());
+      const res = { setHeader: jest.fn() };
+
+      const result = await controller.get({ tenant_id: 't1' } as any, 'o1', res as any);
+
+      expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+      expect(result).toMatchObject({ order_number: 12, status: 'generada' });
     });
   });
 

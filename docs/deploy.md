@@ -11,13 +11,15 @@ Los medios (imágenes de productos y videos de pantallas) se guardan en Cloudina
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | Variables enlazables del componente `databases` (ver `.do/app.yaml`) |
 | `DB_CA_CERT` | CA del cluster (`${db.CA_CERT}`); activa TLS verificado, ver sección 2 |
 | `JWT_SECRET` | Secreto largo, tipo `SECRET` |
-| `JWT_EXPIRE_SECONDS` | `600` |
+| `JWT_EXPIRE_SECONDS` | `43200` |
 | `WEB_ORIGIN_TEMPLATE` | `https://mostrador.io/{slug}` |
 | `CLOUDINARY_URL` | `cloudinary://<api_key>:<api_secret>@<cloud_name>`, tipo `SECRET`; si falta, el backend guarda en disco local |
 | `MP_TOKENS_KEY` | Clave de 32 bytes en base64 para AES-256-GCM, tipo `SECRET` (generar con `openssl rand -base64 32` o `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`); cifra el Access Token y el secreto del webhook de cada comercio |
 | `PUBLIC_API_URL` | Origen público del API, `https://api.mostrador.io` en producción (en desarrollo `http://localhost:3000`). De ahí sale la URL del webhook que el comercio configura en su app de Mercado Pago. Si falta, el backend usa `http://localhost:<PORT>` y la URL mostrada en Medios de pago no sirve para producción |
 
 `PORT` no se define: el backend usa 3000, igual que `http_port`. Opcionales: `LOG_MODE=json`, `DB_LOGGING=true`, `CORS_ORIGINS` (orígenes extra separados por comas; por defecto se permite `http://localhost:8081` y `https://mostrador.io`).
+
+`JWT_EXPIRE_SECONDS=43200` equivale a 12 horas (un turno de trabajo). El trade-off es que el vencimiento aplica a todos los usuarios por igual y un token no se puede revocar antes de que expire: si se filtra o se quiere cerrar la sesión de un usuario, hay que esperar a su vencimiento o rotar `JWT_SECRET` (lo que invalida los tokens de todos).
 
 La variable `MP_TOKENS_KEY` es opcional: sin ella el backend arranca igual y el efectivo funciona; solo el endpoint de credenciales de Mercado Pago responde 503 `MERCADOPAGO_NOT_CONFIGURED` (P6). La configuración se lee en cada request, no al arrancar.
 

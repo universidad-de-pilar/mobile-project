@@ -28,6 +28,7 @@ import {
   type Store,
 } from '@/lib/admin-api';
 import { buildOrderableCatalog, createOrderErrorMessage, createPriceCheck, orderBarLabel } from '@/lib/admin-order-rules';
+import { markOwnOrder } from '@/lib/own-orders';
 import { paymentErrorMessage } from '@/lib/payment-rules';
 import { quantityByProduct, toOrderItems, totalCents, type CartLine } from '@/lib/cart-rules';
 import { comboChildrenLabel, type ComboChildSelection } from '@/lib/combo-rules';
@@ -286,14 +287,14 @@ export function NewOrderForm() {
       }
       const name = customerName.trim();
       const text = note.trim();
-      setCreated(
-        await createOrder(store.store_id, {
-          items: toOrderItems(lines),
-          ...(name ? { customer_name: name } : {}),
-          ...(text ? { note: text } : {}),
-          ...delivery.payload,
-        }),
-      );
+      const created = await createOrder(store.store_id, {
+        items: toOrderItems(lines),
+        ...(name ? { customer_name: name } : {}),
+        ...(text ? { note: text } : {}),
+        ...delivery.payload,
+      });
+      markOwnOrder(created.order_id);
+      setCreated(created);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'INVALID_DELIVERY') {
         const fields = deliveryErrorsFromApi(e);
