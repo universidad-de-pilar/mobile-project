@@ -31,7 +31,7 @@ const png = Buffer.concat([
 const body = {
   palette: 'ocean',
   font: 'sans',
-  categoryStyle: 'list',
+  categoryStyle: 'chips',
   cardVariant: 'compact',
   backgroundType: 'color',
 };
@@ -163,13 +163,16 @@ describe('CatalogThemeController', () => {
     for (const change of [
       { palette: 'neon' },
       { font: 'mono' },
-      { categoryStyle: 'tabs' },
+      { categoryStyle: 'list' },
+      { categoryStyle: 'grid' },
       { cardVariant: 'huge' },
       { backgroundType: 'video' },
       { buttonShape: 'capsule' },
       { cornerStyle: 'sharp' },
       { headerAlign: 'right' },
       { logoSize: 'huge' },
+      { headerStyle: 'floating' },
+      { showPreviousPrice: 'yes' },
     ]) {
       const res = await authorized(server().put('/catalog-theme/draft'))
         .send({ ...body, ...change })
@@ -230,9 +233,11 @@ describe('CatalogThemeController', () => {
       'cornerStyle',
       'font',
       'headerAlign',
+      'headerStyle',
       'images',
       'logoSize',
       'palette',
+      'showPreviousPrice',
       'title',
     ]);
     expect(savedDraft.images.logo).toBe('t1/themes/existing.webp');
@@ -248,6 +253,8 @@ describe('CatalogThemeController', () => {
       cornerStyle: 'marked',
       headerAlign: 'center',
       logoSize: 'large',
+      headerStyle: 'separate',
+      showPreviousPrice: true,
       title: 'Pedí en el mostrador',
     });
     themeRepository.find.mockResolvedValue({
@@ -267,6 +274,8 @@ describe('CatalogThemeController', () => {
       cornerStyle: 'marked',
       headerAlign: 'center',
       logoSize: 'large',
+      headerStyle: 'separate',
+      showPreviousPrice: true,
       title: 'Pedí en el mostrador',
     });
   });
@@ -279,6 +288,8 @@ describe('CatalogThemeController', () => {
         cornerStyle: 'square',
         headerAlign: 'center',
         logoSize: 'large',
+        headerStyle: 'separate',
+        showPreviousPrice: true,
         title: '  Pedí\t\tdos   pizzas ',
       })
       .expect(200);
@@ -288,6 +299,8 @@ describe('CatalogThemeController', () => {
       cornerStyle: 'square',
       headerAlign: 'center',
       logoSize: 'large',
+      headerStyle: 'separate',
+      showPreviousPrice: true,
       title: 'Pedí dos pizzas',
     });
   });
@@ -302,6 +315,8 @@ describe('CatalogThemeController', () => {
       cornerStyle: 'soft',
       headerAlign: 'left',
       logoSize: 'small',
+      headerStyle: 'integrated',
+      showPreviousPrice: false,
       title: '¿Qué vas a pedir?',
     });
   });

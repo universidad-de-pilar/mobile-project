@@ -22,7 +22,13 @@ export type UpdateDraftThemeData = Pick<
   Partial<
     Pick<
       Theme,
-      'buttonShape' | 'cornerStyle' | 'headerAlign' | 'logoSize' | 'title'
+      | 'buttonShape'
+      | 'cornerStyle'
+      | 'headerAlign'
+      | 'logoSize'
+      | 'headerStyle'
+      | 'showPreviousPrice'
+      | 'title'
     >
   >;
 
@@ -54,6 +60,9 @@ export class UpdateDraftThemeUseCase {
       cornerStyle: data.cornerStyle ?? currentDraft?.cornerStyle,
       headerAlign: data.headerAlign ?? currentDraft?.headerAlign,
       logoSize: data.logoSize ?? currentDraft?.logoSize,
+      headerStyle: data.headerStyle ?? currentDraft?.headerStyle,
+      showPreviousPrice:
+        data.showPreviousPrice ?? currentDraft?.showPreviousPrice,
       title: data.title ?? currentDraft?.title,
     });
 

@@ -1,4 +1,10 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import {
   BACKGROUND_TYPES,
   BUTTON_SHAPES,
@@ -6,6 +12,7 @@ import {
   CATEGORY_STYLES,
   CORNER_STYLES,
   HEADER_ALIGNS,
+  HEADER_STYLES,
   LOGO_SIZES,
   MAX_THEME_TITLE_LENGTH,
   PALETTES,
@@ -18,6 +25,7 @@ import type {
   CategoryStyle,
   CornerStyle,
   HeaderAlign,
+  HeaderStyle,
   LogoSize,
   Palette,
   ThemeFont,
@@ -57,6 +65,14 @@ export class UpdateThemeDto {
   @IsOptional()
   @IsIn(LOGO_SIZES)
   logoSize?: LogoSize;
+
+  @IsOptional()
+  @IsIn(HEADER_STYLES)
+  headerStyle?: HeaderStyle;
+
+  @IsOptional()
+  @IsBoolean()
+  showPreviousPrice?: boolean;
 
   // El título es libre pero acotado: más de 40 caracteres crudos responde 400; al leer,
   // normalizeTheme colapsa el espaciado, quita los caracteres de control y trunca.

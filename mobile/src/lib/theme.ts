@@ -7,7 +7,7 @@ export type ThemePalette = (typeof THEME_PALETTES)[number];
 export const THEME_FONTS = ['classic', 'sans', 'serif', 'rounded'] as const;
 export type ThemeFont = (typeof THEME_FONTS)[number];
 
-export const THEME_CATEGORY_STYLES = ['chips', 'list', 'grid'] as const;
+export const THEME_CATEGORY_STYLES = ['chips', 'tabs'] as const;
 export type ThemeCategoryStyle = (typeof THEME_CATEGORY_STYLES)[number];
 
 export const THEME_CARD_VARIANTS = ['row', 'large', 'compact', 'grid'] as const;
@@ -28,6 +28,9 @@ export type ThemeHeaderAlign = (typeof THEME_HEADER_ALIGNS)[number];
 export const THEME_LOGO_SIZES = ['small', 'large'] as const;
 export type ThemeLogoSize = (typeof THEME_LOGO_SIZES)[number];
 
+export const THEME_HEADER_STYLES = ['integrated', 'separate'] as const;
+export type ThemeHeaderStyle = (typeof THEME_HEADER_STYLES)[number];
+
 export const THEME_PLACES = ['logo', 'banner', 'background'] as const;
 export type ThemePlace = (typeof THEME_PLACES)[number];
 
@@ -45,6 +48,8 @@ export type ThemeDraftValues = Pick<
   | 'cornerStyle'
   | 'headerAlign'
   | 'logoSize'
+  | 'headerStyle'
+  | 'showPreviousPrice'
   | 'title'
 >;
 
@@ -58,6 +63,8 @@ export type ThemeSpec = {
   cornerStyle: ThemeCornerStyle;
   headerAlign: ThemeHeaderAlign;
   logoSize: ThemeLogoSize;
+  headerStyle: ThemeHeaderStyle;
+  showPreviousPrice: boolean;
   title: string;
   images: ThemeImages;
 };
@@ -76,9 +83,35 @@ export const DEFAULT_THEME: ThemeSpec = {
   cornerStyle: 'soft',
   headerAlign: 'left',
   logoSize: 'small',
+  headerStyle: 'integrated',
+  showPreviousPrice: false,
   title: DEFAULT_THEME_TITLE,
   images: { logo: null, banner: null, background: null },
 };
+
+// Velo de la portada integrada: degradado negro, transparente arriba y más oscuro al pie.
+// `at` es la posición vertical (0 = borde superior, 1 = borde inferior).
+export const COVER_SCRIM_STOPS = [
+  { at: 0.2, opacity: 0 },
+  { at: 0.49, opacity: 0.58 },
+  { at: 1, opacity: 0.8 },
+] as const;
+export const COVER_SCRIM_GRADIENT = `linear-gradient(to bottom, ${COVER_SCRIM_STOPS.map(
+  (stop) => `rgba(0, 0, 0, ${stop.opacity}) ${stop.at * 100}%`,
+).join(', ')})`;
+export const COVER_TEXT = '#FFFFFF';
+// Con una portada de 250 dp, el título de 3 líneas más largo empieza cerca del 49,6% de la altura.
+export const COVER_TEXT_RATIO_START = 0.49;
+
+/** Opacidad negra efectiva del velo en una posición vertical (0 = arriba, 1 = abajo). */
+export function coverScrimOpacityAt(ratioFromTop: number): number {
+  const next = COVER_SCRIM_STOPS.findIndex((stop) => ratioFromTop <= stop.at);
+  if (next === 0) return COVER_SCRIM_STOPS[0].opacity;
+  if (next === -1) return COVER_SCRIM_STOPS[COVER_SCRIM_STOPS.length - 1].opacity;
+  const from = COVER_SCRIM_STOPS[next - 1];
+  const to = COVER_SCRIM_STOPS[next];
+  return from.opacity + ((ratioFromTop - from.at) / (to.at - from.at)) * (to.opacity - from.opacity);
+}
 
 /**
  * Misma regla que normalizeTitle del backend (domain/theme.ts): quita control
@@ -272,8 +305,12 @@ export const THEME_LOGO_SIZE_LABELS: Record<ThemeLogoSize, string> = {
 
 export const THEME_CATEGORY_LABELS: Record<ThemeCategoryStyle, string> = {
   chips: 'Chips',
-  list: 'Lista',
-  grid: 'Grilla',
+  tabs: 'Pestañas',
+};
+
+export const THEME_HEADER_STYLE_LABELS: Record<ThemeHeaderStyle, string> = {
+  integrated: 'Portada',
+  separate: 'Separado',
 };
 
 export const THEME_CARD_LABELS: Record<ThemeCardVariant, string> = {
@@ -314,6 +351,9 @@ export function resolveTheme(raw: unknown): ThemeSpec {
     cornerStyle: oneOf(THEME_CORNER_STYLES, obj.cornerStyle, DEFAULT_THEME.cornerStyle),
     headerAlign: oneOf(THEME_HEADER_ALIGNS, obj.headerAlign, DEFAULT_THEME.headerAlign),
     logoSize: oneOf(THEME_LOGO_SIZES, obj.logoSize, DEFAULT_THEME.logoSize),
+    headerStyle: oneOf(THEME_HEADER_STYLES, obj.headerStyle, DEFAULT_THEME.headerStyle),
+    showPreviousPrice:
+      typeof obj.showPreviousPrice === 'boolean' ? obj.showPreviousPrice : DEFAULT_THEME.showPreviousPrice,
     title: normalizeTitle(obj.title),
     images: resolveImages(obj.images),
   };

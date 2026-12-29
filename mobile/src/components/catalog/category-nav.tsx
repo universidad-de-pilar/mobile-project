@@ -1,6 +1,9 @@
-import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 
 import type { AvailabilityState } from '@/lib/catalog-availability';
+import { navScrollX } from '@/lib/catalog-rules';
+import { useReduceMotion } from '@/lib/use-reduce-motion';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 
 import { Chip } from '@/components/ui/mostrador/chip';
@@ -15,147 +18,152 @@ type CategoryNavProps = {
   onSelect: (id: string) => void;
 };
 
-/** Navegación de categorías según el tema: chips, lista o grilla. */
+/** Navegación horizontal de categorías según el tema: chips o pestañas con subrayado. */
 export function CategoryNav({ categories, activeId, availability, onSelect }: CategoryNavProps) {
-  const { colors, fonts, shapes, theme } = useCatalogTokens();
+  const { theme } = useCatalogTokens();
+  const scrollRef = useRef<ScrollView>(null);
+  const layouts = useRef(new Map<string, { x: number; width: number }>());
+  const viewportWidth = useRef(0);
+  const scrollX = useRef(0);
+  const reduceMotion = useReduceMotion();
 
-  if (theme.categoryStyle === 'chips') {
+  const centerActive = () => {
+    const item = layouts.current.get(activeId);
+    if (!item || viewportWidth.current <= 0) return;
+    const target = navScrollX(item.x, item.width, viewportWidth.current);
+    if (Math.abs(target - scrollX.current) < 1) return;
+    scrollX.current = target;
+    scrollRef.current?.scrollTo({ x: target, animated: reduceMotion === false });
+  };
+
+  useEffect(() => {
+    centerActive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, categories, reduceMotion]);
+
+  const onItemLayout = (id: string) => (e: LayoutChangeEvent) => {
+    const { x, width } = e.nativeEvent.layout;
+    layouts.current.set(id, { x, width });
+    if (id === activeId) centerActive();
+  };
+
+  const onViewportLayout = (e: LayoutChangeEvent) => {
+    viewportWidth.current = e.nativeEvent.layout.width;
+    centerActive();
+  };
+
+  const onHorizontalScroll = (e: { nativeEvent: { contentOffset: { x: number } } }) => {
+    scrollX.current = e.nativeEvent.contentOffset.x;
+  };
+
+  if (theme.categoryStyle === 'tabs') {
     return (
       <ScrollView
+        ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={styles.chips}
-        contentContainerStyle={styles.chipsContent}
+        onLayout={onViewportLayout}
+        onScroll={onHorizontalScroll}
+        scrollEventThrottle={16}
+        style={styles.bar}
+        contentContainerStyle={styles.tabsContent}
       >
-        {categories.map((c) => {
-          const state = availability?.[c.category_id];
-          return (
+        {categories.map((c) => (
+          <CategoryTab
+            key={c.category_id}
+            label={c.name}
+            availabilityLabel={availability?.[c.category_id]?.label}
+            active={c.category_id === activeId}
+            onLayout={onItemLayout(c.category_id)}
+            onSelect={() => onSelect(c.category_id)}
+          />
+        ))}
+      </ScrollView>
+    );
+  }
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      onLayout={onViewportLayout}
+      onScroll={onHorizontalScroll}
+      scrollEventThrottle={16}
+      style={styles.bar}
+      contentContainerStyle={styles.chipsContent}
+    >
+      {categories.map((c) => {
+        const state = availability?.[c.category_id];
+        return (
+          <View key={c.category_id} onLayout={onItemLayout(c.category_id)}>
             <Chip
-              key={c.category_id}
               label={c.name}
               active={c.category_id === activeId}
               availabilityLabel={state?.label}
               onPress={() => onSelect(c.category_id)}
             />
-          );
-        })}
-      </ScrollView>
-    );
-  }
-
-  if (theme.categoryStyle === 'list') {
-    return (
-      <View style={styles.stack} accessibilityRole="tablist">
-        {categories.map((c) => (
-          <CategoryRow
-            key={c.category_id}
-            label={c.name}
-            availabilityLabel={availability?.[c.category_id]?.label}
-            active={c.category_id === activeId}
-            colors={colors}
-            fonts={fonts}
-            radius={shapes.category}
-            onSelect={() => onSelect(c.category_id)}
-          />
-        ))}
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.grid} accessibilityRole="tablist">
-      {categories.map((c) => (
-        <CategoryRow
-          key={c.category_id}
-          label={c.name}
-          availabilityLabel={availability?.[c.category_id]?.label}
-          active={c.category_id === activeId}
-          colors={colors}
-          fonts={fonts}
-          radius={shapes.category}
-          cell
-          onSelect={() => onSelect(c.category_id)}
-        />
-      ))}
-    </View>
+          </View>
+        );
+      })}
+    </ScrollView>
   );
 }
 
-type RowColors = ReturnType<typeof useCatalogTokens>['colors'];
-type RowFonts = ReturnType<typeof useCatalogTokens>['fonts'];
-
-/** Fila de lista o celda de grilla: activa con relleno, borde y peso, nunca solo color. */
-function CategoryRow({
+/** Pestaña de texto con subrayado: activa con peso y subrayado, nunca solo por color. */
+function CategoryTab({
   label,
   availabilityLabel,
   active,
-  colors,
-  fonts,
-  radius,
-  cell = false,
+  onLayout,
   onSelect,
 }: {
   label: string;
   availabilityLabel?: string | null;
   active: boolean;
-  colors: RowColors;
-  fonts: RowFonts;
-  radius: number;
-  cell?: boolean;
+  onLayout: (e: LayoutChangeEvent) => void;
   onSelect: () => void;
 }) {
+  const { colors, fonts } = useCatalogTokens();
   const { focusProps, ringStyle } = useFocusRing(colors.accent);
   return (
     <Pressable
       accessibilityRole="tab"
       accessibilityLabel={availabilityLabel ? `${label}, fuera de horario, ${availabilityLabel.toLowerCase()}` : label}
       accessibilityState={{ selected: active }}
+      aria-selected={active}
       onPress={onSelect}
+      onLayout={onLayout}
       {...focusProps}
       style={[
-        styles.row,
-        cell && styles.cell,
-        {
-          // `cta` es el accentText de la paleta: activa con relleno, borde y texto, nunca solo color.
-          borderRadius: radius,
-          borderColor: active ? colors.cta : colors.border,
-          backgroundColor: active ? colors.accentSoft : colors.surface,
-        },
+        styles.tab,
+        { borderBottomColor: active ? colors.cta : 'transparent' },
         ringStyle,
       ]}
     >
       <Text
+        numberOfLines={1}
         style={[
-          styles.rowText,
-          { color: active ? colors.cta : colors.ink, fontFamily: active ? fonts.bold : fonts.medium },
+          styles.tabText,
+          { color: active ? colors.ink : colors.muted, fontFamily: active ? fonts.bold : fonts.medium },
           availabilityLabel && !active && { color: colors.muted, fontFamily: fonts.body },
         ]}
       >
         {label}
       </Text>
-      {availabilityLabel ? (
-        <Text numberOfLines={1} style={[styles.rowAvailability, { color: colors.muted, fontFamily: fonts.body }]}>
-          {availabilityLabel}
-        </Text>
-      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  chips: { flexGrow: 0, flexShrink: 0 },
+  bar: { flexGrow: 0, flexShrink: 0 },
   chipsContent: { gap: Spacing.sm, paddingHorizontal: Layout.screenPadding, paddingVertical: Spacing.sm },
-  stack: { gap: Spacing.sm, paddingHorizontal: Layout.screenPadding, paddingVertical: Spacing.sm },
-  // Dos columnas: base 48% + gap 4% entra justo en cualquier ancho.
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, paddingHorizontal: Layout.screenPadding, paddingVertical: Spacing.sm },
-  row: {
+  tabsContent: { paddingHorizontal: Layout.screenPadding, gap: Spacing.lg },
+  tab: {
     minHeight: Layout.minTouchTarget,
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.sm,
-    borderWidth: 1,
     justifyContent: 'center',
+    paddingHorizontal: Spacing.xs,
+    borderBottomWidth: 3,
   },
-  cell: { flexBasis: '48%', flexGrow: 1 } as unknown as ViewStyle,
-  rowText: { fontSize: Typography.body },
-  rowAvailability: { fontSize: Typography.small, marginTop: 2 },
+  tabText: { fontSize: Typography.body },
 });

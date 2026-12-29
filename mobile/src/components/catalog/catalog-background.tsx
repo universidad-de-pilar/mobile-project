@@ -4,8 +4,9 @@ import { StyleSheet } from 'react-native';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
 
 /**
- * Imagen de fondo del tema: absoluta detrás del contenido; el texto siempre va
- * sobre superficies sólidas, nunca directo sobre la imagen.
+ * Imagen de fondo del tema: absoluta detrás del contenido; el texto va sobre
+ * superficies sólidas. La única excepción es la portada integrada, que usa su
+ * propio velo oscuro sobre el banner.
  */
 export function CatalogBackground() {
   const { theme } = useCatalogTokens();

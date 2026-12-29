@@ -20,6 +20,7 @@ export function Chip({ label, active = false, availabilityLabel = null, onPress 
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
+      aria-pressed={active}
       accessibilityLabel={
         availabilityLabel ? `${label}, fuera de horario, ${availabilityLabel.toLowerCase()}` : label
       }

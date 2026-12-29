@@ -1,19 +1,33 @@
-import { useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ViewStyle,
+} from 'react-native';
 
 import { CatalogBackground } from '@/components/catalog/catalog-background';
 import { CategoryNav } from '@/components/catalog/category-nav';
 import { StoreHeader } from '@/components/store-header';
 import { Button } from '@/components/ui/mostrador/button';
 import { FeedbackState } from '@/components/ui/mostrador/feedback-state';
-import { Image } from 'expo-image';
+import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { ProductCard } from '@/components/ui/mostrador/product-card';
 import { ProductDetailSheet } from '@/components/ui/mostrador/product-detail-sheet';
 import { StickyFooter } from '@/components/ui/mostrador/sticky-footer';
-import { Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
+import { Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useWide } from '@/components/ui/mostrador/use-wide';
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
-import type { PublicCatalog, PublicProduct } from '@/lib/api';
+import type { CatalogCategory, PublicCatalog, PublicProduct } from '@/lib/api';
 import {
   catalogAvailability,
   catalogHasComboSlots,
@@ -23,14 +37,23 @@ import {
   productIndex,
   scheduleLabels,
 } from '@/lib/catalog-availability';
+import {
+  activeCategoryAt,
+  catalogColumns,
+  catalogRows,
+  catalogSections,
+  visibleCategories,
+  type CatalogRow,
+} from '@/lib/catalog-rules';
 import { cartButtonLabel, MAX_LINES, MAX_QUANTITY } from '@/lib/cart-rules';
-import { catalogColumns, chunkRows, productsForCategory, visibleCategories } from '@/lib/catalog-rules';
 import { comboHasPremium, type ComboChildSelection } from '@/lib/combo-rules';
-import { formatPrice } from '@/lib/format-price';
+import { priceDisplay } from '@/lib/price-rules';
 import { toLocalParts } from '@/lib/availability-rules';
 import { hasVariantGroup, type OptionSelection } from '@/lib/option-rules';
 import { cardTags, catalogHasCardChips, resolveProductTags } from '@/lib/product-tags';
+import { COVER_SCRIM_GRADIENT } from '@/lib/theme';
 import { useAvailabilityNow } from '@/lib/use-availability-now';
+import { useReduceMotion } from '@/lib/use-reduce-motion';
 
 export type CatalogViewProps = {
   catalog: PublicCatalog;
@@ -58,8 +81,8 @@ export type CatalogViewProps = {
 };
 
 /**
- * Vista completa del catálogo: banner del tema, categorías, productos y CTA de
- * carrito. La usa el catálogo público y la vista previa del backoffice.
+ * Vista completa del catálogo: portada del tema, búsqueda, categorías continuas,
+ * productos y CTA de carrito. La usa el catálogo público y la vista previa del backoffice.
  */
 export function CatalogView({
   catalog,
@@ -74,10 +97,12 @@ export function CatalogView({
 }: CatalogViewProps) {
   const { colors, fonts, theme } = useCatalogTokens();
   const wide = useWide();
+  const reduceMotion = useReduceMotion();
   // El reloj también corre por precios condicionados, no solo por franjas.
   const hasDynamic = useMemo(() => catalogHasDynamicAvailability(catalog), [catalog]);
   const now = useAvailabilityNow(hasDynamic);
   const columns = catalogColumns({ cardVariant: theme.cardVariant, phoneLayout, wide });
+  const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selected, setSelected] = useState<PublicProduct | null>(null);
 
@@ -86,11 +111,197 @@ export function CatalogView({
   const parts = useMemo(() => toLocalParts(now, catalog.store.timezone), [now, catalog.store.timezone]);
   const index = useMemo(() => productIndex(catalog), [catalog]);
   const categories = visibleCategories(catalog.categories);
-  const selectedId = (categories.find((c) => c.category_id === activeId) ?? categories[0])?.category_id;
-  const products = productsForCategory(catalog.categories, selectedId ?? null);
-  const activeCategoryState = selectedId ? availability.categories[selectedId] : undefined;
-  // Se evalúa sobre todo el catálogo (no solo la categoría activa) para que la
-  // fila de chips reservada no mueva el layout al cambiar de categoría.
+  const sections = useMemo(() => catalogSections(catalog.categories, query), [catalog.categories, query]);
+  const sectionCategories = useMemo(() => sections.map((section) => section.category), [sections]);
+  const activeSectionId = sections.some((section) => section.category.category_id === activeId)
+    ? (activeId ?? '')
+    : (sections[0]?.category.category_id ?? '');
+  const rows = useMemo(() => catalogRows(sections, columns, query), [sections, columns, query]);
+
+  const scrollRef = useRef<ScrollView>(null);
+  const sectionRefs = useRef(new Map<string, View>());
+  const offsets = useRef(new Map<string, number>());
+  const navHeightRef = useRef(0);
+  const scrollLockRef = useRef<{ id: string } | null>(null);
+  const pendingScrollRef = useRef<string | null>(null);
+  const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollMetricsRef = useRef({ y: 0, viewport: 0, content: 0 });
+  const activeSectionIdRef = useRef(activeSectionId);
+
+  useEffect(() => {
+    activeSectionIdRef.current = activeSectionId;
+  }, [activeSectionId]);
+
+  useEffect(
+    () => () => {
+      if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    },
+    [],
+  );
+
+  // En web la rueda no dispara onScrollBeginDrag: hay que soltar el bloqueo al instante.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const container: any = scrollRef.current;
+    const node: any = container?.getScrollableNode?.();
+    if (!node?.addEventListener) return;
+    const onUserScroll = () => {
+      scrollLockRef.current = null;
+      pendingScrollRef.current = null;
+      if (safetyTimerRef.current) {
+        clearTimeout(safetyTimerRef.current);
+        safetyTimerRef.current = null;
+      }
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+    node.addEventListener('wheel', onUserScroll, { passive: true });
+    node.addEventListener('pointerdown', onUserScroll);
+    node.addEventListener('touchstart', onUserScroll, { passive: true });
+    return () => {
+      node.removeEventListener('wheel', onUserScroll);
+      node.removeEventListener('pointerdown', onUserScroll);
+      node.removeEventListener('touchstart', onUserScroll);
+    };
+  }, []);
+
+  const releaseLock = () => {
+    scrollLockRef.current = null;
+    pendingScrollRef.current = null;
+    if (safetyTimerRef.current) {
+      clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  };
+
+  const applyActiveFromScroll = (y: number, viewport: number, content: number) => {
+    const orderedIds = sections.map((section) => section.category.category_id);
+    if (orderedIds.length === 0) return;
+    if (content > 0 && viewport > 0 && y + viewport >= content - 2) {
+      const last = orderedIds[orderedIds.length - 1];
+      if (activeSectionIdRef.current !== last) {
+        activeSectionIdRef.current = last;
+        setActiveId(last);
+      }
+      return;
+    }
+    const next = activeCategoryAt(offsets.current, orderedIds, y + navHeightRef.current) ?? orderedIds[0];
+    if (next !== activeSectionIdRef.current) {
+      activeSectionIdRef.current = next;
+      setActiveId(next);
+    }
+  };
+
+  const scrollToOffset = (y: number, animated: boolean) => {
+    scrollRef.current?.scrollTo({ y: Math.max(0, y), animated });
+  };
+
+  // Espera a que el scroll quede quieto para soltar el bloqueo y recalcular la activa real.
+  const scheduleSettle = () => {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      if (!scrollLockRef.current) return;
+      scrollLockRef.current = null;
+      if (safetyTimerRef.current) {
+        clearTimeout(safetyTimerRef.current);
+        safetyTimerRef.current = null;
+      }
+      const { y, viewport, content } = scrollMetricsRef.current;
+      applyActiveFromScroll(y, viewport, content);
+    }, 120);
+  };
+
+  const measureSection = (categoryId: string) => {
+    const node = sectionRefs.current.get(categoryId);
+    const container: any = scrollRef.current;
+    if (!node || !container) return;
+    const responder = container.getScrollResponder?.() ?? container;
+    const inner = responder.getInnerViewNode?.();
+    if (!inner) return;
+    (node as any).measureLayout(
+      inner,
+      (_x: number, y: number) => {
+        offsets.current.set(categoryId, y);
+        const pending = pendingScrollRef.current;
+        if (pending !== categoryId) return;
+        pendingScrollRef.current = null;
+        scrollToOffset(y - navHeightRef.current, false);
+        scheduleSettle();
+      },
+      () => {},
+    );
+  };
+
+  const layoutKey = `${columns}:${theme.cardVariant}:${phoneLayout}`;
+  useEffect(() => {
+    offsets.current.clear();
+    const timer = setTimeout(() => {
+      for (const id of sectionRefs.current.keys()) measureSection(id);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, layoutKey]);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    scrollMetricsRef.current = {
+      y: contentOffset.y,
+      viewport: layoutMeasurement.height,
+      content: contentSize.height,
+    };
+    if (scrollLockRef.current) {
+      scheduleSettle();
+      return;
+    }
+    applyActiveFromScroll(contentOffset.y, layoutMeasurement.height, contentSize.height);
+  };
+
+  const scrollToCategory = (id: string) => {
+    activeSectionIdRef.current = id;
+    setActiveId(id);
+    scrollLockRef.current = { id };
+    pendingScrollRef.current = null;
+    if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current);
+    safetyTimerRef.current = setTimeout(() => {
+      safetyTimerRef.current = null;
+      if (!scrollLockRef.current) return;
+      pendingScrollRef.current = null;
+      scrollLockRef.current = null;
+      const { y, viewport, content } = scrollMetricsRef.current;
+      applyActiveFromScroll(y, viewport, content);
+    }, 2000);
+    const target = offsets.current.get(id);
+    if (target === undefined) {
+      // Si el título todavía no se midió, el onLayout/medición lo desplaza al estar listo.
+      pendingScrollRef.current = id;
+      measureSection(id);
+      return;
+    }
+    const y = target - navHeightRef.current;
+    const viewport = scrollMetricsRef.current.viewport || 800;
+    const near = Math.abs(y - scrollMetricsRef.current.y) <= viewport * 1.5;
+    scrollToOffset(y, reduceMotion === false && near);
+    scheduleSettle();
+  };
+
+  const changeQuery = (text: string) => {
+    setQuery(text);
+    releaseLock();
+    setActiveId(null);
+    activeSectionIdRef.current = '';
+  };
+
+  // Se evalúa sobre todo el catálogo (no solo una categoría) para que la fila de
+  // chips reservada no mueva el layout al buscar o cambiar de categoría.
   const reserveTagRow = useMemo(
     () => catalogHasCardChips(catalog.categories, catalog.tags),
     [catalog.categories, catalog.tags],
@@ -111,6 +322,7 @@ export function CatalogView({
       description: selected.description,
       // Crudo: la hoja lo formatea. El vigente sale del mismo mapa que la tarjeta.
       price: availability.prices[selected.product_id] ?? selected.price,
+      basePrice: selected.price,
       imageUrl: selected.image_url,
       tags: resolveProductTags(selected.tags, catalog.tags),
       optionGroups: selected.option_groups,
@@ -123,9 +335,6 @@ export function CatalogView({
     };
   }, [selected, catalog.tags, availability, index, parts]);
   const inCart = inCartCount(selected?.product_id ?? '');
-  // Última fila incompleta: se rellena con celdas vacías para que las tarjetas no se estiren.
-  const padded: (PublicProduct | null)[] = [...products];
-  while (columns > 1 && padded.length % columns !== 0) padded.push(null);
 
   const cardProps = (item: PublicProduct) => {
     const state = availability.products[item.product_id];
@@ -139,11 +348,19 @@ export function CatalogView({
       hasVariantGroup(item.option_groups) ||
       (item.combo !== null && comboHasPremium(item.combo, item.option_groups));
     const configurable = item.option_groups.length > 0 || item.combo !== null;
+    const effectivePrice = availability.prices[item.product_id] ?? item.price;
+    const price = priceDisplay({
+      basePrice: item.price,
+      effectivePrice,
+      showPreviousPrice: theme.showPreviousPrice,
+      from,
+    });
     return {
       name: item.name,
       description: item.description ?? undefined,
-      price: formatPrice(availability.prices[item.product_id] ?? item.price),
-      priceFrom: from,
+      price: price.current,
+      previousPrice: price.previous,
+      priceAccessibilityLabel: price.accessibilityLabel,
       chooseOptions: configurable,
       imageUrl: item.image_url,
       tags: cardTags(resolveProductTags(item.tags, catalog.tags)),
@@ -157,104 +374,181 @@ export function CatalogView({
     };
   };
 
-  return (
-    <View style={styles.view}>
-      <CatalogBackground />
-
-      {theme.images.banner ? (
-        <Image
-          source={{ uri: theme.images.banner }}
-          style={styles.banner}
-          contentFit="cover"
-          accessibilityLabel="Banner del local"
-        />
-      ) : null}
-
-      <StoreHeader
-        title={theme.title}
-        themed
-        tenant={catalog.tenant.name}
-        store={catalog.store.name}
-        logo={theme.images.logo}
-      />
-
-      {categories.length === 0 ? (
-        <View style={styles.empty}>
-          <FeedbackState
-            type="empty"
-            title="Todavía no hay productos disponibles"
-            message="Pronto vas a encontrar novedades en este local."
+  const banner = theme.images.banner;
+  const integratedCover = Boolean(banner) && theme.headerStyle === 'integrated';
+  const cover = (
+    <View>
+      {integratedCover && banner ? (
+        <View style={styles.cover}>
+          <Image
+            source={{ uri: banner }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            accessibilityLabel="Banner del local"
+          />
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, coverScrimStyle]}
+          />
+          <StoreHeader
+            title={theme.title}
+            themed
+            overlay
+            tenant={catalog.tenant.name}
+            store={catalog.store.name}
+            logo={theme.images.logo}
           />
         </View>
       ) : (
         <>
-          <CategoryNav
-            categories={categories}
-            activeId={selectedId ?? ''}
-            availability={availability.categories}
-            onSelect={(id) => setActiveId(id)}
-          />
-          {activeCategoryState?.disabled && activeCategoryState.label ? (
-            <Text
-              numberOfLines={1}
-              style={[styles.categoryNotice, { color: colors.muted, fontFamily: fonts.medium }]}
-            >
-              Fuera de horario · {activeCategoryState.label}
-            </Text>
-          ) : null}
-          {capReached ? (
-            <Text
-              accessibilityRole="alert"
-              style={[styles.cap, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
-            >
-              El pedido admite hasta {MAX_LINES} líneas.
-            </Text>
-          ) : null}
-          {phoneLayout ? (
-            // Marco del backoffice: lista simple (el ScrollView del editor no admite
-            // VirtualizedLists anidados) con su propio scroll dentro del marco.
-            <ScrollView nestedScrollEnabled contentContainerStyle={styles.list}>
-              {columns === 1
-                ? products.map((item) => <ProductCard key={item.product_id} {...cardProps(item)} />)
-                : chunkRows(products, columns).map((row, index) => (
-                    <View key={index} style={styles.gridRow}>
-                      {row.map((item, i) => (
-                        <View key={item ? item.product_id : `pad-${i}`} style={styles.cell}>
-                          {item ? <ProductCard {...cardProps(item)} /> : null}
-                        </View>
-                      ))}
-                    </View>
-                  ))}
-            </ScrollView>
-          ) : (
-            <FlatList
-              data={padded}
-              keyExtractor={(p, i) => (p ? p.product_id : `pad-${i}`)}
-              key={columns}
-              numColumns={columns}
-              columnWrapperStyle={columns > 1 ? styles.columns : undefined}
-              contentContainerStyle={styles.list}
-              renderItem={({ item }) => (
-                <View style={columns > 1 ? styles.cell : undefined}>
-                  {item ? <ProductCard {...cardProps(item)} /> : null}
-                </View>
-              )}
+          {banner ? (
+            <Image
+              source={{ uri: banner }}
+              style={styles.banner}
+              contentFit="cover"
+              accessibilityLabel="Banner del local"
             />
-          )}
+          ) : null}
+          <StoreHeader
+            title={theme.title}
+            themed
+            tenant={catalog.tenant.name}
+            store={catalog.store.name}
+            logo={theme.images.logo}
+          />
         </>
       )}
+    </View>
+  );
 
-      <StickyFooter>
-        <Button
-          title={cartButtonLabel(itemCount, totalCents)}
-          fullWidth
-          // Menos padding y fuente para que el resumen entre en una línea a 360px.
-          style={styles.cartButton}
-          textStyle={styles.cartText}
-          disabled={!interactive || itemCount === 0}
-          onPress={onOpenCart}
+  const stickyNav = (
+    <View
+      style={[styles.stickyBar, { backgroundColor: colors.bg, borderBottomColor: colors.border }]}
+      onLayout={(e: LayoutChangeEvent) => {
+        navHeightRef.current = e.nativeEvent.layout.height;
+      }}
+    >
+      <SearchField value={query} onChange={changeQuery} />
+      {sectionCategories.length > 0 ? (
+        <CategoryNav
+          categories={sectionCategories}
+          activeId={activeSectionId}
+          availability={availability.categories}
+          onSelect={scrollToCategory}
         />
-      </StickyFooter>
+      ) : null}
+      {capReached ? (
+        <Text
+          accessibilityRole="alert"
+          style={[styles.cap, { backgroundColor: colors.dangerSoft, color: colors.dangerText, fontFamily: fonts.medium }]}
+        >
+          El pedido admite hasta {MAX_LINES} líneas.
+        </Text>
+      ) : null}
+    </View>
+  );
+
+  const renderSectionHeader = (category: CatalogCategory, key: string) => {
+    const state = availability.categories[category.category_id];
+    return (
+      <View
+        key={key}
+        ref={(node) => {
+          if (node) sectionRefs.current.set(category.category_id, node);
+          else sectionRefs.current.delete(category.category_id);
+        }}
+        onLayout={(e) => {
+          // El título es hijo directo del contenido del ScrollView: su y es el offset real.
+          offsets.current.set(category.category_id, e.nativeEvent.layout.y);
+          measureSection(category.category_id);
+        }}
+        style={styles.sectionHeader}
+      >
+        <Text
+          accessibilityRole="header"
+          style={[styles.sectionTitle, { color: colors.ink, fontFamily: fonts.subtitle }]}
+        >
+          {category.name}
+        </Text>
+        {state?.disabled && state.label ? (
+          <Text style={[styles.categoryNotice, { color: colors.muted, fontFamily: fonts.medium }]}>
+            Fuera de horario · {state.label}
+          </Text>
+        ) : null}
+      </View>
+    );
+  };
+
+  const renderRow = (row: CatalogRow) => {
+    if (row.kind === 'section') return renderSectionHeader(row.category, row.key);
+    if (row.kind === 'empty') {
+      return (
+        <View key={row.key} style={styles.emptyRow}>
+          <FeedbackState
+            type="empty"
+            title={`No encontramos productos para «${row.query}»`}
+            message="Probá con otro nombre o quitá el filtro."
+          />
+        </View>
+      );
+    }
+    return (
+      <View key={row.key} style={styles.gridRow}>
+        {row.items.map((item, i) => (
+          <View key={item ? item.product_id : `pad-${i}`} style={styles.cell}>
+            {item ? <ProductCard {...cardProps(item)} /> : null}
+          </View>
+        ))}
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.view}>
+      <CatalogBackground />
+
+      {categories.length === 0 ? (
+        <>
+          {cover}
+          <View style={styles.empty}>
+            <FeedbackState
+              type="empty"
+              title="Todavía no hay productos disponibles"
+              message="Pronto vas a encontrar novedades en este local."
+            />
+          </View>
+        </>
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          nestedScrollEnabled={phoneLayout}
+          stickyHeaderIndices={[1]}
+          contentContainerStyle={styles.scrollContent}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={releaseLock}
+        >
+          {cover}
+          {stickyNav}
+          {rows.map((row) => renderRow(row))}
+        </ScrollView>
+      )}
+
+      {itemCount > 0 ? (
+        <StickyFooter>
+          <Button
+            title={cartButtonLabel(itemCount, totalCents)}
+            fullWidth
+            // Menos padding y fuente para que el resumen entre en una línea a 360px.
+            style={styles.cartButton}
+            textStyle={styles.cartText}
+            disabled={!interactive}
+            onPress={onOpenCart}
+          />
+        </StickyFooter>
+      ) : null}
 
       <ProductDetailSheet
         product={detail}
@@ -271,29 +565,112 @@ export function CatalogView({
   );
 }
 
+/** Campo de búsqueda siempre visible en la cabecera fija de la carta. */
+function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+  const { colors, fonts, shapes } = useCatalogTokens();
+  const [focused, setFocused] = useState(false);
+  const { focusProps, ringStyle } = useFocusRing(colors.accent);
+  return (
+    <View style={styles.searchWrap}>
+      <View
+        style={[
+          styles.searchBox,
+          {
+            borderColor: focused ? colors.accent : colors.border,
+            backgroundColor: colors.surface,
+            borderRadius: shapes.button,
+          },
+        ]}
+      >
+        <Ionicons name="search" size={18} color={colors.muted} />
+        <TextInput
+          value={value}
+          onChangeText={onChange}
+          placeholder="Buscar en la carta"
+          placeholderTextColor={colors.muted}
+          accessibilityLabel="Buscar en la carta"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          returnKeyType="search"
+          autoCorrect={false}
+          autoCapitalize="none"
+          style={[styles.searchInput, { color: colors.ink, fontFamily: fonts.body }]}
+        />
+        {value.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Limpiar búsqueda"
+            onPress={() => onChange('')}
+            {...focusProps}
+            style={[styles.clearButton, ringStyle]}
+          >
+            <Ionicons name="close-circle" size={20} color={colors.muted} />
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+// react-native-web solo reconoce la propiedad CSS; React Native 0.86, solo la experimental.
+const coverScrimStyle = (
+  Platform.OS === 'web'
+    ? { backgroundImage: COVER_SCRIM_GRADIENT }
+    : { experimental_backgroundImage: COVER_SCRIM_GRADIENT }
+) as ViewStyle;
+
 const styles = StyleSheet.create({
   view: { flex: 1, minHeight: 0 },
+  cover: { width: '100%', minHeight: 250, justifyContent: 'flex-end', overflow: 'hidden' },
   banner: { width: '100%', aspectRatio: 3, maxHeight: 160 },
-  empty: { flex: 1, paddingHorizontal: Layout.screenPadding, paddingTop: Spacing.md },
+  stickyBar: { borderBottomWidth: 1, zIndex: 2 },
+  searchWrap: { paddingHorizontal: Layout.screenPadding, paddingTop: Spacing.sm, paddingBottom: Spacing.xs },
+  searchBox: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingLeft: Spacing.md,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 10,
+    fontSize: Typography.regular,
+  },
+  clearButton: {
+    width: Layout.minTouchTarget,
+    height: Layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cap: {
     marginHorizontal: Layout.screenPadding,
     marginBottom: Spacing.sm,
     padding: Spacing.md,
-    borderRadius: Radius.md,
+    borderRadius: 12,
     fontSize: Typography.body,
   },
-  categoryNotice: {
-    marginHorizontal: Layout.screenPadding,
-    marginTop: -Spacing.xs,
-    marginBottom: Spacing.sm,
-    fontSize: Typography.caption,
+  sectionHeader: {
+    paddingHorizontal: Layout.screenPadding,
+    paddingTop: Spacing.lg,
+    paddingBottom: Spacing.sm,
+    gap: 2,
   },
-  columns: { gap: Spacing.md },
-  // Vista previa (ScrollView): la fila de celdas la arma el propio componente.
-  gridRow: { flexDirection: 'row', gap: Spacing.md },
+  sectionTitle: { fontSize: Typography.large },
+  categoryNotice: { fontSize: Typography.caption },
+  scrollContent: { paddingBottom: Spacing.lg },
+  gridRow: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+    paddingHorizontal: Layout.screenPadding,
+    marginBottom: Spacing.md,
+  },
   // Partes iguales de la fila; la última fila incompleta trae celdas vacías.
   cell: { flex: 1, minWidth: 0 },
-  list: { gap: Spacing.md, paddingHorizontal: Layout.screenPadding, paddingTop: Spacing.sm, paddingBottom: Spacing.lg },
+  empty: { paddingHorizontal: Layout.screenPadding, paddingTop: Spacing.md },
+  emptyRow: { paddingHorizontal: Layout.screenPadding, paddingTop: Spacing.sm },
   cartButton: { paddingHorizontal: Spacing.md },
   cartText: { fontSize: Typography.bodyLarge },
 });

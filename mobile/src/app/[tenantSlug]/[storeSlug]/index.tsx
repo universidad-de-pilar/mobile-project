@@ -97,17 +97,18 @@ export default function CatalogScreen() {
       <SafeAreaView edges={['top']} style={styles.safe}>
         <StoreHeader title={theme.title} logo={theme.images.logo} themed />
         <View style={styles.content}>{body}</View>
-        <StickyFooter>
-          <Button
-            title={cartButtonLabel(itemCount, totalCents)}
-            fullWidth
-            // Menos padding y fuente para que el resumen entre en una línea a 360px.
-            style={styles.cartButton}
-            textStyle={styles.cartText}
-            disabled={itemCount === 0}
-            onPress={() => router.push(`/${tenantSlug}/${storeSlug}/cart`)}
-          />
-        </StickyFooter>
+        {itemCount > 0 ? (
+          <StickyFooter>
+            <Button
+              title={cartButtonLabel(itemCount, totalCents)}
+              fullWidth
+              // Menos padding y fuente para que el resumen entre en una línea a 360px.
+              style={styles.cartButton}
+              textStyle={styles.cartText}
+              onPress={() => router.push(`/${tenantSlug}/${storeSlug}/cart`)}
+            />
+          </StickyFooter>
+        ) : null}
       </SafeAreaView>
     </View>
   );

@@ -11,9 +11,12 @@ import { Spacing, Typography } from './tokens';
 type ProductCardProps = {
   name: string;
   description?: string;
+  /** Precio vigente ya formateado, con "Desde" si el producto tiene variantes (F5-N3). */
   price: string;
-  /** Con un grupo de variantes el precio base es un mínimo: se muestra "Desde" (F5-N3). */
-  priceFrom?: boolean;
+  /** Precio base tachado, ya formateado; null si no se muestra. */
+  previousPrice?: string | null;
+  /** Etiqueta accesible "Antes $X, ahora $Y" cuando hay precio anterior. */
+  priceAccessibilityLabel?: string | null;
   /** El producto tiene grupos: el "+" abre la hoja para elegir opciones en vez de agregar. */
   chooseOptions?: boolean;
   imageUrl?: string | null;
@@ -83,7 +86,8 @@ export function ProductCard({
   name,
   description,
   price,
-  priceFrom = false,
+  previousPrice = null,
+  priceAccessibilityLabel = null,
   chooseOptions = false,
   imageUrl,
   tags,
@@ -131,8 +135,23 @@ export function ProductCard({
       {disabled && availabilityLabel ? availabilityLabel : ' '}
     </Text>
   ) : null;
-  const cardLabel = cardAccessibilityLabel(name, tags ?? [], disabled ? availabilityLabel : null);
-  const priceLabel = priceFrom ? `Desde ${price}` : price;
+  const cardLabel = cardAccessibilityLabel(
+    name,
+    tags ?? [],
+    disabled ? availabilityLabel : null,
+    priceAccessibilityLabel,
+  );
+  const priceLabel = price;
+  const previousPriceNode = previousPrice ? (
+    <Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.75}
+      style={[styles.previousPrice, grid && styles.previousPriceGrid, { color: colors.muted, fontFamily: fonts.body }]}
+    >
+      {previousPrice}
+    </Text>
+  ) : null;
   // El "+" de un producto con grupos abre la hoja: el label dice qué va a pasar.
   const addLabel = disabled
     ? `No disponible ahora: ${name}`
@@ -167,7 +186,7 @@ export function ProductCard({
     <View
       style={[
         styles.card,
-        grid && styles.cardFill,
+        styles.cardFill,
         { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shapes.card },
       ]}
     >
@@ -179,7 +198,7 @@ export function ProductCard({
         {...cardFocus.focusProps}
         style={[
           large ? styles.contentLarge : grid ? styles.contentGrid : styles.contentRow,
-          grid && styles.contentFill,
+          styles.contentFill,
           cardFocus.ringStyle,
         ]}
       >
@@ -191,7 +210,11 @@ export function ProductCard({
               <Text style={[styles.name, { color: colors.ink, fontFamily: fonts.subtitle }]} numberOfLines={1}>
                 {name}
               </Text>
-              <View style={[styles.row, styles.rowGrid]}>
+              <View
+                accessible={Boolean(priceAccessibilityLabel)}
+                accessibilityLabel={priceAccessibilityLabel ?? undefined}
+                style={[styles.row, styles.rowGrid]}
+              >
                 <Text
                   numberOfLines={1}
                   adjustsFontSizeToFit
@@ -200,6 +223,7 @@ export function ProductCard({
                 >
                   {priceLabel}
                 </Text>
+                {previousPriceNode}
               </View>
               {chipRow}
               {availabilityRow}
@@ -219,8 +243,13 @@ export function ProductCard({
               ) : null}
               {chipRow}
               {availabilityRow}
-              <View style={styles.row}>
+              <View
+                accessible={Boolean(priceAccessibilityLabel)}
+                accessibilityLabel={priceAccessibilityLabel ?? undefined}
+                style={styles.row}
+              >
                 <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{priceLabel}</Text>
+                {previousPriceNode}
                 {sinTaccBadge}
               </View>
             </>
@@ -284,15 +313,22 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: ADD_SIZE,
+    minHeight: ADD_SIZE,
     marginTop: 'auto',
     // Reserva el espacio del botón absoluto para que no pise el precio.
     paddingRight: ADD_SIZE + Spacing.sm,
   },
-  rowGrid: { paddingRight: ADD_SIZE + Spacing.xs },
+  // En la grilla, si el precio anterior no entra al lado, baja a la línea siguiente.
+  rowGrid: { paddingRight: ADD_SIZE + Spacing.xs, flexWrap: 'wrap', columnGap: Spacing.xs },
   price: { fontSize: Typography.regular },
-  // Un punto menos que el precio normal: los precios largos entran en la celda de 2 columnas.
-  priceGrid: { flexShrink: 1, minWidth: 0, fontSize: Typography.bodyLarge },
+  priceGrid: { fontSize: Typography.body, flexShrink: 0 },
+  previousPrice: {
+    fontSize: Typography.small,
+    marginLeft: Spacing.xs,
+    textDecorationLine: 'line-through',
+    flexShrink: 1,
+  },
+  previousPriceGrid: { marginLeft: 0, fontSize: Typography.micro, flexShrink: 0 },
   // Fila fija de una sola línea: nunca crece por etiquetas. `overflow: hidden`
   // recorta cualquier excedente; los chips se encogen y el texto corta con elipsis.
   tags: {

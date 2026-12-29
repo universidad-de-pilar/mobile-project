@@ -7,8 +7,8 @@ Los identificadores RF-xxx coinciden con `docs/requerimientos.xlsx` (hoja Requer
 Mostrador (mostrador.io) es una plataforma multi-tenant para comercios con atención al mostrador. Permite que cada comercio:
 
 - cargue su catálogo de productos y el contenido (imágenes y videos) que se muestra en las pantallas del local;
-- muestre ese contenido en una pantalla con un código QR permanente;
-- reciba pedidos de clientes que escanean el QR, arman un carrito en una web sin instalar nada y envían el pedido por WhatsApp.
+- muestre ese contenido en una pantalla (reproductor de contenido; un QR puede formar parte del contenido, pero el reproductor no lo dibuja);
+- reciba pedidos de clientes que escanean un QR (parte del contenido o descargado desde el backoffice), arman un carrito en una web sin instalar nada y envían el pedido por WhatsApp.
 
 Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + PostgreSQL), reproductor de pantalla (web) y web de autopedido para el cliente.
 
@@ -27,11 +27,11 @@ Componentes: backoffice (Expo / React Native, Android y web), backend (NestJS + 
 
 ## 3. Alcance del MVP
 
-**Dentro del alcance:** login y roles; gestión de comercios y locales; catálogo (categorías, productos, imagen, disponibilidad); catálogo desde foto con IA; contenido y pantallas con reproductor y QR; autopedido con carrito; registro de órdenes con estado; configuración de WhatsApp; administración de tenants.
+**Dentro del alcance:** login y roles; gestión de comercios y locales; catálogo (categorías, productos, imagen, disponibilidad); catálogo desde foto con IA; contenido y pantallas con reproductor de contenido; autopedido con carrito; registro de órdenes con estado; configuración de WhatsApp; administración de tenants.
 
 **Releases.** El MVP se entrega en dos releases (detalle y fechas en `docs/planificacion.md`):
 
-- **R1, demo del lunes 02/11/2026:** tenant con slug y ruta (`localhost:8081/local1` en local), login y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con cambio de estado, WhatsApp del local), reproductor de pantalla con QR y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada y enlace `wa.me` dividido en partes cuando el mensaje es largo) y local sin número de WhatsApp con la orden visible en el backoffice. En R1 el local es único por tenant (se ve y se edita) y el producto tiene imagen (RF-012). R1 incluye también la integridad del pedido y del mensaje (RNF-001) y el QR legible a distancia (RNF-009).
+- **R1, demo del lunes 02/11/2026:** tenant con slug y ruta (`localhost:8081/local1` en local), login y roles, backoffice (categorías, productos, contenido de pantalla, pantallas con token, órdenes con cambio de estado, WhatsApp del local), reproductor de pantalla y consulta de cambios, autopedido (catálogo, carrito de 1 a 50 por producto, confirmación, orden guardada y enlace `wa.me` dividido en partes cuando el mensaje es largo) y local sin número de WhatsApp con la orden visible en el backoffice. En R1 el local es único por tenant (se ve y se edita) y el producto tiene imagen (RF-012). R1 incluye también la integridad del pedido y del mensaje (RNF-001) y el QR legible a distancia (RNF-009).
 - **R2, desde el 03/11/2026:** catálogo desde una foto con IA, varios locales por tenant con empleados asignados, regeneración del token de pantalla, ubicación del local por GPS desde el backoffice, pedido solo dentro del local verificado por GPS, tenant suspendido, panel Root, métricas, despliegue de producción con certificado de dominio único y todo lo que no hace falta para la demostración de punta a punta de R1.
 
 | Release | Historias de usuario |
@@ -107,7 +107,7 @@ Notas de multi-tenancy:
 
 ### 6.2 La pantalla reproduce contenido
 1. El televisor abre `/{tenant}/screen/:token`.
-2. El reproductor descarga el contenido y lo muestra en bucle a pantalla completa, con el QR visible siempre.
+2. El reproductor descarga el contenido y lo muestra en bucle a pantalla completa; si el contenido incluye un QR, se ve como parte de la imagen o video, pero el reproductor no dibuja un QR propio.
 3. Cada cierto tiempo consulta si hubo cambios y los aplica.
 4. Si se cae la red, sigue con el último contenido.
 
@@ -134,7 +134,7 @@ Notas de multi-tenancy:
 | Flujo | Secuencia de pantallas |
 | --- | --- |
 | Carga de catálogo y contenido | Login → Inicio del local → Categorías → Lista de productos → Formulario de producto → Contenido de pantalla (subida, orden) → Pantallas (alta, URL) → Configuración de WhatsApp |
-| Pantalla | Reproductor con imagen/video + QR fijo → (sin red) mismo contenido sin interrupción → (cambio) nuevo contenido en el siguiente ciclo |
+| Pantalla | Reproductor con imagen/video a pantalla completa (un QR solo si forma parte del contenido) → (sin red) mismo contenido sin interrupción → (cambio) nuevo contenido en el siguiente ciclo |
 | Autopedido | Escaneo del QR → Catálogo por categorías → Detalle del carrito → Nota y nombre → Confirmar → WhatsApp con mensaje listo (o botones "Enviar parte N/M" si es largo; confirmación simple si el local no tiene número) |
 | Órdenes | Login → Lista de órdenes (filtros) → Detalle de orden → Cambio de estado |
 | Catálogo desde foto | Botón "Cargar desde foto" → Cámara/galería → Espera del procesamiento → Lista de ítems detectados (editar/descartar) → Confirmar → Catálogo actualizado |
@@ -468,14 +468,14 @@ Escenario: Regenerar token
   Entonces la URL anterior deja de funcionar
 ```
 
-### HU-14 Reproductor y QR
-Como comercio quiero que la pantalla muestre mi contenido y un QR fijo para que los clientes puedan pedir.
+### HU-14 Reproductor de contenido
+Como comercio quiero que la pantalla muestre mi contenido (imágenes y videos) para que los clientes lo vean.
 
 Requerimientos: RF-021, RF-022
 
 Release: R1
 
-Calidad asociada (RNF-009): el QR debe leerse a 1,5 m en al menos 95% de 20 intentos con 3 celulares distintos y su lado debe ser al menos 8% del alto de la pantalla; es responsabilidad del reproductor.
+Calidad asociada (RNF-009): si el contenido incluye un QR, debe leerse a 1,5 m en al menos 95% de 20 intentos con 3 celulares distintos y su lado debe ser al menos 8% del alto de la pantalla. El reproductor (`player-stage.web.tsx`) solo reproduce el contenido cargado: no dibuja un QR propio ni usa `qr_url`.
 
 ```gherkin
 Escenario: Reproducción en bucle
@@ -483,10 +483,10 @@ Escenario: Reproducción en bucle
   Cuando abro /{tenant}/screen/<token> en el televisor
   Entonces se reproducen en orden y vuelven a empezar al terminar
 
-Escenario: QR permanente
-  Dado el reproductor en ejecución
-  Cuando cambia el contenido
-  Entonces el QR sigue visible y abre el autopedido del local
+Escenario: Contenido con QR
+  Dado una pantalla con una imagen que incluye un QR como parte de su contenido
+  Cuando se reproduce
+  Entonces el QR se ve como parte de la imagen, sin que el reproductor agregue ni superponga otro
 
 Escenario: Token inválido
   Dado un token inexistente
@@ -496,7 +496,7 @@ Escenario: Token inválido
 Escenario: Pantalla sin contenido
   Dado una pantalla sin contenidos
   Cuando abro su URL
-  Entonces veo una imagen por defecto con el QR visible
+  Entonces veo una imagen por defecto con el nombre del local, sin un QR dibujado por el reproductor
 ```
 
 ### HU-15 Actualización y continuidad de la pantalla
@@ -560,10 +560,29 @@ Requerimientos: RF-026
 Release: R1
 
 ```gherkin
+Escenario: Menú continuo por secciones
+  Dado el catálogo del local con varias categorías
+  Cuando lo abro
+  Entonces todas las categorías con productos se muestran como secciones consecutivas en un mismo scroll, cada una con su título
+  Y la búsqueda y la navegación de categorías quedan fijas debajo de la portada
+
 Escenario: Ver categoría
   Dado el catálogo del local
   Cuando elijo la categoría "Bebidas"
-  Entonces veo sus productos con foto y precio
+  Entonces la página se desplaza a su sección y veo sus productos con foto y precio
+  Y al desplazarme por el menú la categoría activa se actualiza y queda visible en la navegación horizontal
+
+Escenario: Categoría fuera de horario
+  Dado una categoría con productos pero fuera de su horario
+  Cuando abro el catálogo
+  Entonces la categoría sigue visible en la navegación y en su sección, con el aviso de fuera de horario
+
+Escenario: Buscar en la carta
+  Dado el catálogo del local
+  Cuando escribo en "Buscar en la carta" un texto, con o sin mayúsculas o tildes
+  Entonces se muestran solo los productos cuyo nombre o descripción coinciden
+  Y las categorías sin coincidencias se ocultan
+  Y si no hay resultados veo "No encontramos productos para «x»" y puedo limpiar la búsqueda
 
 Escenario: Categoría sin productos disponibles
   Dado una categoría cuyos productos están todos no disponibles
@@ -1079,8 +1098,41 @@ Release: R2
 ```gherkin
 Escenario: Editar y publicar el tema
   Dado un dueño con el permiso catalog_theme:update
-  Cuando elige título, paleta (8), fuente (4), forma de botones y chips, esquinas, alineación del encabezado, tamaño del logo, estilo de categorías, tarjeta (fila, imagen grande, compacta o grilla) y tipo de fondo y publica
+  Cuando elige título, paleta (8), fuente (4), forma de botones y chips, esquinas, alineación del encabezado, tamaño del logo, estilo de encabezado (portada integrada o separado), estilo de categorías (chips o pestañas), tarjeta (fila, imagen grande, compacta o grilla), precio anterior tachado y tipo de fondo y publica
   Entonces el catálogo público del comercio usa el tema publicado en todos sus locales
+
+Escenario: Portada integrada
+  Dado un tema con banner y headerStyle "integrated"
+  Cuando el cliente abre el catálogo
+  Entonces el banner ocupa la portada con el logo, el título y el subtítulo superpuestos al pie sobre un velo oscuro ponderado hacia abajo (la parte superior de la imagen queda casi intacta) con texto claro que cumple WCAG AA sobre cualquier imagen
+  Y con headerStyle "separate" se ve el banner y debajo el encabezado
+  Y sin banner ambos estilos muestran el encabezado simple
+  Y el carrito, la confirmación y el final mantienen el encabezado simple
+
+Escenario: Portada sin banner en el editor
+  Dado un borrador sin imagen de banner
+  Cuando el dueño abre Apariencia
+  Entonces la opción "Portada" queda deshabilitada y se explica que hace falta subir un banner
+
+Escenario: Estilos de categoría
+  Dado un tema con categoryStyle "chips" o "tabs"
+  Cuando el cliente abre el catálogo
+  Entonces la navegación de categorías es horizontal y queda fija debajo de la portada
+  Y "tabs" usa texto con subrayado
+  Y un tema viejo guardado con "list" o "grid" se muestra con "chips"
+
+Escenario: Precio anterior tachado
+  Dado un tema con showPreviousPrice activo
+  Cuando el precio vigente de un producto es estrictamente menor que su precio base
+  Entonces la tarjeta y la ficha muestran el precio base tachado junto al vigente, con la etiqueta accesible "Antes $X, ahora $Y"
+  Y nunca se muestra si el precio vigente es igual o mayor
+  Y en productos con variantes el prefijo "Desde" se mantiene coherente en ambos precios
+
+Escenario: Carrito vacío sin barra inferior
+  Dado un catálogo abierto con el carrito vacío
+  Cuando recorro el final de la carta
+  Entonces la barra "Ver carrito" no se muestra y el último producto queda visible
+  Y la barra aparece recién cuando el carrito tiene al menos una unidad
 
 Escenario: Título del catálogo
   Dado un dueño que escribe un título en el editor
@@ -1103,7 +1155,7 @@ Escenario: Carga del catálogo sin parpadeo
 Escenario: Vista previa sin afectar a los clientes
   Dado un borrador con cambios sin publicar
   Cuando el dueño abre la vista previa
-  Entonces ve los productos reales del local con el borrador
+  Entonces ve los productos reales del local con el borrador, incluidos la portada, el estilo de categorías, la búsqueda y el precio anterior tachado
   Y los clientes siguen viendo el tema publicado
 
 Escenario: Descartar cambios
@@ -1122,7 +1174,8 @@ Escenario: Legibilidad en cualquier combinación
   Entonces el texto cumple contraste WCAG AA en las 8 paletas
   Y el nombre, el precio, la descripción, la categoría activa y el botón de carrito se distinguen sin depender solo del color
   Y las áreas táctiles miden al menos 44 dp
-  Y nunca hay texto directamente sobre una imagen subida
+  Y el texto va sobre superficies sólidas, salvo en la portada integrada, donde va sobre el velo oscuro ponderado hacia abajo del banner con contraste AA sobre cualquier imagen
+  Y un borrador y un publicado viejos sin los campos nuevos se leen con sus defaults y no aparecen como cambios sin publicar
 
 Escenario: Imágenes del tema
   Dado un archivo JPG, PNG o WebP de hasta 5 MB

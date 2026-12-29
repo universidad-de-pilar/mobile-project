@@ -5,6 +5,7 @@ import {
   slotsOverlap,
   type AvailabilitySlot,
 } from '@/lib/availability-rules';
+import { formatPrice } from '@/lib/format-price';
 
 /**
  * Espejo puro de los precios condicionados del backend:
@@ -142,3 +143,66 @@ export const sortPrices = (prices: ConditionalPrice[]) => [...prices].sort(compa
 // Badge "Vencido": la fecha de fin quedó antes de hoy en la zona del local.
 export const isExpiredPrice = (p: ConditionalPrice, todayLocalDate: string): boolean =>
   p.to !== null && p.to < todayLocalDate;
+
+// Montos decimales en centavos: "9.90" es menor que "10.00" (como texto no lo sería).
+export function parsePriceCents(value: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+}
+
+/** -1 si a < b, 0 si son iguales, 1 si a > b; null si algún monto no es válido. */
+export function comparePriceAmounts(a: string, b: string): number | null {
+  const left = parsePriceCents(a);
+  const right = parsePriceCents(b);
+  if (left === null || right === null) return null;
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+/** Precio base para tachar: solo si se pidió y el vigente es estrictamente menor. */
+export function previousPriceAmount(
+  basePrice: string,
+  effectivePrice: string,
+  showPreviousPrice: boolean,
+): string | null {
+  if (!showPreviousPrice) return null;
+  const comparison = comparePriceAmounts(effectivePrice, basePrice);
+  return comparison !== null && comparison < 0 ? basePrice : null;
+}
+
+export type PriceDisplay = {
+  /** Precio vigente ya formateado, con "Desde" si corresponde. */
+  current: string;
+  /** Precio base tachado, con "Desde" si corresponde; null si no se muestra. */
+  previous: string | null;
+  /** Etiqueta accesible "Antes $X, ahora $Y"; null si no hay precio anterior. */
+  accessibilityLabel: string | null;
+};
+
+/** Decisión de precio vigente y anterior compartida por la tarjeta y la ficha. */
+export function priceDisplay(opts: {
+  basePrice: string;
+  effectivePrice: string;
+  showPreviousPrice: boolean;
+  from?: boolean;
+}): PriceDisplay {
+  const from = opts.from ?? false;
+  const currentAmount = formatPrice(opts.effectivePrice);
+  const previousAmount = previousPriceAmount(opts.basePrice, opts.effectivePrice, opts.showPreviousPrice);
+  const previous = previousAmount === null ? null : formatPrice(previousAmount);
+  if (previous === null) {
+    return { current: from ? `Desde ${currentAmount}` : currentAmount, previous: null, accessibilityLabel: null };
+  }
+  if (from) {
+    return {
+      current: `Desde ${currentAmount}`,
+      previous: `Desde ${previous}`,
+      accessibilityLabel: `Antes desde ${previous}, ahora desde ${currentAmount}`,
+    };
+  }
+  return {
+    current: currentAmount,
+    previous,
+    accessibilityLabel: `Antes ${previous}, ahora ${currentAmount}`,
+  };
+}

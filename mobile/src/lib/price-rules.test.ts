@@ -1,12 +1,16 @@
 import {
+  comparePriceAmounts,
   comparePrices,
   dateRangesOverlap,
   effectivePriceAmount,
   findPriceOverlap,
   isExpiredPrice,
   isValidCalendarDate,
+  parsePriceCents,
   priceApplies,
+  priceDisplay,
   pricesOverlap,
+  previousPriceAmount,
   selectActivePrice,
   sortPrices,
   timeWindowsOverlap,
@@ -277,6 +281,55 @@ describe('price rules mirror the backend', () => {
       expect(isExpiredPrice(price({ to: '2026-12-07' }), '2026-12-07')).toBe(false);
       expect(isExpiredPrice(price({ to: '2026-12-08' }), '2026-12-07')).toBe(false);
       expect(isExpiredPrice(price({ to: null }), '2026-12-07')).toBe(false);
+    });
+  });
+
+  describe('precio anterior tachado', () => {
+    it('convierte montos decimales a centavos y compara numéricamente', () => {
+      expect(parsePriceCents('1500.00')).toBe(150000);
+      expect(parsePriceCents('10.5')).toBe(1050);
+      expect(parsePriceCents('9.90')).toBe(990);
+      expect(parsePriceCents('abc')).toBeNull();
+      expect(comparePriceAmounts('9.90', '10.00')).toBe(-1);
+      expect(comparePriceAmounts('10.5', '10.50')).toBe(0);
+      expect(comparePriceAmounts('10.01', '10.00')).toBe(1);
+      expect(comparePriceAmounts('10.00', 'x')).toBeNull();
+    });
+
+    it('solo devuelve el base cuando se pidió y el vigente es estrictamente menor', () => {
+      expect(previousPriceAmount('1500.00', '1200.00', true)).toBe('1500.00');
+      expect(previousPriceAmount('1500.00', '1500.00', true)).toBeNull();
+      expect(previousPriceAmount('1500.00', '1800.00', true)).toBeNull();
+      expect(previousPriceAmount('1500.00', '1200.00', false)).toBeNull();
+      expect(previousPriceAmount('10.00', '9.90', true)).toBe('10.00');
+    });
+
+    it('arma los textos y la etiqueta accesible del precio', () => {
+      expect(priceDisplay({ basePrice: '1500.00', effectivePrice: '1200.00', showPreviousPrice: true })).toEqual({
+        current: '$1.200',
+        previous: '$1.500',
+        accessibilityLabel: 'Antes $1.500, ahora $1.200',
+      });
+      expect(priceDisplay({ basePrice: '1500.00', effectivePrice: '1500.00', showPreviousPrice: true })).toEqual({
+        current: '$1.500',
+        previous: null,
+        accessibilityLabel: null,
+      });
+      expect(priceDisplay({ basePrice: '1500.00', effectivePrice: '1800.00', showPreviousPrice: true }).previous).toBeNull();
+      expect(priceDisplay({ basePrice: '1500.00', effectivePrice: '1200.00', showPreviousPrice: false }).previous).toBeNull();
+    });
+
+    it('mantiene "Desde" coherente en productos con variantes', () => {
+      expect(
+        priceDisplay({ basePrice: '1500.00', effectivePrice: '1200.00', showPreviousPrice: true, from: true }),
+      ).toEqual({
+        current: 'Desde $1.200',
+        previous: 'Desde $1.500',
+        accessibilityLabel: 'Antes desde $1.500, ahora desde $1.200',
+      });
+      expect(
+        priceDisplay({ basePrice: '1500.00', effectivePrice: '1200.00', showPreviousPrice: false, from: true }),
+      ).toEqual({ current: 'Desde $1.200', previous: null, accessibilityLabel: null });
     });
   });
 });

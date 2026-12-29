@@ -90,7 +90,7 @@ describe('tema del catalogo publico', () => {
     const legacy = {
       palette: 'ocean',
       font: 'sans',
-      categoryStyle: 'grid',
+      categoryStyle: 'list',
       cardVariant: 'compact',
       backgroundType: 'image',
       images: { logo, banner: null, background: null },
@@ -100,10 +100,30 @@ describe('tema del catalogo publico', () => {
       ...DEFAULT_THEME,
       palette: 'ocean',
       font: 'sans',
-      categoryStyle: 'grid',
+      categoryStyle: 'chips',
       cardVariant: 'compact',
       backgroundType: 'image',
       images: { logo, banner: null, background: null },
+    });
+  });
+
+  it('lee categoryStyle list y grid viejos como chips sin romper', () => {
+    for (const categoryStyle of ['list', 'grid']) {
+      expect(normalizeTheme({ categoryStyle }).categoryStyle).toBe('chips');
+    }
+  });
+
+  it('acepta las categorias nuevas, headerStyle y showPreviousPrice', () => {
+    expect(
+      normalizeTheme({
+        categoryStyle: 'tabs',
+        headerStyle: 'separate',
+        showPreviousPrice: true,
+      }),
+    ).toMatchObject({
+      categoryStyle: 'tabs',
+      headerStyle: 'separate',
+      showPreviousPrice: true,
     });
   });
 
@@ -113,10 +133,29 @@ describe('tema del catalogo publico', () => {
       cornerStyle: 'sharp',
       headerAlign: 'right',
       logoSize: 'huge',
+      headerStyle: 'floating',
+      showPreviousPrice: 'yes',
       title: 42,
     });
 
     expect(theme).toEqual(DEFAULT_THEME);
+  });
+
+  it('un borrador y un publicado viejos sin los campos nuevos no quedan dirty', () => {
+    const legacy = {
+      palette: 'ocean',
+      font: 'sans',
+      categoryStyle: 'grid',
+      cardVariant: 'compact',
+      backgroundType: 'color',
+    };
+
+    expect(
+      toAdminThemeResponse(legacy as any, {
+        ...legacy,
+        categoryStyle: 'list',
+      } as any).dirty,
+    ).toBe(false);
   });
 
   it('trunca al leer un titulo guardado que supera el maximo', () => {
@@ -142,6 +181,8 @@ describe('tema del catalogo publico', () => {
       { cornerStyle: 'marked' as const },
       { headerAlign: 'center' as const },
       { logoSize: 'large' as const },
+      { headerStyle: 'separate' as const },
+      { showPreviousPrice: true },
       { title: 'Pedí acá' },
     ]) {
       expect(themeEquals(base, normalizeTheme({ palette: 'ocean', ...change })))

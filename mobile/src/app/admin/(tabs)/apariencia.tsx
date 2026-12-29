@@ -11,11 +11,12 @@ import { ImageCropper } from '@/components/admin/image-cropper';
 import { ThemePreview } from '@/components/admin/theme-preview';
 import { EditorFrame, ScrollPane, SplitPanes } from '@/components/admin/editor-frame';
 import { EditorHeader } from '@/components/admin/editor-header';
-import { FormSection } from '@/components/admin/form-section';
+import { FormSection, SwitchRow } from '@/components/admin/form-section';
 import { SegmentButton } from '@/components/admin/choice';
 import { useFocusRing } from '@/components/ui/mostrador/focus-ring';
 import { Button } from '@/components/ui/mostrador/button';
 import { TextField } from '@/components/ui/mostrador/text-field';
+import { Toggle } from '@/components/ui/mostrador/toggle';
 import { useMeasuredWidth, useWide } from '@/components/ui/mostrador/use-wide';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 import { useSession } from '@/context/SessionContext';
@@ -49,6 +50,8 @@ import {
   THEME_FONT_LABELS,
   THEME_HEADER_ALIGNS,
   THEME_HEADER_ALIGN_LABELS,
+  THEME_HEADER_STYLES,
+  THEME_HEADER_STYLE_LABELS,
   THEME_IMAGE_PLACES,
   THEME_LOGO_SIZES,
   THEME_LOGO_SIZE_LABELS,
@@ -401,6 +404,26 @@ export default function AppearanceTab() {
 
       <FormSection wide={false} title="Encabezado" description="Cómo se acomoda el título y el logo.">
         <View style={styles.subgroup}>
+          <Text style={styles.subgroupLabel}>Estilo</Text>
+          <View style={styles.options}>
+            {THEME_HEADER_STYLES.map((style) => (
+              <SegmentButton
+                key={style}
+                label={THEME_HEADER_STYLE_LABELS[style]}
+                selected={draft.headerStyle === style}
+                disabled={blocked || (style === 'integrated' && !draft.images.banner)}
+                minHeight={Layout.minTouchTarget}
+                onPress={() => setValues({ headerStyle: style })}
+              />
+            ))}
+          </View>
+          {!draft.images.banner ? (
+            <Text style={styles.hint}>
+              Subí un banner en «Imágenes del catálogo» para usar la portada integrada; sin banner se ve el encabezado simple.
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.subgroup}>
           <Text style={styles.subgroupLabel}>Alineación</Text>
           <View style={styles.options}>
             {THEME_HEADER_ALIGNS.map((align) => (
@@ -460,6 +483,17 @@ export default function AppearanceTab() {
             />
           ))}
         </View>
+        <SwitchRow
+          label="Mostrar precio anterior tachado"
+          hint="Cuando el precio vigente es menor que el precio base."
+        >
+          <Toggle
+            label="Mostrar precio anterior tachado"
+            value={draft.showPreviousPrice}
+            onValueChange={(value) => setValues({ showPreviousPrice: value })}
+            disabled={blocked}
+          />
+        </SwitchRow>
       </FormSection>
 
       <FormSection wide={false} title="Fondo" description="Detrás de las tarjetas del catálogo.">
@@ -729,6 +763,7 @@ const styles = StyleSheet.create({
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   subgroup: { gap: Spacing.sm },
   subgroupLabel: { color: Colors.ink, fontFamily: Fonts.medium, fontSize: Typography.caption },
+  hint: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption, lineHeight: 18 },
   counter: { color: Colors.muted, fontFamily: Fonts.body, fontSize: Typography.caption, textAlign: 'right' },
   palette: {
     minHeight: Layout.minTouchTarget,

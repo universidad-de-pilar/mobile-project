@@ -19,8 +19,9 @@ const TAGS = [
 ];
 
 const publishedTheme = {
-  palette: 'ocean', font: 'sans', categoryStyle: 'list', cardVariant: 'compact', backgroundType: 'image',
-  buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large', title: 'Pedí en el mostrador',
+  palette: 'ocean', font: 'sans', categoryStyle: 'tabs', cardVariant: 'compact', backgroundType: 'image',
+  buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large',
+  headerStyle: 'separate', showPreviousPrice: true, title: 'Pedí en el mostrador',
   images: { logo: 't1/themes/logo.webp', banner: 't1/themes/banner.webp', background: 't1/themes/bg.webp' },
 };
 
@@ -93,11 +94,26 @@ describe('GetPublicCatalogUseCase', () => {
     themeRepository.find.mockResolvedValue({ tenant_id: 't1', draft: publishedTheme, published: publishedTheme, updated_at: new Date() });
 
     expect((await useCase.execute(tenant, 'palermo')).theme).toEqual({
-      palette: 'ocean', font: 'sans', categoryStyle: 'list', cardVariant: 'compact', backgroundType: 'image',
-      buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large', title: 'Pedí en el mostrador',
+      palette: 'ocean', font: 'sans', categoryStyle: 'tabs', cardVariant: 'compact', backgroundType: 'image',
+      buttonShape: 'pill', cornerStyle: 'marked', headerAlign: 'center', logoSize: 'large',
+      headerStyle: 'separate', showPreviousPrice: true, title: 'Pedí en el mostrador',
       images: {
         logo: '/media/t1/themes/logo.webp', banner: '/media/t1/themes/banner.webp', background: '/media/t1/themes/bg.webp',
       },
+    });
+  });
+
+  it('resuelve un tema publicado viejo con categoryStyle list o grid como chips y defaults nuevos', async () => {
+    const legacy = {
+      palette: 'ocean', font: 'sans', categoryStyle: 'grid', cardVariant: 'compact', backgroundType: 'color',
+      images: { logo: null, banner: null, background: null },
+    };
+    themeRepository.find.mockResolvedValue({ tenant_id: 't1', draft: legacy, published: legacy, updated_at: new Date() });
+
+    expect((await useCase.execute(tenant, 'palermo')).theme).toMatchObject({
+      categoryStyle: 'chips',
+      headerStyle: 'integrated',
+      showPreviousPrice: false,
     });
   });
 

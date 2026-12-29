@@ -102,8 +102,10 @@ export function cardAccessibilityLabel(
   name: string,
   tags: readonly ResolvedTag[],
   availability?: string | null,
+  priceAnnouncement?: string | null,
 ): string {
   const parts = [`Ver ${name}`, ...tags.map((tag) => tag.label)];
+  if (priceAnnouncement) parts.push(priceAnnouncement);
   if (availability) parts.push(`fuera de horario, ${availability.toLowerCase()}`);
   return parts.join(', ');
 }

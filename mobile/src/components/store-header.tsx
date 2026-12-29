@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useCatalogTokens } from '@/context/CatalogThemeContext';
-import { LOGO_DP } from '@/lib/theme';
+import { COVER_TEXT, LOGO_DP } from '@/lib/theme';
 
 import { Layout, Spacing, Typography } from '@/components/ui/mostrador/tokens';
 
@@ -17,14 +17,18 @@ type StoreHeaderProps = {
    * Sin el flag (carrito, confirmación, final) queda como siempre: izquierda y logo chico.
    */
   themed?: boolean;
+  /** Portada integrada: texto claro y sin fondo propio, sobre el velo oscuro del banner. */
+  overlay?: boolean;
 };
 
 /** Encabezado del catálogo; con logo del tema reemplaza la marca genérica. */
-export function StoreHeader({ title, store, tenant, logo, themed = false }: StoreHeaderProps) {
+export function StoreHeader({ title, store, tenant, logo, themed = false, overlay = false }: StoreHeaderProps) {
   const { colors, fonts, shapes, theme } = useCatalogTokens();
   const centered = themed && theme.headerAlign === 'center';
   const logoSize = LOGO_DP[themed ? theme.logoSize : 'small'];
   const subtitle = [tenant, store].filter(Boolean).join(' · ');
+  const titleColor = overlay ? COVER_TEXT : colors.ink;
+  const subtitleColor = overlay ? COVER_TEXT : colors.muted;
 
   const mark = (
     <View
@@ -48,7 +52,9 @@ export function StoreHeader({ title, store, tenant, logo, themed = false }: Stor
       style={[
         styles.header,
         centered ? styles.headerCenter : styles.headerLeft,
-        { backgroundColor: colors.surface, borderBottomColor: colors.border },
+        overlay
+          ? styles.headerOverlay
+          : { backgroundColor: colors.surface, borderBottomColor: colors.border },
       ]}
     >
       {centered ? mark : null}
@@ -56,14 +62,14 @@ export function StoreHeader({ title, store, tenant, logo, themed = false }: Stor
         <Text
           accessibilityRole="header"
           numberOfLines={3}
-          style={[styles.title, centered && styles.centerText, { color: colors.ink, fontFamily: fonts.title }]}
+          style={[styles.title, centered && styles.centerText, { color: titleColor, fontFamily: fonts.title }]}
         >
           {title}
         </Text>
         {subtitle ? (
           <Text
             numberOfLines={1}
-            style={[styles.subtitle, centered && styles.centerText, { color: colors.muted, fontFamily: fonts.body }]}
+            style={[styles.subtitle, centered && styles.centerText, { color: subtitleColor, fontFamily: fonts.body }]}
           >
             {subtitle}
           </Text>
@@ -78,6 +84,12 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: Layout.screenPadding,
     borderBottomWidth: 1,
+  },
+  headerOverlay: {
+    backgroundColor: 'transparent',
+    borderBottomWidth: 0,
+    paddingTop: Spacing.xl,
+    paddingBottom: Spacing.lg,
   },
   // Como siempre: fila con el texto a la izquierda y el logo a la derecha.
   headerLeft: {

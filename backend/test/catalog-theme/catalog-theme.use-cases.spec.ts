@@ -95,7 +95,7 @@ describe('Catalog theme use cases', () => {
     const data = {
       palette: 'violet' as const,
       font: 'sans' as const,
-      categoryStyle: 'grid' as const,
+      categoryStyle: 'tabs' as const,
       cardVariant: 'large' as const,
       backgroundType: 'color' as const,
     };
@@ -150,6 +150,8 @@ describe('Catalog theme use cases', () => {
             cornerStyle: 'marked',
             headerAlign: 'center',
             logoSize: 'large',
+            headerStyle: 'separate',
+            showPreviousPrice: true,
             title: 'Pedí en el mostrador',
           }),
           null,
@@ -166,6 +168,8 @@ describe('Catalog theme use cases', () => {
           cornerStyle: 'marked',
           headerAlign: 'center',
           logoSize: 'large',
+          headerStyle: 'separate',
+          showPreviousPrice: true,
           title: 'Pedí en el mostrador',
         }),
         null,
@@ -175,6 +179,8 @@ describe('Catalog theme use cases', () => {
         cornerStyle: 'marked',
         headerAlign: 'center',
         logoSize: 'large',
+        headerStyle: 'separate',
+        showPreviousPrice: true,
         title: 'Pedí en el mostrador',
       });
     });
@@ -188,6 +194,8 @@ describe('Catalog theme use cases', () => {
         cornerStyle: 'square',
         headerAlign: 'center',
         logoSize: 'large',
+        headerStyle: 'separate',
+        showPreviousPrice: true,
         title: '  Pedí\t\tdos   pizzas ',
       });
 
@@ -196,6 +204,8 @@ describe('Catalog theme use cases', () => {
         cornerStyle: 'square',
         headerAlign: 'center',
         logoSize: 'large',
+        headerStyle: 'separate',
+        showPreviousPrice: true,
         title: 'Pedí dos pizzas',
       });
     });

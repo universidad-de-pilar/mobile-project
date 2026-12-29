@@ -16,6 +16,7 @@ import {
   type ComboChildSelection,
 } from '@/lib/combo-rules';
 import { formatPrice } from '@/lib/format-price';
+import { priceDisplay } from '@/lib/price-rules';
 import {
   MAX_OPTION_QUANTITY,
   activeOptions,
@@ -44,6 +45,8 @@ export type DetailProduct = {
   name: string;
   description?: string | null;
   price: string;
+  /** Precio base del producto antes del condicionado; para tachar si el vigente es menor. */
+  basePrice?: string;
   imageUrl?: string | null;
   /** Todas las etiquetas del producto (hasta 5), ya resueltas. */
   tags?: ResolvedTag[];
@@ -110,7 +113,7 @@ type ProductDetailSheetProps = {
 };
 
 export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, onClose, onAdd }: ProductDetailSheetProps) {
-  const { colors, fonts, shapes } = useCatalogTokens();
+  const { colors, fonts, shapes, theme } = useCatalogTokens();
   const wide = useWide();
   const [quantity, setQuantity] = useState(1);
 
@@ -195,6 +198,12 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
     ? lineUnitCents(baseCents, groups, selections) + (combo ? comboChildrenCents(combo, children, groupsOf) : 0)
     : 0;
   const total = ((unitCents * quantity) / 100).toFixed(2);
+  const unitPrice = (unitCents / 100).toFixed(2);
+  const shownPrice = priceDisplay({
+    basePrice: product?.basePrice ?? product?.price ?? '0',
+    effectivePrice: unitPrice,
+    showPreviousPrice: theme.showPreviousPrice,
+  });
   const selectionError = selectionErrorMessage(groups, selections);
   const comboError = combo ? comboSelectionErrorMessage(combo, children, groupsOf) : null;
   // Un grupo obligatorio sin opciones activas deja el producto imposible de pedir (F5-D-6).
@@ -256,7 +265,18 @@ export function ProductDetailSheet({ product, maxQuantity, addDisabled = false, 
               {product.description ? (
                 <Text style={[styles.description, { color: colors.muted, fontFamily: fonts.body }]}>{product.description}</Text>
               ) : null}
-              <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{formatPrice((unitCents / 100).toFixed(2))}</Text>
+              <View
+                accessible
+                accessibilityLabel={shownPrice.accessibilityLabel ?? shownPrice.current}
+                style={styles.priceRow}
+              >
+                <Text style={[styles.price, { color: colors.cta, fontFamily: fonts.bold }]}>{shownPrice.current}</Text>
+                {shownPrice.previous ? (
+                  <Text style={[styles.previousPrice, { color: colors.muted, fontFamily: fonts.body }]}>
+                    {shownPrice.previous}
+                  </Text>
+                ) : null}
+              </View>
               {product.tags && product.tags.length > 0 ? (
                 <View style={styles.tags}>
                   {product.tags.map((tag) =>
@@ -638,7 +658,9 @@ const styles = StyleSheet.create({
   fill: { width: '100%', height: '100%' },
   name: { fontSize: Typography.heading },
   description: { fontSize: Typography.bodyLarge, lineHeight: 22 },
-  price: { fontSize: Typography.subtitle, marginTop: Spacing.xs },
+  priceRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.xs },
+  price: { fontSize: Typography.subtitle },
+  previousPrice: { fontSize: Typography.bodyLarge, textDecorationLine: 'line-through' },
   tags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.xs },
   tag: {
     flexDirection: 'row',

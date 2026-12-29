@@ -774,27 +774,32 @@ Esquema `Theme` (contrato compartido con la app; los valores son un catálogo ce
 {
   "palette": "classic | ocean | berry | violet | sand | forest | indigo | slate",
   "font": "classic | sans | serif | rounded",
-  "categoryStyle": "chips | list | grid",
+  "categoryStyle": "chips | tabs",
   "cardVariant": "row | large | compact | grid",
   "backgroundType": "color | image",
   "buttonShape": "rounded | pill | square",
   "cornerStyle": "soft | marked | square",
   "headerAlign": "left | center",
   "logoSize": "small | large",
+  "headerStyle": "integrated | separate",
+  "showPreviousPrice": false,
   "title": "texto libre, hasta 40 caracteres",
   "images": { "logo": "path|null", "banner": "path|null", "background": "path|null" }
 }
 ```
 
-`DEFAULT_THEME` = `{ "palette": "classic", "font": "classic", "categoryStyle": "chips", "cardVariant": "row", "backgroundType": "color", "buttonShape": "rounded", "cornerStyle": "soft", "headerAlign": "left", "logoSize": "small", "title": "¿Qué vas a pedir?", "images": todas null }`. Con ese tema el catálogo se ve exactamente como antes de existir la personalización.
+`DEFAULT_THEME` = `{ "palette": "classic", "font": "classic", "categoryStyle": "chips", "cardVariant": "row", "backgroundType": "color", "buttonShape": "rounded", "cornerStyle": "soft", "headerAlign": "left", "logoSize": "small", "headerStyle": "integrated", "showPreviousPrice": false, "title": "¿Qué vas a pedir?", "images": todas null }`. Con ese tema el catálogo se ve exactamente como antes de existir la personalización.
 
-- `palette`, `font`, `categoryStyle`, `cardVariant`, `backgroundType`, `buttonShape`, `cornerStyle`, `headerAlign` y `logoSize` son listas cerradas: un valor fuera de la lista se normaliza al default al leer.
+- `palette`, `font`, `categoryStyle`, `cardVariant`, `backgroundType`, `buttonShape`, `cornerStyle`, `headerAlign`, `logoSize` y `headerStyle` son listas cerradas: un valor fuera de la lista se normaliza al default al leer. `showPreviousPrice` es booleano; cualquier otro tipo cae a `false` al leer.
+- `categoryStyle`: `chips` (default) o `tabs` (texto con subrayado), ambas horizontales y fijas debajo de la portada. Un tema viejo guardado con `list` o `grid` se lee como `chips` sin error y sin migración; un `PUT` con esos valores responde 400 como cualquier valor fuera de la lista.
+- `headerStyle`: `integrated` (default) superpone logo, título y subtítulo al pie del banner sobre un velo oscuro ponderado hacia abajo (la parte superior de la imagen queda casi intacta y el pie llega a negro 80%) con texto blanco, que cumple WCAG AA sobre cualquier imagen; `separate` mantiene el diseño anterior (banner y luego encabezado). Sin banner, ambos estilos muestran el encabezado simple. `headerAlign` y `logoSize` funcionan en los dos estilos.
+- `showPreviousPrice`: si es `true` y el precio vigente es estrictamente menor que el precio base `price`, la tarjeta y la ficha muestran el base tachado junto al vigente, con etiqueta accesible "Antes $X, ahora $Y"; nunca se muestra si el vigente es igual o mayor. Los montos se comparan como decimales, no como texto. En la tarjeta, con variantes, el prefijo "Desde" se conserva en ambos precios; la ficha de detalle muestra el precio exacto de la configuración elegida, sin "Desde".
 - `title` es el único texto libre: al leer se recortan los extremos, se quitan los caracteres de control (U+0000–U+001F y U+007F, salvo tab y saltos de línea, que cuentan como espacio) y los invisibles (U+200B–U+200D y U+FEFF), se colapsan espacios, tabs y saltos de línea a un espacio y se corta en 40 caracteres; vacío o solo espacios vuelve al default. El texto se pinta como texto (nunca como HTML).
-- Retrocompatibilidad: un tema guardado antes de que existieran estos campos cae al default campo por campo, sin migración (`draft` y `published` son JSONB).
+- Retrocompatibilidad: un tema guardado antes de que existieran estos campos cae al default campo por campo, sin migración (`draft` y `published` son JSONB), y un borrador y un publicado viejos que solo difieren en campos ausentes no aparecen como `dirty`.
 - En la base las imágenes se guardan como ruta relativa (`<tenant_id>/themes/<uuid>.webp`); en las respuestas HTTP viajan como URL igual que `image_url` de producto (`/media/<ruta>`, o la URL de Cloudinary a la que redirige `/media` según el storage).
 - `backgroundType: "image"` sin `images.background` no es un error: el cliente usa el color de fondo de la paleta.
 - `headerAlign` y `logoSize` rigen solo en el encabezado del catálogo; el carrito, la confirmación y el pedido siguen alineados a la izquierda con el logo de 40 dp. El título admite hasta 3 líneas.
-- `dirty` indica que el borrador resuelto difiere de lo publicado (o de `DEFAULT_THEME` si nunca se publicó) y compara todos los campos, incluidos los nuevos; no se guarda como columna.
+- `dirty` indica que el borrador resuelto difiere de lo publicado (o de `DEFAULT_THEME` si nunca se publicó) y compara todos los campos, incluidos `headerStyle` y `showPreviousPrice`; no se guarda como columna.
 
 Respuesta de los endpoints de administración: `{ "draft": Theme, "published": Theme | null, "dirty": boolean }`. `draft` siempre viene resuelto (si no hay borrador guardado, `DEFAULT_THEME`); `published` es `null` cuando el comercio nunca publicó y el catálogo público usa el tema por defecto.
 
@@ -804,11 +809,11 @@ Respuesta de los endpoints de administración: `{ "draft": Theme, "published": T
 ### `PUT /catalog-theme/draft`
 - Permiso: `catalog_theme:update`.
 - Request: los cinco campos de estilo de siempre, todos obligatorios: `palette`, `font`, `categoryStyle`, `cardVariant`, `backgroundType`. Las imágenes no se aceptan por este endpoint y se conservan las del borrador actual.
-- Campos opcionales: `buttonShape`, `cornerStyle`, `headerAlign`, `logoSize` y `title`. Si no viajan, se conserva el valor actual del borrador (o el default si todavía no hay borrador guardado), así un cliente viejo que manda solo los cinco campos obligatorios no pisa esos valores.
+- Campos opcionales: `buttonShape`, `cornerStyle`, `headerAlign`, `logoSize`, `headerStyle`, `showPreviousPrice` y `title`. Si no viajan, se conserva el valor actual del borrador (o el default si todavía no hay borrador guardado), así un cliente viejo que manda solo los cinco campos obligatorios no pisa esos valores.
 - `title` acepta hasta 40 caracteres: un valor más largo, o que no sea texto, responde 400. Al guardar se normaliza igual que al leer (recorte, colapso de espacios, sin caracteres de control); vacío vuelve al default.
 - Los campos extra del body (por ejemplo `images`) se descartan con la convención global `whitelist` del `ValidationPipe`: no se rechazan y no modifican el borrador.
 - Respuesta 200: `{ draft, published, dirty }`.
-- Errores: 400 si falta un campo obligatorio, si un valor no pertenece al catálogo cerrado o si `title` supera los 40 caracteres.
+- Errores: 400 si falta un campo obligatorio, si un valor no pertenece al catálogo cerrado (incluidos `categoryStyle: "list"` o `"grid"`), si `showPreviousPrice` no es booleano o si `title` supera los 40 caracteres.
 
 ### `PUT /catalog-theme/draft/images/:place`
 - Permiso: `catalog_theme:update`.
@@ -820,9 +825,9 @@ Medidas por lugar:
 
 | `place` | Proporción | Medida exacta | Calidad WebP | Uso en el catálogo |
 | --- | --- | --- | --- | --- |
-| `logo` | 1:1 | 256 × 256 | 80 | Encabezado del catálogo, 40 dp (64 dp con `logoSize: "large"`; el recorte 1:1 no cambia); carrito, confirmación y pedido siempre 40 dp |
-| `banner` | 3:1 | 1500 × 500 | 78 | Encabezado ancho completo, alto ≤ 160 dp |
-| `background` | 9:16 | 720 × 1280 | 70 | Fondo, solo detrás de superficies sólidas |
+| `logo` | 1:1 | 256 × 256 | 80 | Encabezado del catálogo, 40 dp (64 dp con `logoSize: "large"`; el recorte 1:1 no cambia); también en la portada integrada; carrito, confirmación y pedido siempre 40 dp |
+| `banner` | 3:1 | 1500 × 500 | 78 | Banner ancho completo (≤ 160 dp en `headerStyle: "separate"`) o fondo de la portada integrada con el velo oscuro y el encabezado superpuesto |
+| `background` | 9:16 | 720 × 1280 | 70 | Fondo, solo detrás de superficies sólidas; el texto nunca va directo sobre él (la portada integrada tiene su propio velo) |
 
 ### `DELETE /catalog-theme/draft/images/:place`
 - Permiso: `catalog_theme:update`. Quita la imagen del lugar en el borrador. Respuesta 200: `{ draft, published, dirty }`. Errores: 400 `INVALID_THEME_PLACE`.
@@ -1478,9 +1483,9 @@ Audiencia: televisor. Sin login. El reproductor web vive en la ruta `/{tenant}/s
 ```
 
 - Respuesta **304** sin cuerpo si `If-None-Match` coincide con la versión actual.
-- `default` es la playlist por defecto de la pantalla (`null` si no tiene) y `slots` son **todas** sus franjas, cada una con los `items` de su playlist (puede ser `[]`). El backend **no elige** la franja activa: el reproductor lo hace con su propio reloj local (día de la semana y hora, `days` como máscara de bits y `[start, end)`), para que siga funcionando sin red con la última respuesta guardada. Fuera de toda franja usa `default`; sin `default` ni franja activa no reproduce nada y muestra la imagen por defecto con el QR visible.
+- `default` es la playlist por defecto de la pantalla (`null` si no tiene) y `slots` son **todas** sus franjas, cada una con los `items` de su playlist (puede ser `[]`). El backend **no elige** la franja activa: el reproductor lo hace con su propio reloj local (día de la semana y hora, `days` como máscara de bits y `[start, end)`), para que siga funcionando sin red con la última respuesta guardada. Fuera de toda franja usa `default`; sin `default` ni franja activa no reproduce nada y muestra la imagen por defecto con el nombre del local (el reproductor no dibuja un QR).
 - Cada item es `{ media_id, type, url, duration_seconds }`; `duration_seconds` es la del item de playlist en imágenes y la real del medio en videos. Los items vienen en el orden de la playlist; las franjas, por hora de inicio y días.
-- `qr_url` = origen web del tenant + `/` + slug del local + `?src=` + `screen_id`. Es el origen que queda guardado en el pedido (RF-022, RF-025). La legibilidad del QR a distancia (RNF-009: lectura a 1,5 m en al menos 95% de 20 intentos y lado del QR de al menos 8% del alto de la pantalla) es responsabilidad del reproductor; el API solo entrega `qr_url`.
+- `qr_url` = origen web del tenant + `/` + slug del local + `?src=` + `screen_id`. Es el origen que queda guardado en el pedido (RF-022, RF-025). El API entrega `qr_url`, pero el reproductor de pantalla (`player-stage.web.tsx`) no lo usa ni dibuja un QR propio: solo reproduce el contenido cargado (un QR puede formar parte de una imagen o video). El QR descargable del menú se genera en Ajustes; si el contenido incluye un QR, su legibilidad a distancia (RNF-009: lectura a 1,5 m en al menos 95% de 20 intentos y lado de al menos 8% del alto de la pantalla) depende de ese contenido.
 - **Detección de cambios (RF-023):** `version` es los primeros 16 caracteres hexadecimales del SHA-256 del JSON de la respuesta sin el campo `version`, con las claves en el orden mostrado. Cambia al cambiar la playlist por defecto, una franja (playlist, días u horas) o los items de cualquiera de ellas (agregar, quitar, reordenar o cambiar una duración), o al cambiar el nombre o slug del local. `ETag` es esa misma versión entre comillas.
 - **Contrato de polling del reproductor:**
   1. Al abrir pide la playlist y descarga todos los `url` de `default` y de todas las franjas.
@@ -1549,8 +1554,10 @@ Audiencia: persona que escaneó el QR. Anónimo. Tenant por `X-Tenant-Slug` (el 
     "vegano": { "label": "Vegano", "icon": "leaf", "color": "success" }
   },
   "theme": {
-    "palette": "ocean", "font": "sans", "categoryStyle": "list", "cardVariant": "compact",
-    "backgroundType": "image",
+    "palette": "ocean", "font": "sans", "categoryStyle": "tabs", "cardVariant": "compact",
+    "backgroundType": "image", "buttonShape": "rounded", "cornerStyle": "soft",
+    "headerAlign": "left", "logoSize": "small", "headerStyle": "integrated",
+    "showPreviousPrice": false, "title": "¿Qué vas a pedir?",
     "images": { "logo": "/media/c1a2…/themes/1a2b….webp", "banner": null, "background": "/media/c1a2…/themes/3c4d….webp" }
   }
 }

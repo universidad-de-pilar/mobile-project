@@ -10,7 +10,9 @@ import {
   THEME_CARD_VARIANTS,
   THEME_CORNER_STYLES,
   THEME_FONTS,
+  THEME_CATEGORY_STYLES,
   THEME_HEADER_ALIGNS,
+  THEME_HEADER_STYLES,
   THEME_IMAGE_PLACES,
   THEME_LOGO_SIZES,
   THEME_PLACES,
@@ -63,17 +65,34 @@ describe('resolveTheme', () => {
     const full = {
       palette: 'violet',
       font: 'rounded',
-      categoryStyle: 'grid',
+      categoryStyle: 'tabs',
       cardVariant: 'grid',
       backgroundType: 'image',
       buttonShape: 'pill',
       cornerStyle: 'marked',
       headerAlign: 'center',
       logoSize: 'large',
+      headerStyle: 'separate',
+      showPreviousPrice: true,
       title: 'Pedí acá',
       images: { logo: 'a.webp', banner: 'b.webp', background: 'd.webp' },
     };
     expect(resolveTheme(full)).toEqual(full);
+  });
+
+  it('reads legacy list and grid category styles as chips', () => {
+    expect(resolveTheme({ categoryStyle: 'list' }).categoryStyle).toBe('chips');
+    expect(resolveTheme({ categoryStyle: 'grid' }).categoryStyle).toBe('chips');
+  });
+
+  it('defaults headerStyle to integrated and showPreviousPrice to false', () => {
+    const resolved = resolveTheme({ palette: 'ocean' });
+    expect(resolved.headerStyle).toBe('integrated');
+    expect(resolved.showPreviousPrice).toBe(false);
+    expect(resolveTheme({ headerStyle: 'floating', showPreviousPrice: 'yes' })).toMatchObject({
+      headerStyle: 'integrated',
+      showPreviousPrice: false,
+    });
   });
 });
 
@@ -116,6 +135,8 @@ describe('closed lists of the extended theme', () => {
     expect(THEME_CORNER_STYLES).toEqual(['soft', 'marked', 'square']);
     expect(THEME_HEADER_ALIGNS).toEqual(['left', 'center']);
     expect(THEME_LOGO_SIZES).toEqual(['small', 'large']);
+    expect(THEME_HEADER_STYLES).toEqual(['integrated', 'separate']);
+    expect(THEME_CATEGORY_STYLES).toEqual(['chips', 'tabs']);
   });
 
   it('keeps the approved tokens of the new palettes', () => {
@@ -132,7 +153,7 @@ describe('resolveTheme with the new fields', () => {
       ...DEFAULT_THEME,
       palette: 'ocean',
       font: 'sans',
-      categoryStyle: 'list',
+      categoryStyle: 'chips',
       cardVariant: 'compact',
     });
   });
@@ -143,6 +164,8 @@ describe('resolveTheme with the new fields', () => {
       cornerStyle: 'soft',
       headerAlign: 'left',
       logoSize: 'small',
+      headerStyle: 'integrated',
+      showPreviousPrice: false,
       title: '¿Qué vas a pedir?',
     });
   });

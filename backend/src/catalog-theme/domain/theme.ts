@@ -13,7 +13,7 @@ export type Palette = (typeof PALETTES)[number];
 export const THEME_FONTS = ['classic', 'sans', 'serif', 'rounded'] as const;
 export type ThemeFont = (typeof THEME_FONTS)[number];
 
-export const CATEGORY_STYLES = ['chips', 'list', 'grid'] as const;
+export const CATEGORY_STYLES = ['chips', 'tabs'] as const;
 export type CategoryStyle = (typeof CATEGORY_STYLES)[number];
 
 export const CARD_VARIANTS = ['row', 'large', 'compact', 'grid'] as const;
@@ -34,6 +34,9 @@ export type HeaderAlign = (typeof HEADER_ALIGNS)[number];
 export const LOGO_SIZES = ['small', 'large'] as const;
 export type LogoSize = (typeof LOGO_SIZES)[number];
 
+export const HEADER_STYLES = ['integrated', 'separate'] as const;
+export type HeaderStyle = (typeof HEADER_STYLES)[number];
+
 export const THEME_PLACES = ['logo', 'banner', 'background'] as const;
 export type ThemeImagePlace = (typeof THEME_PLACES)[number];
 
@@ -53,6 +56,8 @@ export interface Theme {
   cornerStyle: CornerStyle;
   headerAlign: HeaderAlign;
   logoSize: LogoSize;
+  headerStyle: HeaderStyle;
+  showPreviousPrice: boolean;
   title: string;
   images: ThemeImages;
 }
@@ -70,6 +75,8 @@ export const DEFAULT_THEME: Theme = {
   cornerStyle: 'soft',
   headerAlign: 'left',
   logoSize: 'small',
+  headerStyle: 'integrated',
+  showPreviousPrice: false,
   title: DEFAULT_THEME_TITLE,
   images: { logo: null, banner: null, background: null },
 };
@@ -155,6 +162,15 @@ export const normalizeTheme = (raw: unknown): Theme => {
       DEFAULT_THEME.headerAlign,
     ),
     logoSize: oneOf(LOGO_SIZES, value.logoSize, DEFAULT_THEME.logoSize),
+    headerStyle: oneOf(
+      HEADER_STYLES,
+      value.headerStyle,
+      DEFAULT_THEME.headerStyle,
+    ),
+    showPreviousPrice:
+      typeof value.showPreviousPrice === 'boolean'
+        ? value.showPreviousPrice
+        : DEFAULT_THEME.showPreviousPrice,
     title: normalizeTitle(value.title),
     images: {
       logo: imagePath(images.logo),
@@ -174,6 +190,8 @@ export const themeEquals = (a: Theme, b: Theme): boolean =>
   a.cornerStyle === b.cornerStyle &&
   a.headerAlign === b.headerAlign &&
   a.logoSize === b.logoSize &&
+  a.headerStyle === b.headerStyle &&
+  a.showPreviousPrice === b.showPreviousPrice &&
   a.title === b.title &&
   THEME_PLACES.every((place) => a.images[place] === b.images[place]);
 
@@ -211,8 +229,9 @@ export const toThemeUrls = (theme: Theme): Theme => ({
 });
 
 // El catálogo público solo expone el tema publicado; sin publicar no hay tema propio.
+// Se normaliza también acá para que un JSON viejo guardado resuelva al contrato actual.
 export const toPublicTheme = (theme: Theme | null): Theme | null =>
-  theme ? toThemeUrls(theme) : null;
+  theme ? toThemeUrls(normalizeTheme(theme)) : null;
 
 export interface AdminThemeResponse {
   draft: Theme;

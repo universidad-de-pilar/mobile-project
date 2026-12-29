@@ -151,4 +151,10 @@ describe('cardAccessibilityLabel', () => {
       'Ver Milanesa, fuera de horario, disponible de 12:00 a 15:00',
     );
   });
+
+  it('announces the previous and current price when there is a discount', () => {
+    expect(cardAccessibilityLabel('Milanesa', [], null, 'Antes $1.500, ahora $1.200')).toBe(
+      'Ver Milanesa, Antes $1.500, ahora $1.200',
+    );
+  });
 });

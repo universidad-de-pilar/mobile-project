@@ -14,6 +14,8 @@ export const THEME_DRAFT_VALUES = (theme: ThemeSpec): ThemeDraftValues => ({
   cornerStyle: theme.cornerStyle,
   headerAlign: theme.headerAlign,
   logoSize: theme.logoSize,
+  headerStyle: theme.headerStyle,
+  showPreviousPrice: theme.showPreviousPrice,
   title: theme.title,
 });
 
